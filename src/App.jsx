@@ -17,6 +17,7 @@ import ReportsTab from './components/tabs/Reports.jsx';
 import CompareTab from './components/tabs/Compare.jsx';
 import LibraryView from './components/tabs/Library.jsx';
 import DownloadsTab from './components/tabs/Downloads.jsx';
+import WorkshopTab from './components/tabs/Workshop.jsx';
 import { probeEngine, useEngine } from './lib/engine.js';
 
 import VideoModal from './components/modal/VideoModal.jsx';
@@ -225,6 +226,14 @@ function AppShell({ demoData }) {
     if (newId) switchTo(newId);
   }, [switchTo]);
 
+  // Workshop: a transcribed file becomes its own library item, then opens.
+  const handleWorkshopAdded = useCallback(async (meta, payload, video) => {
+    const id = await library.addToLibrary(meta, payload);
+    if (!id) return;
+    setActiveData(payload); setActiveId(id); setTab('videos');
+    setOpenVideo(payload.videos?.find(v => v.id === video.id) || video);
+  }, [library]);
+
   const toggleBookmark = useCallback(async (videoId) => {
     const next = { ...bookmarks };
     if (next[videoId]) delete next[videoId]; else next[videoId] = true;
@@ -265,6 +274,7 @@ function AppShell({ demoData }) {
   const tabs = [
     { id: 'briefing', label: 'Briefing' },
     { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
+    { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
     { id: 'videos', label: `Videos · ${activeData.meta.video_count}` },
     { id: 'search', label: 'Search' },
     { id: 'tools', label: `Tools · ${Object.keys(activeData.tool_index || {}).length}` },
@@ -361,6 +371,7 @@ function AppShell({ demoData }) {
         {!loadingActive && tab === 'videos' && <VideosTab data={activeData} onOpenVideo={setOpenVideo}
           initialFilter={videosFilter} bookmarks={bookmarks}
           selectMode={selectMode} selectedIds={selectedIds} onToggleSelect={toggleSelect} />}
+        {!loadingActive && tab === 'workshop' && <WorkshopTab data={activeData} toast={toast} onAdded={handleWorkshopAdded} />}
         {!loadingActive && tab === 'search' && <SearchTab data={activeData} onOpenVideo={setOpenVideo} />}
         {!loadingActive && tab === 'tools' && <ToolsTab data={activeData} onJumpToVideos={handleJumpToVideos} onOpenVideo={setOpenVideo} />}
         {!loadingActive && tab === 'links' && <LinksTab data={activeData} onOpenVideo={setOpenVideo} />}

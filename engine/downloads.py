@@ -114,6 +114,24 @@ class DownloadManager:
                 self._dirty = True
 
     # ------------------------------------------------------------ public API
+    def register_file(self, video_id: str, filepath: str, title: str, kind: str = "video") -> dict:
+        """Record a file the user uploaded as a finished job, so the player,
+        clips and 'Save to this device' find it like any download."""
+        jid = uuid.uuid4().hex[:12]
+        p = Path(filepath)
+        job = {
+            "id": jid, "batch": "upload", "url": "", "video_id": video_id, "title": title,
+            "thumbnail": None, "kind": kind, "quality": "", "subs": False, "transcribe": False,
+            "folder": None, "status": "done", "progress": 1.0, "downloaded": p.stat().st_size,
+            "total": p.stat().st_size, "speed": None, "eta": None, "filepath": str(p),
+            "filename": p.name, "error": None, "created": time.time(), "source": "upload",
+        }
+        with self.lock:
+            self.jobs[jid] = job
+            self.order.append(jid)
+            self._dirty = True
+        return dict(job)
+
     def list(self) -> list[dict]:
         with self.lock:
             return [dict(self.jobs[i]) for i in self.order if i in self.jobs]

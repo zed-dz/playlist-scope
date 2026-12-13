@@ -87,7 +87,7 @@ const Player = forwardRef(function Player({ video, onTime }, ref) {
       } else if (mode === 'youtube') {
         if (yt.current?.seekTo) { yt.current.seekTo(sec, true); yt.current.playVideo?.(); }
         else pendingSeek.current = sec;
-      } else {
+      } else if (video.url) {
         window.open(`${video.url}${video.url.includes('?') ? '&' : '?'}t=${Math.floor(sec)}`, '_blank', 'noopener');
       }
     },

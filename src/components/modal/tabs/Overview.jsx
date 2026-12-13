@@ -1,3 +1,4 @@
+import { thumb } from '../../../lib/format.js';
 import { useState } from 'react';
 import Icon from '../../Icon.jsx';
 import { formatNum, formatChars } from '../../../lib/format.js';
@@ -72,7 +73,7 @@ export default function OverviewTab({ video, lang, arabic }) {
             )}
           </div>
           <div className="rounded overflow-hidden mb-3" style={{ aspectRatio: '16/9', background: 'var(--bg-2)' }}>
-            <img src={`https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`}
+            <img src={thumb(video.id, 'mq')}
                  alt="thumbnail"
                  className="w-full h-full object-cover" />
           </div>

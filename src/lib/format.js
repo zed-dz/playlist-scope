@@ -50,4 +50,6 @@ export const parseYouTubeUrl = (url) => {
   return null;
 };
 
-export const thumb = (id, q = 'hq') => `https://i.ytimg.com/vi/${id}/${q}default.jpg`;
+// Uploaded files (id "file-…") have no YouTube thumbnail: use a plain wave picture.
+const FILE_THUMB = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="#1c1815"/><g fill="#d4a373">' + [30, 60, 90, 50, 110, 70, 40, 95, 65, 35].map((h, i) => `<rect x="${70 + i * 18}" y="${90 - h / 2}" width="8" height="${h}" rx="4"/>`).join('') + '</g></svg>');
+export const thumb = (id, q = 'hq') => String(id || '').startsWith('file-') ? FILE_THUMB : `https://i.ytimg.com/vi/${id}/${q}default.jpg`;

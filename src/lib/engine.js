@@ -209,3 +209,26 @@ export async function ensureLocalVideo(video, { quality = '720', onProgress, sig
     if (['error', 'canceled'].includes(j.status)) throw new Error(j.error || 'download failed');
   }
 }
+
+// Upload one of your own audio/video files. The engine saves it, treats it
+// like a download (player, clips, save) and starts a transcription.
+export function uploadForTranscription(file, { language = 'auto', onProgress, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const q = new URLSearchParams({ name: file.name, language });
+    xhr.open('POST', `${ENGINE_BASE}/api/upload?${q}`);
+    const h = engineHeaders({ 'Content-Type': 'application/octet-stream' });
+    for (const [k, v] of Object.entries(h)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300 && data) resolve(data);
+      else reject(new Error(data?.detail || data?.error?.message || `Upload failed (HTTP ${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error('Upload failed: the engine did not answer.'));
+    xhr.onabort = () => reject(new Error('stopped'));
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}

@@ -54,6 +54,17 @@ The Netlify site still works without the engine, using the cloud features below.
   The text stays word for word: each paragraph is compared with the original lines, and if the AI changed
   words, the original text is used instead. Export as `.md`, copy, or print to PDF.
 
+### Workshop tab
+
+Tools that work on any text, picture or file (ideas from Arabic study tools such as Sana):
+
+- **Transcribe a file**: upload your own MP3/WAV/M4A/MP4/MKV (engine needed). It becomes a library item with player, تفريغ, Ask and Study.
+- **Text from pictures**: Arabic-aware OCR (keeps harakat and right-to-left order) through the vision AI cascade.
+- **Summary**, **Study cards**, **Meeting minutes**, **Check a claim**: on pasted text, OCR text or any video transcript.
+  Every quote is checked against the source in code. Study cards whose answer is not in the text are dropped;
+  claims "supported" without a real quote show as "Not proven". Study cards have a practice mode (5 Leitner boxes) and CSV export.
+  Each video also has a **Study** tab with the same cards, with timestamps.
+
 ### Run it off the PC (server)
 
 The engine runs in Docker on any small Linux server. No GPU is needed (speech-to-text runs in the cloud).
@@ -145,6 +156,8 @@ CI runs in `.github/workflows/ci.yml`: build + Playwright QA + auto-deploy on ma
 The deploy job builds on Netlify, so the edge AI proxy ships too. It needs one GitHub secret:
 - `NETLIFY_AUTH_TOKEN` (a Netlify personal access token), or
 - `NETLIFY_MCP_PROXY` (the deploy link from the Netlify MCP `deploy-site` tool; it can expire).
+
+Both are set; the job uses the token first. On the free Netlify plan env vars cannot be marked secret or scoped; the keys are only read by the edge function and never reach the browser bundle (Vite exposes only `VITE_*`).
 
 The AI proxy (`netlify/edge-functions/claude-proxy.js`) reads any number of keys per provider
 (`GEMINI_API_KEY`, `GEMINI_API_KEY_2`, ... and the same for GROQ, MISTRAL, OPENROUTER, ZAI, NVIDIA,

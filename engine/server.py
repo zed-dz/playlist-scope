@@ -268,6 +268,8 @@ def media_for_video(video_id: str):
 @app.get("/api/media/has/{video_id}")
 def has_media(video_id: str):
     j = downloads.find_file(video_id, "video")
+    if not j and video_id.startswith("file-"):  # an uploaded audio file plays in the same player
+        j = downloads.find_file(video_id)
     return {"video": bool(j), "job_id": j["id"] if j else None}
 
 
@@ -298,6 +300,54 @@ async def start_transcribe(request: Request):
     url = d.get("url") or f"https://www.youtube.com/watch?v={d['video_id']}"
     return transcriber.submit(d["video_id"], url=url, file=local["filepath"] if local else None,
                               language=d.get("language") or "auto", model=d.get("model"), title=d.get("title") or "")
+
+
+UPLOAD_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".webm", ".mp4", ".mkv", ".mov", ".avi"}
+UPLOAD_MAX = 4 * 1024 ** 3  # 4 GB
+
+
+@app.post("/api/upload")
+async def upload_file(request: Request):
+    """Raw-body upload (no multipart dependency). ?name=<file name>&language=auto.
+    Saves into <download dir>/Uploads, registers it like a download and starts
+    a transcription. Returns the new video id and the transcription job."""
+    from clips import safe_name
+    import hashlib
+    name = request.query_params.get("name") or "upload"
+    ext = Path(name).suffix.lower()
+    if ext not in UPLOAD_EXT:
+        raise HTTPException(400, f"unsupported file type '{ext}'")
+    folder = Path(config.load_settings()["download_dir"]) / "Uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = safe_name(Path(name).stem)[:120] or "upload"
+    dest = folder / f"{stem}{ext}"
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = folder / f"{stem} ({n}){ext}"
+    part = dest.with_suffix(dest.suffix + ".part")
+    h, size = hashlib.sha1(), 0
+    try:
+        with open(part, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > UPLOAD_MAX:
+                    raise HTTPException(413, "file is larger than 4 GB")
+                h.update(chunk)
+                f.write(chunk)
+        if size == 0:
+            raise HTTPException(400, "empty file")
+        part.replace(dest)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    video_id = "file-" + h.hexdigest()[:12]
+    title = Path(name).stem[:200]
+    kind = "audio" if ext in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac"} else "video"
+    downloads.register_file(video_id, str(dest), title, kind)
+    job = transcriber.submit(video_id, file=str(dest), language=request.query_params.get("language") or "auto",
+                             title=title)
+    return {"video_id": video_id, "title": title, "kind": kind, "size": size, "job": job}
 
 
 @app.get("/api/transcribe")

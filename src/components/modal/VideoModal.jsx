@@ -21,6 +21,7 @@ import AskTab from './tabs/Ask.jsx';
 import VisualizeTab from './tabs/Visualize.jsx';
 import StudioTab from './tabs/Studio.jsx';
 import TafrighTab from './tabs/Tafrigh.jsx';
+import StudyCards from '../StudyCards.jsx';
 
 const TARGET_LANG_NAMES = { en: 'English', ar: 'Arabic', fr: 'French', es: 'Spanish', de: 'German', pt: 'Portuguese' };
 
@@ -232,6 +233,7 @@ ${ts}
   const tabs = [
     { id: 'transcript', label: `Transcript${fullText ? ' · ' + formatChars(fullText.length) : ''}` },
     { id: 'tafrigh', label: <span className="flex items-center gap-1"><Icon name="book" size={12} /> تفريغ</span> },
+    { id: 'study', label: <span className="flex items-center gap-1"><Icon name="check" size={12} /> Study</span> },
     { id: 'ask', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={12} /> Ask</span> },
     { id: 'visualize', label: <span className="flex items-center gap-1"><Icon name="layers" size={12} /> Visualize</span> },
     { id: 'studio', label: <span className="flex items-center gap-1"><Icon name="play" size={12} /> Studio</span> },
@@ -320,6 +322,9 @@ ${ts}
             video={video} transcriptObj={tObj} lang={lang} arabic={arabic} toast={toast} onSeek={seek} />}
           {tab === 'studio' && <StudioTab video={video} transcriptObj={tObj} currentTime={currentTime} toast={toast} />}
           {tab === 'tafrigh' && <TafrighTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} toast={toast} />}
+          {tab === 'study' && (fullText
+            ? <StudyCards storeKey={`cards:${video.id}`} text={fullText} segments={segments} lang={lang} onSeek={seek} title={`${slugify(video.title || video.id)}-cards`} />
+            : <div className="text-sm" style={{ color: 'var(--text-2)' }}>No transcript yet. Open the Transcript tab first.</div>)}
           {tab === 'ask' && <AskTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} />}
         </div>
       </div>
