@@ -8,6 +8,7 @@ captions, Whisper transcription, AI answers and video clips. Listens on
 """
 from __future__ import annotations
 
+import hmac
 import os
 import subprocess
 import sys
@@ -28,13 +29,17 @@ from downloads import DownloadManager  # noqa: E402
 import llm  # noqa: E402
 import media  # noqa: E402
 from transcribe import MODELS, Transcriber, load_cached  # noqa: E402
+import cloud_stt  # noqa: E402
 
 VERSION = "4.0.0"
 ALLOWED_ORIGINS = [
     "http://localhost:5173", "http://127.0.0.1:5173",
     f"http://localhost:{config.PORT}", f"http://127.0.0.1:{config.PORT}",
     "https://playlist-scope.netlify.app",
+    *config.EXTRA_ORIGINS,
 ]
+ACCESS_TOKEN = config.load_secrets().get("PS_ACCESS_TOKEN", "")
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 app = FastAPI(title="Playlist Scope engine", version=VERSION, docs_url=None, redoc_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"])
@@ -43,7 +48,8 @@ transcriber = Transcriber()
 
 
 def _after_download(job: dict):
-    if job.get("transcribe") and job.get("filepath") and job.get("video_id"):
+    wanted = job.get("transcribe") or config.load_settings().get("auto_transcribe_downloads")
+    if wanted and job.get("filepath") and job.get("video_id"):
         transcriber.submit(job["video_id"], url=job.get("url"), file=job["filepath"], title=job.get("title") or "")
 
 
@@ -55,9 +61,16 @@ ingest_jobs: dict[str, dict] = {}
 @app.middleware("http")
 async def guard(request: Request, call_next):
     # 1) DNS-rebinding guard: only answer to our own host names.
-    host = (request.headers.get("host") or "").split(":")[0]
-    if host not in ("127.0.0.1", "localhost"):
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    if host not in LOCAL_HOSTS and host not in config.PUBLIC_HOSTS and "*" not in config.PUBLIC_HOSTS:
         return JSONResponse({"error": {"type": "forbidden", "message": "bad host"}}, status_code=403)
+    # Cloud mode: every API call needs the access token (header, or ?token= for
+    # <video src> links that cannot send headers).
+    if ACCESS_TOKEN and request.url.path.startswith("/api/") and request.method != "OPTIONS":
+        sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or request.query_params.get("token", "")
+        if not hmac.compare_digest(sent, ACCESS_TOKEN):
+            return JSONResponse({"error": {"type": "auth", "message": "access token required"}, "auth_required": True},
+                                status_code=401)
     # 2) CSRF guard: a web page can't send a custom header to us without a CORS
     #    pre-flight, and the pre-flight only passes for ALLOWED_ORIGINS.
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/api/"):
@@ -83,14 +96,14 @@ def health():
         gpu = False
     hf = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub"
     cached = sorted(p.name.replace("models--", "").replace("--", "/") for p in hf.glob("models--*whisper*")) if hf.exists() else []
-    keys = config.load_secrets()
-    providers = [n for n, k in (("gemini", "GEMINI_API_KEY"), ("gemini-2", "GEMINI_API_KEY_2"), ("mistral", "MISTRAL_API_KEY"),
-                                ("groq", "GROQ_API_KEY"), ("openrouter", "OPENROUTER_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")) if keys.get(k)]
+    providers = llm.providers_summary()
     return {
         "ok": True, "engine": "playlist-scope", "version": VERSION,
         "gpu": gpu, "ffmpeg": bool(config.FFMPEG), "node": bool(config.NODE), "aria2c": bool(config.ARIA2C),
         "whisper_models_cached": cached, "whisper": transcriber.status(), "llm_providers": providers,
         "settings": config.load_settings(), "models": list(MODELS),
+        "cloud_stt": cloud_stt.available(), "stt_backend": transcriber._backend(),
+        "cloud_mode": bool(ACCESS_TOKEN), "is_local": config.HOST in LOCAL_HOSTS,
     }
 
 
@@ -222,6 +235,8 @@ def _reveal(path: Path):
 async def open_path(request: Request):
     """Open the downloads folder, or show one finished file in Explorer.
     Only paths the engine itself produced can be opened."""
+    if config.HOST not in LOCAL_HOSTS:
+        raise HTTPException(400, "Show in folder only works when the engine runs on your own PC.")
     d = await request.json()
     if d.get("job_id"):
         raw = (downloads.get(d["job_id"]) or {}).get("filepath")
@@ -254,6 +269,16 @@ def media_for_video(video_id: str):
 def has_media(video_id: str):
     j = downloads.find_file(video_id, "video")
     return {"video": bool(j), "job_id": j["id"] if j else None}
+
+
+@app.get("/api/media/job/{job_id}")
+def media_for_job(job_id: str):
+    """Send a finished download to the browser (cloud mode: save to your device)."""
+    j = downloads.get(job_id) or {}
+    raw = j.get("filepath")
+    if not raw or not Path(raw).exists():
+        raise HTTPException(404, "file not found")
+    return FileResponse(raw, filename=Path(raw).name)
 
 
 @app.get("/api/media/clip/{clip_id}")
@@ -428,6 +453,8 @@ def main():
     # Windows lets two programs share a port when one binds 0.0.0.0 and the other
     # 127.0.0.1, so a clash would fail silently. Refuse to start instead.
     import socket
+    if config.HOST not in LOCAL_HOSTS and not ACCESS_TOKEN:
+        raise SystemExit("Refusing to listen on a public address without PS_ACCESS_TOKEN.")
     with socket.socket() as s:
         s.settimeout(0.5)
         if s.connect_ex(("127.0.0.1", config.PORT)) == 0:

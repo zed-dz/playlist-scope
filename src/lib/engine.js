@@ -21,6 +21,32 @@ function computeBase() {
 
 export const ENGINE_BASE = computeBase();
 
+// Access token for an engine running on a server (cloud mode). Empty on your PC.
+function readToken() { try { return localStorage.getItem('ps_engine_token') || ''; } catch { return ''; } }
+export const ENGINE_TOKEN = readToken();
+export const isRemoteEngine = /^https:\/\//.test(ENGINE_BASE);
+export function engineHeaders(extra = {}) {
+  const h = { 'x-ps-client': '1', ...extra };
+  if (ENGINE_TOKEN) h.Authorization = `Bearer ${ENGINE_TOKEN}`;
+  return h;
+}
+// For <video src> and download links, which cannot send headers.
+export function withToken(url) {
+  return ENGINE_TOKEN ? `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(ENGINE_TOKEN)}` : url;
+}
+// Save a server engine (URL + token) and reload so every part of the app uses it.
+export function connectRemoteEngine(url, token) {
+  try {
+    localStorage.setItem('ps_engine_url', url.trim().replace(/\/$/, ''));
+    if (token) localStorage.setItem('ps_engine_token', token.trim()); else localStorage.removeItem('ps_engine_token');
+  } catch {}
+  window.location.reload();
+}
+export function disconnectEngine() {
+  try { localStorage.removeItem('ps_engine_url'); localStorage.removeItem('ps_engine_token'); } catch {}
+  window.location.reload();
+}
+
 // Only talk to the engine on its own page, or after the user chose to connect
 // (otherwise every visitor of the public site would ping their own PC and get
 // console errors).
@@ -48,9 +74,10 @@ export async function probeEngine(timeoutMs = 1500) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const r = await fetch(`${ENGINE_BASE}/api/engine/health`, { signal: ctrl.signal });
+    const r = await fetch(`${ENGINE_BASE}/api/engine/health`, { signal: ctrl.signal, headers: ENGINE_TOKEN ? { Authorization: `Bearer ${ENGINE_TOKEN}` } : {} });
     const h = r.ok ? await r.json() : null;
     engineState.online = !!(h && h.ok);
+    engineState.authFailed = r.status === 401;
     engineState.health = h;
   } catch {
     engineState.online = false;
@@ -76,7 +103,7 @@ export function useEngine() {
 }
 
 export async function eFetch(path, { method = 'GET', body, signal } = {}) {
-  const headers = { 'x-ps-client': '1' };
+  const headers = engineHeaders();
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const r = await fetch(`${ENGINE_BASE}${path}`, {
     method, headers, signal, body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -146,8 +173,9 @@ export async function hasLocalVideo(videoId) {
   catch { return { video: false }; }
 }
 
-export const localVideoUrl = (videoId) => `${ENGINE_BASE}/api/media/video/${encodeURIComponent(videoId)}`;
-export const clipUrl = (clipId) => `${ENGINE_BASE}/api/media/clip/${encodeURIComponent(clipId)}`;
+export const localVideoUrl = (videoId) => withToken(`${ENGINE_BASE}/api/media/video/${encodeURIComponent(videoId)}`);
+export const jobFileUrl = (jobId) => withToken(`${ENGINE_BASE}/api/media/job/${encodeURIComponent(jobId)}`);
+export const clipUrl = (clipId) => withToken(`${ENGINE_BASE}/api/media/clip/${encodeURIComponent(clipId)}`);
 
 export async function makeClip({ videoId, ranges, title, burn, segments, onProgress }) {
   const job = await eFetch('/api/clips', { method: 'POST', body: { video_id: videoId, ranges, title, burn, segments } });

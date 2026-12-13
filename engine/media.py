@@ -14,7 +14,9 @@ from typing import Callable
 
 import yt_dlp
 
-from config import FFMPEG, NODE
+from pathlib import Path
+
+from config import FFMPEG, NODE, load_secrets
 
 PREFERRED_LANGS = ("ar", "en", "fr")
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -35,6 +37,13 @@ def base_opts(**extra) -> dict:
         opts["js_runtimes"] = {"node": {"path": NODE}}
     if FFMPEG:
         opts["ffmpeg_location"] = FFMPEG
+    # On a server YouTube often asks "are you a bot?". A cookies file from a
+    # signed-in browser and/or a residential proxy gets past that.
+    sec = load_secrets()
+    if sec.get("YTDLP_PROXY"):
+        opts["proxy"] = sec["YTDLP_PROXY"]
+    if sec.get("YTDLP_COOKIES_FILE") and Path(sec["YTDLP_COOKIES_FILE"]).exists():
+        opts["cookiefile"] = sec["YTDLP_COOKIES_FILE"]
     opts.update(extra)
     return opts
 

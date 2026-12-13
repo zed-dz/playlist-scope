@@ -777,3 +777,37 @@
 
 /* long links never push the page wider than the phone */
 .md a, .md code { overflow-wrap: anywhere; word-break: break-word; }
+
+/* ===================== Tafrigh (تفريغ) ===================== */
+.tf-bar { height: 6px; border-radius: 99px; background: var(--bg-2); overflow: hidden; }
+.tf-bar > div { height: 100%; background: linear-gradient(to right, var(--accent-deep), var(--accent)); transition: width .3s; }
+.tf-doc { max-width: 780px; margin: 0 auto; }
+.tf-title { font-size: 1.5rem; font-weight: 700; color: var(--text-0); line-height: 1.35; margin-bottom: 6px; }
+.tf-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--text-2); margin-bottom: 18px; }
+.tf-card { background: var(--bg-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; margin-bottom: 14px; }
+.tf-card h3, .tf-section-label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--accent-bright); margin-bottom: 8px; font-weight: 600; }
+.rtl-content .tf-card h3, .rtl-content .tf-section-label { text-transform: none; letter-spacing: 0; font-size: 0.95rem; }
+.tf-card p { color: var(--text-1); line-height: 1.8; }
+.tf-list { padding-inline-start: 1.3em; color: var(--text-1); line-height: 1.75; }
+.tf-list li { margin-bottom: 4px; }
+.tf-list li::marker { color: var(--accent); font-weight: 700; }
+.tf-toc { padding-inline-start: 1.3em; }
+.tf-toc li { margin-bottom: 3px; }
+.tf-toc a { color: var(--text-0); text-decoration: none; }
+.tf-toc a:hover { color: var(--accent-bright); text-decoration: underline; }
+.tf-section-label { margin-top: 22px; }
+.tf-section { scroll-margin-top: 56px; margin-bottom: 22px; }
+.tf-section h4 { font-size: 1.1rem; font-weight: 700; color: var(--text-0); border-inline-start: 3px solid var(--accent); padding-inline-start: 10px; margin-bottom: 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.tf-p { color: var(--text-1); line-height: 1.9; margin-bottom: 12px; font-size: 0.98rem; overflow-wrap: anywhere; }
+.rtl-content .tf-p { font-size: 1.12rem; line-height: 2.15; }
+.tf-key { color: var(--accent-bright); font-weight: 650; }
+.tf-mark { background: rgba(245, 185, 122, 0.22); color: var(--text-0); border-radius: 4px; padding: 1px 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.tf-ts { font-size: 0.7rem; font-family: ui-monospace, monospace; color: var(--accent-bright); background: var(--accent-soft); border: 0; border-radius: 6px; padding: 1px 6px; margin-inline-end: 6px; cursor: pointer; vertical-align: 2px; }
+.tf-ts:hover { background: var(--accent); color: var(--bg-0); }
+.tf-ts-static { font-size: 0.75rem; color: var(--text-3); }
+.tf-terms > div { padding: 6px 0; border-bottom: 1px dashed var(--border); }
+.tf-terms > div:last-child { border-bottom: 0; }
+.tf-terms dt { font-weight: 650; color: var(--text-0); }
+.tf-terms dd { color: var(--text-2); font-size: 0.9rem; }
+.tf-quote { border-inline-start: 3px solid var(--accent); padding: 4px 12px; margin: 8px 0; color: var(--text-0); font-style: italic; }
+.rtl-content .tf-quote { font-style: normal; }

@@ -44,6 +44,39 @@ Tests: `npm run test:engine`.
 
 The Netlify site still works without the engine, using the cloud features below.
 
+### Transcribe every download, and تفريغ
+
+- Downloads tab → **Transcribe every download** switch. When it is on, each finished download is transcribed.
+- Engine settings → **Speech-to-text**: `auto` (GPU Whisper on a PC with an NVIDIA card, cloud otherwise), `local`, or `cloud`.
+  Cloud speech-to-text uses Gemini 2.5 Flash first, then Groq Whisper large-v3, then Gemini Flash-Lite.
+- Video → **تفريغ** tab: one structured document from the transcript. Headings, paragraphs, highlighted key
+  terms and key sentences, summary, key takeaways, contents, key terms, quotes, action points.
+  The text stays word for word: each paragraph is compared with the original lines, and if the AI changed
+  words, the original text is used instead. Export as `.md`, copy, or print to PDF.
+
+### Run it off the PC (server)
+
+The engine runs in Docker on any small Linux server. No GPU is needed (speech-to-text runs in the cloud).
+
+```bash
+docker build -t playlist-scope .
+docker run -d --restart unless-stopped -p 8775:8775 -v ps-data:/data \
+  -e PS_ACCESS_TOKEN=<long random text> \
+  -e PS_PUBLIC_HOST=<your.domain> \
+  -e PS_ALLOWED_ORIGINS=https://playlist-scope.netlify.app \
+  -e GEMINI_API_KEY=... -e GROQ_API_KEY=... -e MISTRAL_API_KEY=... \
+  playlist-scope
+```
+
+- Put HTTPS in front (Caddy: `your.domain { reverse_proxy localhost:8775 }`).
+- Open the Netlify site → Downloads → **On a server**, paste `https://your.domain` and the token.
+  Files are kept on the server; each finished job has **Save to this device**.
+- The engine refuses to listen on a public address without `PS_ACCESS_TOKEN`.
+- YouTube sometimes blocks data-center IPs. If downloads fail with a bot check, set
+  `YTDLP_COOKIES_FILE=/data/cookies.txt` (exported from your browser) or `YTDLP_PROXY=http://...`.
+- Other settings: `PS_PORT` (or `PORT`), `PS_DATA_DIR`, `PS_DOWNLOAD_DIR`.
+- CI builds this image and checks the token guard on every push.
+
 ---
 
 ## How AI features work
@@ -109,9 +142,14 @@ git push origin main
 
 CI runs in `.github/workflows/ci.yml`: build + Playwright QA + auto-deploy on main.
 
-Required GitHub secrets:
-- `NETLIFY_AUTH_TOKEN`
-- `NETLIFY_SITE_ID`
+The deploy job builds on Netlify, so the edge AI proxy ships too. It needs one GitHub secret:
+- `NETLIFY_AUTH_TOKEN` (a Netlify personal access token), or
+- `NETLIFY_MCP_PROXY` (the deploy link from the Netlify MCP `deploy-site` tool; it can expire).
+
+The AI proxy (`netlify/edge-functions/claude-proxy.js`) reads any number of keys per provider
+(`GEMINI_API_KEY`, `GEMINI_API_KEY_2`, ... and the same for GROQ, MISTRAL, OPENROUTER, ZAI, NVIDIA,
+DEEPSEEK, CEREBRAS, ANTHROPIC). Free providers go first, Anthropic last. A key that fails is skipped
+for a while; it never blocks the others.
 
 ## The AI enrichment agent
 

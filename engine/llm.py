@@ -153,38 +153,81 @@ def local_llm_up(url: str) -> bool:
 
 
 # ------------------------------------------------------------ cascade
+# Every free provider we have a key for, best first. A provider that answers
+# "bad key" or "no credit" is skipped for a while, so one dead key never slows
+# the chain down. Anthropic is in the list but not relied on.
+OPENAI_LIKE = [
+    # (label, key prefix in secrets, url, model, context tokens, extra body)
+    ("groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b", 7_000, {"reasoning_effort": "low"}),
+    ("mistral", "MISTRAL_API_KEY", "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest", 120_000, None),
+    ("openrouter", "OPENROUTER_API_KEY", "https://openrouter.ai/api/v1/chat/completions", "nvidia/nemotron-3-ultra-550b-a55b:free", 60_000, None),
+    ("zai", "ZAI_API_KEY", "https://api.z.ai/api/paas/v4/chat/completions", "glm-4.5-flash", 100_000, {"thinking": {"type": "disabled"}}),
+    ("nvidia", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1/chat/completions", "mistralai/mistral-large-4-1t-a52b", 120_000, None),
+    ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", 60_000, None),
+    ("cerebras", "CEREBRAS_API_KEY", "https://api.cerebras.ai/v1/chat/completions", "gpt-oss-120b", 60_000, None),
+    ("groq-qwen", "GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "qwen/qwen3.8-27b", 7_000, None),
+]
+COOLDOWN = {}  # label -> unix time until which the provider is skipped
+_DEAD_FOR = {"auth": 3600, "quota_exceeded": 900, "rate_limit": 60}
+
+
+def keys_for(k: dict, prefix: str) -> list[str]:
+    """All values for PREFIX, PREFIX_2, PREFIX_OLD ... in a stable order."""
+    names = sorted((n for n in k if n == prefix or n.startswith(prefix + "_")), key=lambda n: (n != prefix, n))
+    seen, out = set(), []
+    for n in names:
+        v = k[n]
+        if v and v not in seen:
+            seen.add(v)
+            out.append(v)
+    return out
+
+
+def gemini_keys(k: dict) -> list[str]:
+    vals = keys_for(k, "GEMINI_API_KEY") + keys_for(k, "GOOGLE_AI_KEY_1")
+    return [v for v in vals if v.startswith(("AIza", "AQ."))]
+
+
 def build_chain(req: dict, user_key: str | None = None) -> list[tuple[str, int, callable]]:
     """[(label, max_context_tokens, fn(req)->text)] in the order to try."""
     k = load_secrets()
     chain = []
     if user_key:
-        if user_key.startswith("AIza"):
+        if user_key.startswith(("AIza", "AQ.")):
             chain.append(("gemini (your key)", 900_000, lambda r: call_gemini(user_key, r)))
         elif user_key.startswith("gsk_"):
-            chain.append(("groq (your key)", 7_000, lambda r: call_openai_like("groq", "https://api.groq.com/openai/v1/chat/completions", user_key, "openai/gpt-oss-120b", r, {"reasoning_effort": "low"})))
+            chain.append(("groq (your key)", 7_000, lambda r: call_openai_like("groq", OPENAI_LIKE[0][2], user_key, OPENAI_LIKE[0][3], r, OPENAI_LIKE[0][5])))
         elif user_key.startswith("sk-or-"):
-            chain.append(("openrouter (your key)", 60_000, lambda r: call_openai_like("openrouter", "https://openrouter.ai/api/v1/chat/completions", user_key, "meta-llama/llama-3.3-70b-instruct:free", r)))
+            chain.append(("openrouter (your key)", 60_000, lambda r: call_openai_like("openrouter", OPENAI_LIKE[2][2], user_key, OPENAI_LIKE[2][3], r)))
         elif user_key.startswith("sk-ant-"):
             chain.append(("anthropic (your key)", 190_000, lambda r: call_anthropic(user_key, r)))
-    for name in ("GEMINI_API_KEY", "GEMINI_API_KEY_2"):
-        if k.get(name, "").startswith("AIza"):
-            key = k[name]
-            chain.append(("gemini", 900_000, lambda r, key=key: call_gemini(key, r)))
-            chain.append(("gemini-lite", 900_000, lambda r, key=key: call_gemini(key, r, "gemini-2.5-flash-lite")))
-    if k.get("ANTHROPIC_API_KEY"):
-        chain.append(("anthropic", 190_000, lambda r: call_anthropic(k["ANTHROPIC_API_KEY"], r)))
-    if k.get("MISTRAL_API_KEY"):
-        chain.append(("mistral", 120_000, lambda r: call_openai_like("mistral", "https://api.mistral.ai/v1/chat/completions", k["MISTRAL_API_KEY"], "mistral-small-latest", r)))
-    if k.get("GROQ_API_KEY"):
-        chain.append(("groq", 7_000, lambda r: call_openai_like("groq", "https://api.groq.com/openai/v1/chat/completions", k["GROQ_API_KEY"], "openai/gpt-oss-120b", r, {"reasoning_effort": "low"})))
-    if k.get("OPENROUTER_API_KEY"):
-        chain.append(("openrouter", 60_000, lambda r: call_openai_like("openrouter", "https://openrouter.ai/api/v1/chat/completions", k["OPENROUTER_API_KEY"], "meta-llama/llama-3.3-70b-instruct:free", r, headers={"X-Title": "Playlist Scope"})))
-        chain.append(("openrouter-free", 30_000, lambda r: call_openai_like("openrouter", "https://openrouter.ai/api/v1/chat/completions", k["OPENROUTER_API_KEY"], "openrouter/free", r, headers={"X-Title": "Playlist Scope"})))
+    gk = gemini_keys(k)
+    for i, key in enumerate(gk):
+        chain.append((f"gemini#{i + 1}", 900_000, lambda r, key=key: call_gemini(key, r)))
+    for i, key in enumerate(gk[:2]):
+        chain.append((f"gemini-lite#{i + 1}", 900_000, lambda r, key=key: call_gemini(key, r, "gemini-2.5-flash-lite")))
+    for label, prefix, url, model, ctx, extra in OPENAI_LIKE:
+        for i, key in enumerate(keys_for(k, prefix)):
+            name = label if i == 0 else f"{label}#{i + 1}"
+            hdr = {"X-Title": "Playlist Scope", "HTTP-Referer": "https://playlist-scope.netlify.app"} if label == "openrouter" else None
+            chain.append((name, ctx, lambda r, key=key, url=url, model=model, extra=extra, label=label, hdr=hdr:
+                          call_openai_like(label, url, key, model, r, extra, hdr)))
+    for i, key in enumerate(keys_for(k, "ANTHROPIC_API_KEY")):
+        chain.append(("anthropic" if i == 0 else f"anthropic#{i + 1}", 190_000, lambda r, key=key: call_anthropic(key, r)))
     local = k.get("LOCAL_LLM_URL") or "http://127.0.0.1:8080/v1"
     chain.append(("local", 30_000, lambda r: call_openai_like("local", local.rstrip("/") + "/chat/completions", "local", "local", r)))
     if has_image(req):
         chain = [c for c in chain if c[0].startswith(("gemini", "anthropic"))]
     return chain
+
+
+def providers_summary() -> list[str]:
+    seen = []
+    for label, _, _ in build_chain({"messages": []}):
+        base = label.split("#")[0]
+        if base not in seen and base != "local":
+            seen.append(base)
+    return seen
 
 
 def complete(req: dict, user_key: str | None = None) -> dict:
@@ -193,9 +236,13 @@ def complete(req: dict, user_key: str | None = None) -> dict:
     need = est_tokens(req)
     tried = []
     last: ProviderError | None = None
+    now = time.time()
     for label, ctx, fn in build_chain(req, user_key):
         if need > ctx:
             tried.append({"provider": label, "kind": "skipped_too_large"})
+            continue
+        if COOLDOWN.get(label, 0) > now:
+            tried.append({"provider": label, "kind": "cooling_down"})
             continue
         if label == "local" and not local_llm_up((load_secrets().get("LOCAL_LLM_URL") or "http://127.0.0.1:8080/v1")):
             tried.append({"provider": label, "kind": "offline"})
@@ -207,6 +254,8 @@ def complete(req: dict, user_key: str | None = None) -> dict:
             return {"content": [{"type": "text", "text": text}], "provider": label, "providers_tried": tried}
         except ProviderError as e:
             tried.append({"provider": label, "kind": e.kind, "status": e.status})
+            if e.kind in _DEAD_FOR:
+                COOLDOWN[label] = time.time() + _DEAD_FOR[e.kind]
             last = e
         except httpx.HTTPError as e:
             tried.append({"provider": label, "kind": "network"})
@@ -214,4 +263,3 @@ def complete(req: dict, user_key: str | None = None) -> dict:
     err = last or ProviderError("none", "no_api_key", 0, "No AI provider answered.")
     err.tried = tried  # type: ignore[attr-defined]
     raise err
-

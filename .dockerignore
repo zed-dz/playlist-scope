@@ -1,0 +1,7 @@
+node_modules
+dist
+.git
+Fetch Youtube
+engine/.env
+**/__pycache__
+.pytest_cache

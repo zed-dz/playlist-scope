@@ -27,17 +27,23 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 for _d in (DATA_DIR, AUDIO_CACHE, TRANSCRIPT_CACHE, CLIPS_TMP):
     _d.mkdir(parents=True, exist_ok=True)
 
-HOST = "127.0.0.1"
-PORT = int(os.environ.get("PS_PORT", "8775"))
+HOST = os.environ.get("PS_HOST", "127.0.0.1")
+PORT = int(os.environ.get("PS_PORT") or os.environ.get("PORT") or "8775")
+# Cloud mode: the engine answers to these host names (comma list, or "*"),
+# and every API call must carry PS_ACCESS_TOKEN.
+PUBLIC_HOSTS = [h.strip().lower() for h in os.environ.get("PS_PUBLIC_HOST", "").split(",") if h.strip()]
+EXTRA_ORIGINS = [o.strip() for o in os.environ.get("PS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
 DEFAULT_SETTINGS = {
-    "download_dir": str(HOME / "Videos" / "Playlist Scope"),
+    "download_dir": os.environ.get("PS_DOWNLOAD_DIR") or str(HOME / "Videos" / "Playlist Scope"),
     "max_parallel_downloads": 3,
     "fragments_per_download": 8,
     "default_quality": "1080",
     "whisper_model": "large-v3",
     "whisper_batched": True,
     "auto_whisper": False,  # run Whisper automatically when YouTube only has auto-captions
+    "auto_transcribe_downloads": False,  # transcribe every finished download
+    "whisper_backend": "auto",  # auto | local (this PC's GPU/CPU) | cloud (Groq/Gemini speech APIs)
 }
 
 _settings_lock = threading.Lock()
@@ -61,6 +67,8 @@ def save_settings(patch: dict) -> dict:
             current[k] = v
     current["max_parallel_downloads"] = max(1, min(8, int(current["max_parallel_downloads"])))
     current["fragments_per_download"] = max(1, min(32, int(current["fragments_per_download"])))
+    if current.get("whisper_backend") not in ("auto", "local", "cloud"):
+        current["whisper_backend"] = "auto"
     with _settings_lock:
         SETTINGS_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
     return current
@@ -104,10 +112,10 @@ def add_cuda_dll_dirs() -> None:
 
 
 # ---------------------------------------------------------------- secrets
-SECRET_NAMES = (
-    "GEMINI_API_KEY", "GEMINI_API_KEY_2", "GROQ_API_KEY", "MISTRAL_API_KEY",
-    "OPENROUTER_API_KEY", "CEREBRAS_API_KEY", "ANTHROPIC_API_KEY", "LOCAL_LLM_URL",
-)
+import re as _re
+
+# Any KEY_NAME that looks like a provider key or engine setting is accepted.
+SECRET_RE = _re.compile(r"^(?:[A-Z0-9]+_API_KEY(?:_[A-Z0-9]+)?|GOOGLE_AI_KEY_\d+|LOCAL_LLM_URL|PS_ACCESS_TOKEN|YTDLP_PROXY|YTDLP_COOKIES_FILE)$")
 
 
 def _parse_env_file(path: Path) -> dict:
@@ -119,7 +127,7 @@ def _parse_env_file(path: Path) -> dict:
                 continue
             k, v = line.split("=", 1)
             k, v = k.strip(), v.strip().strip('"').strip("'")
-            if k in SECRET_NAMES and v:
+            if SECRET_RE.match(k) and v:
                 out[k] = v
     except OSError:
         pass
@@ -134,12 +142,13 @@ def load_secrets() -> dict:
     files = [
         Path(os.environ["PS_SECRETS_FILE"]) if os.environ.get("PS_SECRETS_FILE") else None,
         WORK_ROOT / "claude-secrets" / "llm-provider-keys.txt",
+        WORK_ROOT / "claude-secrets" / "llm-keys-extra.txt",
         ENGINE_DIR / ".env",
     ]
     for f in files:
         if f and f.exists():
             keys.update(_parse_env_file(f))
-    for name in SECRET_NAMES:
-        if os.environ.get(name):
-            keys[name] = os.environ[name]
+    for name, value in os.environ.items():
+        if value and SECRET_RE.match(name):
+            keys[name] = value
     return keys

@@ -19,6 +19,7 @@ import yt_dlp
 
 from config import AUDIO_CACHE, TRANSCRIPT_CACHE, add_cuda_dll_dirs, load_settings
 from media import base_opts, segments_text
+import cloud_stt
 
 MODELS = {
     "large-v3": "large-v3",            # best quality, ~3 GB
@@ -254,7 +255,37 @@ class Transcriber:
                 if self.get(jid)["status"] != "canceled":
                     self._update(jid, status="error", error=str(e)[:400])
 
+    def _backend(self) -> str:
+        """local = faster-whisper on this machine; cloud = Groq/Gemini speech APIs."""
+        choice = load_settings().get("whisper_backend", "auto")
+        if choice in ("local", "cloud"):
+            return choice
+        try:
+            import ctranslate2
+            if ctranslate2.get_cuda_device_count() > 0:
+                return "local"
+        except Exception:
+            pass
+        return "cloud" if cloud_stt.available() else "local"
+
+    def _transcribe_cloud(self, jid: str, audio: str, job: dict) -> dict:
+        lang = None if job["language"] == "auto" else job["language"]
+        title = (job.get("title") or "").strip()
+        prompt = " ".join(x for x in (STYLE_PROMPTS.get(lang or ""), title[:200]) if x)
+        self._update(jid, stage="transcribing (cloud)")
+        res = cloud_stt.transcribe(audio, lang, prompt, split_by_words,
+                                   on_progress=lambda f: self._update(jid, progress=round(f, 3)),
+                                   is_canceled=lambda: self.get(jid)["status"] == "canceled")
+        segs = detect_hallucination_loops(res["segments"])
+        return {
+            "video_id": job["video_id"], "source": "whisper", "model": res["engine"], "device": "cloud",
+            "lang": res["lang"], "lang_probability": None, "duration": round(res["duration"] or 0, 1),
+            "segments": segs, "text": segments_text(segs), "created": time.time(),
+        }
+
     def _transcribe(self, jid: str, audio: str, job: dict) -> dict:
+        if self._backend() == "cloud":
+            return self._transcribe_cloud(jid, audio, job)
         # CUDA DLL problems often show up only at the first inference, not at load.
         try:
             return self._transcribe_once(jid, audio, job)

@@ -10,7 +10,7 @@
 // server because Gemini doesn't speak MCP — the proxy 501s gracefully when
 // MCP is requested without an Anthropic key.
 
-import { ENGINE_BASE, engineState } from './engine.js';
+import { ENGINE_BASE, engineState, engineHeaders } from './engine.js';
 
 const PROXY_URL = '/api/claude';
 const LEGACY_KEY = 'anthropic_api_key';
@@ -33,8 +33,7 @@ function proxyHeaders() {
 // there is no web-function time limit). Otherwise use the cloud proxy.
 async function dispatch(body, signal) {
   const viaEngine = engineState.online && !body.mcp_servers;
-  const headers = proxyHeaders();
-  if (viaEngine) headers['x-ps-client'] = '1';
+  const headers = viaEngine ? { ...proxyHeaders(), ...engineHeaders() } : proxyHeaders();
   return fetch(viaEngine ? `${ENGINE_BASE}/api/claude` : PROXY_URL, {
     method: 'POST',
     headers,

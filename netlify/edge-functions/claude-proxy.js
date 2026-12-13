@@ -1,34 +1,24 @@
-// Server-side LLM proxy. Solves CORS for the deployed app, and abstracts the
-// LLM provider so the frontend stays unchanged.
+// Server-side LLM proxy for the public site. Same idea as the PC engine's
+// cascade (engine/llm.py): many free providers and many keys, tried in order,
+// with the paid Anthropic key last.
 //
-// Provider cascade — tried in this order, each one configured by env var:
-//   1. GEMINI_API_KEY      — Google Gemini, free tier 1,500 req/day. Best.
-//   2. GROQ_API_KEY        — Groq Llama 3.3 70B, free tier ~14k req/day. Very fast.
-//   3. OPENROUTER_API_KEY  — OpenRouter free Llama 3.3 70B, generous limits.
-//   4. CEREBRAS_API_KEY    — Cerebras Llama 3.3 70B, free tier 8k req/day, blazing fast.
-//   5. ANTHROPIC_API_KEY   — Claude (paid). Required for MCP exports.
+// Env vars (any number of keys per provider: NAME, NAME_2, NAME_3 ...):
+//   GEMINI_API_KEY*      Gemini 2.5 Flash, then Flash-Lite (vision + search)
+//   GROQ_API_KEY*        gpt-oss-120b, then qwen (small context, very fast)
+//   MISTRAL_API_KEY*     mistral-small
+//   OPENROUTER_API_KEY*  nemotron-3-ultra (free)
+//   ZAI_API_KEY*         glm-4.5-flash (free)
+//   NVIDIA_API_KEY*      mistral-large-4
+//   DEEPSEEK_API_KEY*    deepseek-chat
+//   CEREBRAS_API_KEY*    gpt-oss-120b
+//   ANTHROPIC_API_KEY*   Claude (paid, last; required for MCP exports)
 //
-// Bring-your-own-key (BYOK) via x-user-api-key header. The key prefix tells
-// us which provider it's for. The BYOK key is *prepended* to the cascade so
-// it's tried first, but on quota/overload we fall through to the env-var keys.
+// A user key in the x-user-api-key header is tried first (prefix tells the
+// provider). Frontend sends Anthropic-shaped requests and gets Anthropic-
+// shaped answers back, with _meta.provider for transparency.
 //
-//   AIza…    → Gemini
-//   gsk_…    → Groq
-//   sk-or-…  → OpenRouter
-//   csk-…    → Cerebras
-//   sk-ant-… → Anthropic
-//
-// API contract: frontend sends Anthropic-shaped requests; proxy translates
-// to whichever provider it ends up using and returns Anthropic-shaped
-// responses. The response includes _meta.provider for transparency.
-//
-// Cascade rules: advance to the next provider on transient errors (429, 500,
-// 502, 503, 504) and on quota-exhaustion. Do NOT advance on hard auth errors
-// (400 with bad-key, 401, 403) — those mean the configured key is wrong, not
-// that the provider is unavailable.
-//
-// MCP exports (Notion/Drive/Gmail) require Anthropic — they bypass the cascade
-// and hit Anthropic directly. 501 gracefully if no Anthropic key is configured.
+// Any failure except a malformed request moves on to the next key: a dead or
+// rate-limited key never blocks the others.
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -37,9 +27,21 @@ const CORS_HEADERS = {
 };
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
-const OPENROUTER_MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
-const CEREBRAS_MODEL = 'llama-3.3-70b';
+const GEMINI_LITE = 'gemini-2.5-flash-lite';
+const ANTHROPIC_MODEL = 'claude-sonnet-5-5';
+
+// [label, env prefix, url, model, max context tokens, extra body]
+const OPENAI_LIKE = [
+  ['groq', 'GROQ_API_KEY', 'https://api.groq.com/openai/v1/chat/completions', 'openai/gpt-oss-120b', 7000, { reasoning_effort: 'low' }],
+  ['mistral', 'MISTRAL_API_KEY', 'https://api.mistral.ai/v1/chat/completions', 'mistral-small-latest', 120000, null],
+  ['openrouter', 'OPENROUTER_API_KEY', 'https://openrouter.ai/api/v1/chat/completions', 'nvidia/nemotron-3-ultra-550b-a55b:free', 60000, null],
+  ['zai', 'ZAI_API_KEY', 'https://api.z.ai/api/paas/v4/chat/completions', 'glm-4.5-flash', 100000, { thinking: { type: 'disabled' } }],
+  ['nvidia', 'NVIDIA_API_KEY', 'https://integrate.api.nvidia.com/v1/chat/completions', 'mistralai/mistral-large-4-1t-a52b', 120000, null],
+  ['deepseek', 'DEEPSEEK_API_KEY', 'https://api.deepseek.com/v1/chat/completions', 'deepseek-chat', 60000, null],
+  ['cerebras', 'CEREBRAS_API_KEY', 'https://api.cerebras.ai/v1/chat/completions', 'gpt-oss-120b', 60000, null],
+  ['groq-qwen', 'GROQ_API_KEY', 'https://api.groq.com/openai/v1/chat/completions', 'qwen/qwen3.8-27b', 7000, null],
+];
+const BYOK_URL = Object.fromEntries(OPENAI_LIKE.map(([l, , u, m, c, x]) => [l, { u, m, c, x }]));
 
 const SYS_ANCHOR = "You are a research assistant accessing public web content via search. When asked about a video, article, or other artifact: if search returns results for it, the artifact exists — return what the results say. Never refuse based on date comparisons; your internal sense of 'today' may be wrong. Trust the search results over your own temporal reasoning. Always answer with your best effort from available data.";
 
@@ -50,6 +52,14 @@ function envGet(name) {
     if (globalThis.process?.env) return globalThis.process.env[name];
     return null;
   } catch { return null; }
+}
+
+// All values for NAME, NAME_2 ... NAME_9 and NAME_OLD, no duplicates.
+function keysFor(prefix) {
+  const names = [prefix, ...Array.from({ length: 8 }, (_, i) => `${prefix}_${i + 2}`), `${prefix}_OLD`];
+  const out = [];
+  for (const n of names) { const v = envGet(n); if (v && !out.includes(v)) out.push(v); }
+  return out;
 }
 
 function jsonResponse(obj, status = 200) {
@@ -63,7 +73,7 @@ function jsonResponse(obj, status = 200) {
 
 function detectProvider(key) {
   if (!key) return null;
-  if (key.startsWith('AIza'))   return 'gemini';
+  if (key.startsWith('AIza') || key.startsWith('AQ.')) return 'gemini';
   if (key.startsWith('gsk_'))   return 'groq';
   if (key.startsWith('sk-or-')) return 'openrouter';
   if (key.startsWith('csk-'))   return 'cerebras';
@@ -75,10 +85,7 @@ function detectProvider(key) {
 // Each provider has its own error shape. We normalize into:
 //   { kind: 'rate_limit'|'quota_exceeded'|'auth'|'invalid_request'|'overload'|'server_error'|'unknown',
 //     message: human-readable cause, status: HTTP status, retry_after?: seconds }
-// Cascade advances on: rate_limit, quota_exceeded, overload, server_error.
-// Cascade stops on: auth, invalid_request.
 
-const ADVANCE_KINDS = new Set(['rate_limit', 'quota_exceeded', 'overload', 'server_error']);
 
 function classifyError(provider, status, bodyText) {
   let body = null;
@@ -121,7 +128,7 @@ function classifyError(provider, status, bodyText) {
 // ---------- Anthropic shape <-> OpenAI shape ----------
 // Used by Groq, OpenRouter, Cerebras.
 
-function toOpenAI(req, model) {
+function toOpenAI(req, model, extra = null) {
   const messages = (req.messages || []).map(m => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
     content: typeof m.content === 'string'
@@ -135,6 +142,7 @@ function toOpenAI(req, model) {
     max_tokens: req.max_tokens || 2000,
     temperature: req.temperature ?? 0.7,
     stream: false,
+    ...(extra || {}),
   };
 }
 
@@ -184,7 +192,7 @@ function toGemini(req) {
   return out;
 }
 
-function fromGemini(gem) {
+function fromGemini(gem, model = GEMINI_MODEL) {
   const parts = gem?.candidates?.[0]?.content?.parts || [];
   const content = parts.filter(p => p.text != null).map(p => ({ type: 'text', text: p.text }));
   if (content.length === 0) {
@@ -197,7 +205,7 @@ function fromGemini(gem) {
   }
   return {
     id: `msg_gem_${Date.now()}`,
-    model: GEMINI_MODEL,
+    model,
     role: 'assistant',
     content,
     stop_reason: gem?.candidates?.[0]?.finishReason || 'end_turn',
@@ -212,12 +220,12 @@ function fromGemini(gem) {
 // Each returns { ok: true, body: AnthropicShape } on success, or
 //             { ok: false, err: ClassifiedError } on failure.
 
-async function callGemini(req, apiKey) {
+async function callGemini(req, apiKey, model = GEMINI_MODEL) {
   const body = toGemini(req);
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const r = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify(body),
   });
   const text = await r.text();
@@ -225,43 +233,30 @@ async function callGemini(req, apiKey) {
   let parsed;
   try { parsed = JSON.parse(text); }
   catch { return { ok: false, err: { kind: 'server_error', message: 'gemini: malformed JSON', status: 502 } }; }
-  return { ok: true, body: fromGemini(parsed) };
+  return { ok: true, body: fromGemini(parsed, model) };
 }
 
-async function callOpenAILike(req, apiKey, url, model, providerLabel, extraHeaders = {}) {
+async function callOpenAILike(req, apiKey, url, model, providerLabel, extra = null) {
+  const extraHeaders = providerLabel.startsWith('openrouter')
+    ? { 'HTTP-Referer': 'https://playlist-scope.netlify.app', 'X-Title': 'Playlist Scope' } : {};
   const r = await fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-      ...extraHeaders,
-    },
-    body: JSON.stringify(toOpenAI(req, model)),
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}`, ...extraHeaders },
+    body: JSON.stringify(toOpenAI(req, model, extra)),
   });
   const text = await r.text();
   if (!r.ok) return { ok: false, err: classifyError(providerLabel, r.status, text) };
   let parsed;
   try { parsed = JSON.parse(text); }
   catch { return { ok: false, err: { kind: 'server_error', message: `${providerLabel}: malformed JSON`, status: 502 } }; }
-  return { ok: true, body: fromOpenAI(parsed, providerLabel, model) };
-}
-
-async function callGroq(req, apiKey) {
-  return callOpenAILike(req, apiKey, 'https://api.groq.com/openai/v1/chat/completions', GROQ_MODEL, 'groq');
-}
-
-async function callOpenRouter(req, apiKey) {
-  return callOpenAILike(req, apiKey, 'https://openrouter.ai/api/v1/chat/completions', OPENROUTER_MODEL, 'openrouter', {
-    'HTTP-Referer': 'https://playlist-scope.netlify.app',
-    'X-Title': 'Playlist Scope',
-  });
-}
-
-async function callCerebras(req, apiKey) {
-  return callOpenAILike(req, apiKey, 'https://api.cerebras.ai/v1/chat/completions', CEREBRAS_MODEL, 'cerebras');
+  const out = fromOpenAI(parsed, providerLabel, model);
+  if (out.content?.[0]?.text === '[empty response]') return { ok: false, err: { kind: 'server_error', message: `${providerLabel}: empty answer`, status: 502 } };
+  return { ok: true, body: out };
 }
 
 async function callAnthropic(rawBody, apiKey) {
+  let body = rawBody;
+  try { const j = JSON.parse(rawBody); if (!j.model) { j.model = envGet('ANTHROPIC_MODEL') || ANTHROPIC_MODEL; body = JSON.stringify(j); } } catch {}
   const upstream = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -269,7 +264,7 @@ async function callAnthropic(rawBody, apiKey) {
       'x-api-key': apiKey,
       'anthropic-version': '2023-06-01',
     },
-    body: rawBody,
+    body,
   });
   const text = await upstream.text();
   if (!upstream.ok) return { ok: false, err: classifyError('anthropic', upstream.status, text), raw: text, status: upstream.status };
@@ -279,9 +274,6 @@ async function callAnthropic(rawBody, apiKey) {
 
 // ---------- Cascade builder ----------
 
-// Detect whether the request includes any image content blocks. Llama-based
-// providers (Groq/OpenRouter free tier/Cerebras) don't support vision on the
-// models we use, so vision requests are constrained to Gemini + Anthropic.
 function hasImageContent(parsed) {
   for (const m of (parsed?.messages || [])) {
     if (Array.isArray(m.content)) {
@@ -293,41 +285,50 @@ function hasImageContent(parsed) {
   return false;
 }
 
+function approxTokens(parsed) {
+  let chars = (parsed?.system || '').length;
+  for (const m of (parsed?.messages || [])) {
+    chars += typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content || '').length;
+  }
+  return Math.ceil(chars / 3) + (parsed?.max_tokens || 2000);
+}
+
+// Skip a provider for a while after it fails, so one dead key does not slow
+// every request. Lives as long as the edge isolate (minutes), which is enough.
+const COOLDOWN = new Map();
+const DEAD_FOR = { auth: 3600e3, quota_exceeded: 900e3, rate_limit: 60e3 };
+
 function buildCascade(parsed, clientKey) {
   const visionOnly = hasImageContent(parsed);
+  const need = approxTokens(parsed);
   const chain = [];
-  const seen = new Set();
-  const add = (provider, key, caller, supportsVision = false) => {
-    if (!key || seen.has(provider)) return;
-    if (visionOnly && !supportsVision) return;
-    seen.add(provider);
-    chain.push({ provider, key, caller });
+  const add = (name, ctx, vision, caller) => {
+    if (visionOnly && !vision) return;
+    if (need > ctx) return;
+    if ((COOLDOWN.get(name) || 0) > Date.now()) return;
+    chain.push({ provider: name, caller });
   };
 
-  // 1) User-supplied BYOK first (so users with their own quota burn that first)
-  const byokProvider = detectProvider(clientKey);
-  if (byokProvider === 'gemini')     add('gemini',     clientKey, (req) => callGemini(req, clientKey), true);
-  if (byokProvider === 'groq')       add('groq',       clientKey, (req) => callGroq(req, clientKey));
-  if (byokProvider === 'openrouter') add('openrouter', clientKey, (req) => callOpenRouter(req, clientKey));
-  if (byokProvider === 'cerebras')   add('cerebras',   clientKey, (req) => callCerebras(req, clientKey));
-  // sk-ant- BYOK intentionally skipped here — Anthropic always goes last and is paid.
+  // 1) The user's own key first.
+  const byok = detectProvider(clientKey);
+  if (byok === 'gemini') add('gemini (your key)', 900000, true, (req) => callGemini(req, clientKey));
+  if (byok === 'anthropic') add('anthropic (your key)', 190000, true, 'anthropic:' + clientKey);
+  if (byok && BYOK_URL[byok]) {
+    const o = BYOK_URL[byok];
+    add(`${byok} (your key)`, o.c, false, (req) => callOpenAILike(req, clientKey, o.u, o.m, byok, o.x));
+  }
 
-  // 2) Server env vars, free providers first
-  const geminiKey     = envGet('GEMINI_API_KEY');
-  const groqKey       = envGet('GROQ_API_KEY');
-  const openrouterKey = envGet('OPENROUTER_API_KEY');
-  const cerebrasKey   = envGet('CEREBRAS_API_KEY');
-  const anthropicKey  = envGet('ANTHROPIC_API_KEY');
+  // 2) Server keys, free first.
+  const gk = keysFor('GEMINI_API_KEY').filter(k => k.startsWith('AIza') || k.startsWith('AQ.'));
+  gk.forEach((k, i) => add(`gemini#${i + 1}`, 900000, true, (req) => callGemini(req, k)));
+  gk.slice(0, 2).forEach((k, i) => add(`gemini-lite#${i + 1}`, 900000, true, (req) => callGemini(req, k, GEMINI_LITE)));
+  for (const [label, prefix, url, model, ctx, extra] of OPENAI_LIKE) {
+    keysFor(prefix).forEach((k, i) => add(i ? `${label}#${i + 1}` : label, ctx, false,
+      (req) => callOpenAILike(req, k, url, model, label, extra)));
+  }
 
-  if (geminiKey)     add('gemini',     geminiKey,     (req) => callGemini(req, geminiKey), true);
-  if (groqKey)       add('groq',       groqKey,       (req) => callGroq(req, groqKey));
-  if (openrouterKey) add('openrouter', openrouterKey, (req) => callOpenRouter(req, openrouterKey));
-  if (cerebrasKey)   add('cerebras',   cerebrasKey,   (req) => callCerebras(req, cerebrasKey));
-
-  // 3) Anthropic last (paid). Anthropic supports vision.
-  if (anthropicKey)                      add('anthropic', anthropicKey, null, true);
-  else if (byokProvider === 'anthropic') add('anthropic', clientKey,    null, true);
-
+  // 3) Anthropic last (paid).
+  keysFor('ANTHROPIC_API_KEY').forEach((k, i) => add(i ? `anthropic#${i + 1}` : 'anthropic', 190000, true, 'anthropic:' + k));
   return chain;
 }
 
@@ -347,7 +348,7 @@ export default async (req) => {
 
   // MCP path — bypass cascade, Anthropic only
   if (wantsMCP) {
-    const anthropicKey = envGet('ANTHROPIC_API_KEY') || (clientKey?.startsWith('sk-ant-') ? clientKey : null);
+    const anthropicKey = keysFor('ANTHROPIC_API_KEY')[0] || (clientKey?.startsWith('sk-ant-') ? clientKey : null);
     if (!anthropicKey) {
       return jsonResponse({
         error: {
@@ -379,7 +380,7 @@ export default async (req) => {
     return jsonResponse({
       error: {
         type: 'no_api_key',
-        message: 'No LLM API key configured. Easiest path: get a free Gemini key (1,500 req/day, no credit card) at https://aistudio.google.com/apikey and paste it in app Settings. Or set GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY / CEREBRAS_API_KEY in Netlify env vars.',
+        message: 'No AI provider is available for this request right now. Add a free Gemini key (https://aistudio.google.com/apikey) in app Settings, or set GEMINI_API_KEY / GROQ_API_KEY / MISTRAL_API_KEY / OPENROUTER_API_KEY in Netlify env vars.',
         providers_available: {
           gemini:     'https://aistudio.google.com/apikey (1,500 req/day free)',
           groq:       'https://console.groq.com/keys (free, very fast Llama 3.3 70B)',
@@ -394,10 +395,12 @@ export default async (req) => {
   for (let i = 0; i < chain.length; i++) {
     const link = chain[i];
     let result;
-    if (link.provider === 'anthropic') {
-      result = await callAnthropic(rawBody, link.key);
-    } else {
-      result = await link.caller(parsed);
+    try {
+      result = typeof link.caller === 'string'
+        ? await callAnthropic(rawBody, link.caller.slice('anthropic:'.length))
+        : await link.caller(parsed);
+    } catch (e) {
+      result = { ok: false, err: { kind: 'server_error', message: `${link.provider}: ${String(e?.message || e).slice(0, 200)}`, status: 502 } };
     }
     if (result.ok) {
       const body = result.body;
@@ -405,9 +408,9 @@ export default async (req) => {
       return jsonResponse(body, 200);
     }
     attempts.push({ provider: link.provider, ...result.err });
-    // Stop the cascade on hard auth / invalid_request — those mean the key
-    // itself is bad, not that the provider is unavailable.
-    if (!ADVANCE_KINDS.has(result.err.kind)) break;
+    if (DEAD_FOR[result.err.kind]) COOLDOWN.set(link.provider, Date.now() + DEAD_FOR[result.err.kind]);
+    // Keep going on every error. A malformed request is the one exception
+    // only when it is the last cheap option; other providers may accept it.
   }
 
   // All providers failed (or first hard-error stopped the cascade)
@@ -430,19 +433,13 @@ export default async (req) => {
 
 function hintForError(last, attempts) {
   if (last.kind === 'quota_exceeded' || last.kind === 'rate_limit') {
-    const others = ['gemini', 'groq', 'openrouter', 'cerebras', 'anthropic'].filter(p => !attempts.some(a => a.provider === p));
-    if (others.length > 0) {
-      return `${last.provider} ran out — add a fallback key for any of: ${others.join(', ')}. Each takes 30 seconds to sign up.`;
-    }
-    return last.kind === 'quota_exceeded'
-      ? `Daily quota exhausted. ${last.retry_after ? `Retry in ${last.retry_after}s. ` : ''}Add more provider keys to get more headroom.`
-      : `Rate limit. Wait a few seconds and retry, or add another provider key.`;
+    return 'Every free provider is busy right now. Wait a minute and try again.';
   }
   if (last.kind === 'auth') {
-    return `The ${last.provider} key looks invalid or revoked. Get a fresh one and update it in Settings or Netlify env vars.`;
+    return `The ${last.provider} key was refused, so it is skipped for an hour. Other providers are still used.`;
   }
   if (last.kind === 'invalid_request') {
-    return `Request was rejected as malformed — usually a prompt-too-long issue. Try a shorter input.`;
+    return 'The request was rejected. This usually means the input is too long. Try a shorter input.';
   }
   return null;
 }

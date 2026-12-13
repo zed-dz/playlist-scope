@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from '../Icon.jsx';
-import { useEngine, downloadsApi, listTranscriptions, saveSettings, connectEngine, engineOpenUrl, ENGINE_BASE } from '../../lib/engine.js';
+import { useEngine, downloadsApi, listTranscriptions, saveSettings, connectEngine, connectRemoteEngine, disconnectEngine, engineOpenUrl, ENGINE_BASE, isRemoteEngine, jobFileUrl } from '../../lib/engine.js';
 
 // Downloads — a download manager in the spirit of IDM / JDownloader:
 // paste any links (videos, playlists, channels, other sites), pick video or
@@ -36,7 +36,6 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   const [kind, setKind] = useState('video');
   const [quality, setQuality] = useState('1080');
   const [subs, setSubs] = useState(false);
-  const [transcribe, setTranscribe] = useState(false);
   const [jobs, setJobs] = useState([]);
   const [settings, setSettings] = useState(null);
   const [whisper, setWhisper] = useState([]);
@@ -67,7 +66,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   const start = async () => {
     if (!urls.length) return;
     try {
-      await downloadsApi.add({ urls, kind, quality, subs, transcribe });
+      await downloadsApi.add({ urls, kind, quality, subs, transcribe: !!settings?.auto_transcribe_downloads });
       toast.push(`${urls.length} link${urls.length > 1 ? 's' : ''} added`, { type: 'success' });
       setInput('');
     } catch (e) { toast.push('Could not add: ' + e.message, { type: 'error' }); }
@@ -114,7 +113,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
             <div className="text-xs" style={{ color: 'var(--text-2)' }}>Videos, playlists, channels — YouTube, Vimeo, X, TikTok, Facebook and 1,000+ more sites.</div>
           </div>
           <div className="flex gap-2">
-            <button className="btn-ghost text-xs" onClick={() => downloadsApi.open({})}><Icon name="folder" size={12} /> Open folder</button>
+            {!isRemoteEngine && <button className="btn-ghost text-xs" onClick={() => downloadsApi.open({})}><Icon name="folder" size={12} /> Open folder</button>}
             <button className="btn-ghost text-xs" onClick={() => setShowSettings(s => !s)}><Icon name="settings" size={12} /> Settings</button>
           </div>
         </div>
@@ -133,8 +132,9 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
           <label className="text-xs flex items-center gap-1" title="Save Arabic/English/French subtitles with the video">
             <input type="checkbox" checked={subs} onChange={e => setSubs(e.target.checked)} /> Subtitles
           </label>
-          <label className="text-xs flex items-center gap-1" title="After download, transcribe with Whisper large-v3 on your GPU">
-            <input type="checkbox" checked={transcribe} onChange={e => setTranscribe(e.target.checked)} /> Transcribe after
+          <label className="text-xs flex items-center gap-1 toggle-label" title="Every finished download is transcribed automatically. Saved as a setting.">
+            <input type="checkbox" role="switch" checked={!!settings?.auto_transcribe_downloads} disabled={!settings}
+                   onChange={e => updateSetting({ auto_transcribe_downloads: e.target.checked })} /> Transcribe every download
           </label>
           <div className="flex-1" />
           <button className="btn-ghost text-xs" onClick={pasteClipboard}><Icon name="copy" size={12} /> Paste</button>
@@ -158,6 +158,17 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
                 {[1, 4, 8, 16, 32].map(n => <option key={n} value={n}>{n}</option>)}
               </select>
             </label>
+            <label className="text-xs" style={{ color: 'var(--text-2)' }}>Speech-to-text
+              <select className="input-base mt-1" value={settings.whisper_backend || 'auto'} onChange={e => updateSetting({ whisper_backend: e.target.value })}>
+                <option value="auto">Auto (GPU if there is one, else cloud)</option>
+                <option value="local">This computer (Whisper large-v3)</option>
+                <option value="cloud">Cloud (Gemini, then Groq Whisper)</option>
+              </select>
+            </label>
+            <div className="text-xs md:col-span-2 flex items-end gap-2" style={{ color: 'var(--text-2)' }}>
+              <span>Engine: <span className="font-mono">{ENGINE_BASE || window.location.origin}</span> · speech now: <b>{engine.health?.stt_backend || '…'}</b></span>
+              {ENGINE_BASE && <button className="btn-ghost text-xs" onClick={disconnectEngine}>Disconnect</button>}
+            </div>
           </div>
         )}
       </div>
@@ -235,7 +246,8 @@ function JobRow({ j, act, onOpenUrl }) {
       <div className="flex items-center gap-1 flex-shrink-0">
         {running && <button className="btn-icon" title="Pause" onClick={() => act(j.id, 'pause')}><Icon name="pause" size={13} /></button>}
         {['paused', 'error', 'canceled'].includes(j.status) && <button className="btn-icon" title={j.status === 'paused' ? 'Resume' : 'Retry'} onClick={() => act(j.id, 'resume')}><Icon name={j.status === 'paused' ? 'play' : 'refresh'} size={13} /></button>}
-        {j.status === 'done' && <button className="btn-icon" title="Show in folder" onClick={() => downloadsApi.open({ job_id: j.id })}><Icon name="folder" size={13} /></button>}
+        {j.status === 'done' && <a className="btn-icon" title="Save to this device" href={jobFileUrl(j.id)} download><Icon name="download" size={13} /></a>}
+        {j.status === 'done' && !isRemoteEngine && <button className="btn-icon" title="Show in folder" onClick={() => downloadsApi.open({ job_id: j.id })}><Icon name="folder" size={13} /></button>}
         {j.status === 'done' && onOpenUrl && <button className="btn-icon" title="Open in Playlist Scope (transcript, Ask, Studio)" onClick={() => onOpenUrl(j.url)}><Icon name="sparkles" size={13} /></button>}
         {running && <button className="btn-icon" title="Cancel" onClick={() => act(j.id, 'cancel')}><Icon name="x" size={13} /></button>}
         {!running && <button className="btn-icon" title="Remove from list (file stays)" onClick={() => act(j.id, 'remove')}><Icon name="trash" size={13} /></button>}
@@ -252,22 +264,40 @@ function BookmarkletLink() {
 }
 
 export function EngineOffline() {
+  const engine = useEngine();
+  const [url, setUrl] = useState('');
+  const [token, setToken] = useState('');
   return (
-    <div className="card p-6 max-w-2xl">
-      <div className="display text-2xl mb-2">The local engine is off</div>
-      <p className="text-sm mb-3" style={{ color: 'var(--text-1)' }}>Downloads, Whisper transcription and Studio run on your PC. Start the engine:</p>
-      <ol className="text-sm space-y-1 list-decimal ml-5" style={{ color: 'var(--text-1)' }}>
-        <li>Double-click <code>Playlist Scope.cmd</code> in the project folder (or the desktop shortcut).</li>
-        {ENGINE_BASE === ''
-          ? <li>This page reconnects by itself within 10 seconds.</li>
-          : <li>Open <a href={engineOpenUrl} className="underline">{engineOpenUrl}</a> (the full app), or connect this page to it.</li>}
-      </ol>
-      {ENGINE_BASE !== '' && (
-        <div className="flex gap-2 mt-4 flex-wrap">
-          <a className="btn-primary" href={engineOpenUrl}>Open the full app</a>
-          <button className="btn-ghost" onClick={() => connectEngine()}>Connect this page</button>
+    <div className="card p-6 max-w-2xl space-y-4">
+      <div>
+        <div className="display text-2xl mb-2">The engine is not connected</div>
+        <p className="text-sm" style={{ color: 'var(--text-1)' }}>Downloads, transcription and Studio need the engine. It can run on your PC or on a server.</p>
+        {engine.authFailed && <p className="text-sm mt-2" style={{ color: 'var(--danger)' }}>The server refused the access token. Check it and connect again.</p>}
+      </div>
+      <div>
+        <div className="text-xs uppercase tracking-wider mb-1" style={{ color: 'var(--text-3)' }}>On this PC</div>
+        <ol className="text-sm space-y-1 list-decimal ml-5" style={{ color: 'var(--text-1)' }}>
+          <li>Double-click <code>Playlist Scope.cmd</code> (or the desktop shortcut).</li>
+          {ENGINE_BASE === ''
+            ? <li>This page reconnects by itself within 10 seconds.</li>
+            : <li>Open <a href={engineOpenUrl} className="underline">{engineOpenUrl}</a>, or connect this page to it.</li>}
+        </ol>
+        {ENGINE_BASE !== '' && !isRemoteEngine && (
+          <div className="flex gap-2 mt-3 flex-wrap">
+            <a className="btn-primary" href={engineOpenUrl}>Open the full app</a>
+            <button className="btn-ghost" onClick={() => connectEngine()}>Connect this page</button>
+          </div>
+        )}
+      </div>
+      <form className="space-y-2" onSubmit={e => { e.preventDefault(); if (url) connectRemoteEngine(url, token); }}>
+        <div className="text-xs uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>On a server</div>
+        <input className="input-base font-mono" placeholder="https://your-engine.example.com" value={url} onChange={e => setUrl(e.target.value)} inputMode="url" />
+        <input className="input-base font-mono" placeholder="Access token" type="password" value={token} onChange={e => setToken(e.target.value)} autoComplete="off" />
+        <div className="flex gap-2 flex-wrap">
+          <button className="btn-ghost" type="submit" disabled={!/^https?:\/\//.test(url)}>Connect to server</button>
+          {isRemoteEngine && <button className="btn-ghost" type="button" onClick={disconnectEngine}>Disconnect</button>}
         </div>
-      )}
+      </form>
     </div>
   );
 }

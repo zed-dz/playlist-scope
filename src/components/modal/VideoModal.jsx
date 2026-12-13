@@ -20,6 +20,7 @@ import VideoLinksTab from './tabs/VideoLinks.jsx';
 import AskTab from './tabs/Ask.jsx';
 import VisualizeTab from './tabs/Visualize.jsx';
 import StudioTab from './tabs/Studio.jsx';
+import TafrighTab from './tabs/Tafrigh.jsx';
 
 const TARGET_LANG_NAMES = { en: 'English', ar: 'Arabic', fr: 'French', es: 'Spanish', de: 'German', pt: 'Portuguese' };
 
@@ -230,6 +231,7 @@ ${ts}
 
   const tabs = [
     { id: 'transcript', label: `Transcript${fullText ? ' · ' + formatChars(fullText.length) : ''}` },
+    { id: 'tafrigh', label: <span className="flex items-center gap-1"><Icon name="book" size={12} /> تفريغ</span> },
     { id: 'ask', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={12} /> Ask</span> },
     { id: 'visualize', label: <span className="flex items-center gap-1"><Icon name="layers" size={12} /> Visualize</span> },
     { id: 'studio', label: <span className="flex items-center gap-1"><Icon name="play" size={12} /> Studio</span> },
@@ -317,6 +319,7 @@ ${ts}
           {tab === 'visualize' && <VisualizeTab
             video={video} transcriptObj={tObj} lang={lang} arabic={arabic} toast={toast} onSeek={seek} />}
           {tab === 'studio' && <StudioTab video={video} transcriptObj={tObj} currentTime={currentTime} toast={toast} />}
+          {tab === 'tafrigh' && <TafrighTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} toast={toast} />}
           {tab === 'ask' && <AskTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} />}
         </div>
       </div>

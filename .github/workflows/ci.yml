@@ -45,25 +45,50 @@ jobs:
           name: playlist-scope-dist
           path: dist
 
-  deploy-netlify:
-    needs: build-and-test
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+  docker-engine:
+    # Proves the off-PC container builds and answers, with the token guard on.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: playlist-scope-dist
-          path: dist
+      - name: Build image
+        run: docker build -t playlist-scope .
+      - name: Run and probe
+        shell: bash
+        run: |
+          docker run -d --name ps -p 8775:8775 -e PS_ACCESS_TOKEN=ci-token -e PS_PUBLIC_HOST=localhost playlist-scope
+          for i in $(seq 1 30); do curl -fsS -H 'Authorization: Bearer ci-token' http://localhost:8775/api/engine/health -o health.json && break; sleep 1; done
+          cat health.json | head -c 600; echo
+          grep -q '"cloud_mode": *true' health.json
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8775/api/engine/health)
+          echo "without token: $code"; test "$code" = "401"
+          curl -fsS http://localhost:8775/ | grep -qi '<div id="root"'
+          docker logs ps | tail -20
 
-      - name: Deploy to Netlify
-        uses: nwtgck/actions-netlify@v3.0
+  deploy-netlify:
+    # Builds on Netlify (web app + edge AI proxy). Uses a Netlify token when
+    # one is set; otherwise the Netlify MCP deploy link saved as a secret.
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          publish-dir: dist
-          production-branch: main
-          deploy-message: "Deploy ${{ github.sha }}"
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          node-version: 22
+      - name: Deploy to Netlify
+        shell: bash
+        timeout-minutes: 10
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-        timeout-minutes: 5
+          NETLIFY_MCP_PROXY: ${{ secrets.NETLIFY_MCP_PROXY }}
+          SITE_ID: 80af5f0f-64bf-4bb8-89f6-0ab050fd42de
+        run: |
+          if [ -n "$NETLIFY_AUTH_TOKEN" ]; then
+            npm ci
+            npx -y netlify-cli@latest deploy --build --prod --site "$SITE_ID" --message "CI ${GITHUB_SHA::7}"
+          elif [ -n "$NETLIFY_MCP_PROXY" ]; then
+            npx -y @netlify/mcp@latest --site-id "$SITE_ID" --proxy-path "$NETLIFY_MCP_PROXY" 2>&1 | tee deploy.log
+            ! grep -qiE "error|expired|unauthori[sz]ed|forbidden" deploy.log
+          else
+            echo "::error::No Netlify deploy credential (NETLIFY_AUTH_TOKEN or NETLIFY_MCP_PROXY)."; exit 1
+          fi
