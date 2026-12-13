@@ -21,10 +21,30 @@ function computeBase() {
 
 export const ENGINE_BASE = computeBase();
 
+// Only talk to the engine on its own page, or after the user chose to connect
+// (otherwise every visitor of the public site would ping their own PC and get
+// console errors).
+function engineAllowed() {
+  if (ENGINE_BASE === '') return true;
+  try { return !!localStorage.getItem('ps_engine_url'); } catch { return false; }
+}
+
+// Called from the "Connect" button when the app runs outside the engine.
+export function connectEngine(url = `http://127.0.0.1:${DEFAULT_PORT}`) {
+  try { localStorage.setItem('ps_engine_url', url); } catch {}
+  window.location.reload();
+}
+export const engineOpenUrl = `http://127.0.0.1:${DEFAULT_PORT}`;
+
 export const engineState = { online: false, health: null, checkedAt: 0 };
 const listeners = new Set();
 
 export async function probeEngine(timeoutMs = 1500) {
+  if (!engineAllowed()) {
+    engineState.online = false;
+    engineState.checkedAt = Date.now();
+    return false;
+  }
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

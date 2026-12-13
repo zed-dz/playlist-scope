@@ -18,6 +18,10 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: console_errs.append(m.text)
             if m.type == "error" and "compute-pressure" not in m.text else None)
+    # Thumbnails of videos YouTube has since removed return 404 from i.ytimg.com.
+    # That is outside the app, so those failed loads are not findings.
+    failed = []
+    page.on("response", lambda r: failed.append(r.url) if r.status >= 400 else None)
 
     page.goto(URL, wait_until="networkidle", timeout=30000)
     page.wait_for_selector("header", timeout=15000)
@@ -44,6 +48,10 @@ with sync_playwright() as p:
             note("BUG", f"modal/{vt}", str(e)[:80])
 
     for e in errors: note("BUG", "page", e[:160])
+    own_failed = [u for u in failed if "i.ytimg.com/" not in u]
+    if not own_failed:
+        console_errs = [e for e in console_errs if not e.startswith("Failed to load resource")]
+    for u in own_failed: note("WARN", "network", u[:160])
     for e in console_errs: note("WARN", "console", e[:160])
     b.close()
 

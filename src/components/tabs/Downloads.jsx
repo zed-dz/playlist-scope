@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from '../Icon.jsx';
-import { useEngine, downloadsApi, listTranscriptions, saveSettings } from '../../lib/engine.js';
+import { useEngine, downloadsApi, listTranscriptions, saveSettings, connectEngine, engineOpenUrl, ENGINE_BASE } from '../../lib/engine.js';
 
 // Downloads — a download manager in the spirit of IDM / JDownloader:
 // paste any links (videos, playlists, channels, other sites), pick video or
@@ -258,8 +258,16 @@ export function EngineOffline() {
       <p className="text-sm mb-3" style={{ color: 'var(--text-1)' }}>Downloads, Whisper transcription and Studio run on your PC. Start the engine:</p>
       <ol className="text-sm space-y-1 list-decimal ml-5" style={{ color: 'var(--text-1)' }}>
         <li>Double-click <code>Playlist Scope.cmd</code> in the project folder (or the desktop shortcut).</li>
-        <li>This page reconnects by itself within 10 seconds.</li>
+        {ENGINE_BASE === ''
+          ? <li>This page reconnects by itself within 10 seconds.</li>
+          : <li>Open <a href={engineOpenUrl} className="underline">{engineOpenUrl}</a> (the full app), or connect this page to it.</li>}
       </ol>
+      {ENGINE_BASE !== '' && (
+        <div className="flex gap-2 mt-4 flex-wrap">
+          <a className="btn-primary" href={engineOpenUrl}>Open the full app</a>
+          <button className="btn-ghost" onClick={() => connectEngine()}>Connect this page</button>
+        </div>
+      )}
     </div>
   );
 }
