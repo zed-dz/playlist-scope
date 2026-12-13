@@ -1,6 +1,45 @@
-// Storage chain: window.storage (Claude.ai host) → localStorage (Vite/standalone) → memory.
+// Storage chain: window.storage (Claude.ai host) → IndexedDB → localStorage → memory.
 // Same async interface so the rest of the app never knows which backend won.
+//
+// IndexedDB is the default in a normal browser: localStorage stops at ~5 MB,
+// which a few big playlists with timed transcripts fill up. Values written by
+// older versions to localStorage are read once and moved over.
 const _memStore = {};
+
+function idbBackend() {
+  const dbp = new Promise((resolve, reject) => {
+    const req = indexedDB.open('playlist-scope', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const run = (mode, fn) => dbp.then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', mode);
+    const r = fn(tx.objectStore('kv'));
+    tx.oncomplete = () => resolve(r?.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  }));
+  return {
+    name: 'IndexedDB',
+    async get(k) {
+      const v = await run('readonly', s => s.get(k));
+      if (v !== undefined) return v;
+      const legacy = window.localStorage?.getItem(k);
+      if (legacy != null) {
+        await run('readwrite', s => s.put(legacy, k));
+        try { window.localStorage.removeItem(k); } catch {}
+        return legacy;
+      }
+      return null;
+    },
+    async set(k, v) { await run('readwrite', s => s.put(v, k)); },
+    async del(k) {
+      await run('readwrite', s => s.delete(k));
+      try { window.localStorage?.removeItem(k); } catch {}
+    },
+  };
+}
 
 const _backend = (() => {
   if (typeof window !== 'undefined' && window.storage && typeof window.storage.set === 'function') {
@@ -10,6 +49,9 @@ const _backend = (() => {
       async set(k, v) { await window.storage.set(k, v); },
       async del(k) { await window.storage.delete(k); },
     };
+  }
+  if (typeof window !== 'undefined' && window.indexedDB) {
+    try { return idbBackend(); } catch { /* fall through */ }
   }
   if (typeof window !== 'undefined' && window.localStorage) {
     return {

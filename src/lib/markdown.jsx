@@ -17,10 +17,25 @@ export function highlightMatches(text, query) {
 }
 
 // Inline markdown → HTML string. Used inside dangerouslySetInnerHTML.
+// [m:ss] / [h:mm:ss] (also ranges like [1:20–2:05]) become buttons with
+// data-ts="<seconds>". A parent with onClick={handleTimestampClick(seek)}
+// turns them into jump-to-moment links.
+function tsToSec(t) { return t.split(':').map(Number).reduce((a, n) => a * 60 + n, 0); }
+
+export function handleTimestampClick(seek) {
+  return (e) => {
+    const el = e.target.closest?.('[data-ts]');
+    if (el) { e.preventDefault(); seek(Number(el.dataset.ts)); }
+  };
+}
+
 export function inlineMd(s) {
   if (!s) return '';
-  let html = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  let html = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // Only http(s) links: model output must never produce javascript: URLs.
+  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  html = html.replace(/\[(\d{1,2}:\d{2}(?::\d{2})?)(?:\s*[–—-]\s*\d{1,2}:\d{2}(?::\d{2})?)?\]/g,
+    (full, t) => `<button type="button" class="ts-link" data-ts="${tsToSec(t)}">${full.slice(1, -1)}</button>`);
   html = html.replace(/(^|[\s(])(https?:\/\/[^\s<)"']+)/g, (full, prefix, url) => `${prefix}<a href="${url}" target="_blank" rel="noopener">${url}</a>`);
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');

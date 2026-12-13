@@ -1,7 +1,9 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
+import { toPng } from 'html-to-image';
 import Icon from '../../Icon.jsx';
 import { FORMATS, generateVisualization, visualizationToMarkdown } from '../../../lib/visualize.js';
 import { slugify } from '../../../lib/format.js';
+import { parseTime, timestampedText, transcriptText } from '../../../lib/transcript.js';
 
 const COLOR_MAP = {
   amber:  { bg: 'rgba(212, 163, 115, 0.10)', bd: 'rgba(212, 163, 115, 0.35)', fg: 'var(--accent-bright)' },
@@ -13,13 +15,16 @@ const COLOR_MAP = {
 };
 const swatch = (c) => COLOR_MAP[c] || COLOR_MAP.amber;
 
-export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast }) {
-  const [format, setFormat] = useState('mindmap');
+export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast, onSeek }) {
+  const [format, setFormat] = useState('summary');
+  const canvasRef = useRef(null);
+  const text = transcriptText(transcriptObj);
+  const timed = transcriptObj?.segments?.length ? timestampedText(transcriptObj.segments, 15, 90000) : null;
   const [data, setData] = useState(null);
   const [status, setStatus] = useState('idle'); // idle|loading|done|error
   const [error, setError] = useState(null);
 
-  const hasTranscript = !!transcriptObj?.text;
+  const hasTranscript = !!text;
 
   const run = useCallback(async (chosen) => {
     const fmt = chosen || format;
@@ -30,14 +35,24 @@ export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast
     setStatus('loading'); setError(null); setData(null);
     try {
       const result = await generateVisualization({
-        format: fmt, video, transcript: transcriptObj.text, lang, arabic,
+        format: fmt, video, transcript: text, timed, lang, arabic,
       });
       setData({ format: fmt, body: result });
       setStatus('done');
     } catch (e) {
       setError(e.message); setStatus('error');
     }
-  }, [format, hasTranscript, video, transcriptObj, lang, arabic, toast]);
+  }, [format, hasTranscript, video, text, timed, lang, arabic, toast]);
+
+  const savePng = async () => {
+    if (!canvasRef.current) return;
+    try {
+      const url = await toPng(canvasRef.current, { pixelRatio: 2, backgroundColor: '#14110f', cacheBust: true });
+      const a = document.createElement('a');
+      a.href = url; a.download = `${slugify(video.title) || video.id}_${data.format}.png`; a.click();
+      toast.push('Saved as image', { type: 'success' });
+    } catch (e) { toast.push('Image export failed: ' + e.message, { type: 'error' }); }
+  };
 
   const onPickFormat = (id) => {
     setFormat(id);
@@ -108,6 +123,9 @@ export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast
             <button onClick={exportMarkdown} className="btn-ghost text-xs">
               <Icon name="download" size={12} /> Export Markdown
             </button>
+            <button onClick={savePng} className="btn-ghost text-xs">
+              <Icon name="download" size={12} /> Save as image
+            </button>
             <button onClick={copyJson} className="btn-ghost text-xs">
               <Icon name="copy" size={12} /> Copy JSON
             </button>
@@ -132,7 +150,11 @@ export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast
       )}
 
       {data && data.format === format && status === 'done' && (
-        <div className={`animate-in ${arabic ? 'rtl-content' : ''}`}>
+        <div ref={canvasRef} className={`animate-in viz-canvas ${arabic ? 'rtl-content' : ''}`}>
+          {format === 'summary'      && <SummaryView data={data.body} onSeek={onSeek} />}
+          {format === 'timeline'     && <TimelineView data={data.body} onSeek={onSeek} />}
+          {format === 'tree'         && <TreeView data={data.body} arabic={arabic} />}
+          {format === 'flashcards'   && <FlashcardsView data={data.body} onSeek={onSeek} />}
           {format === 'mindmap'      && <MindmapView data={data.body} arabic={arabic} />}
           {format === 'illustration' && <IllustrationView data={data.body} arabic={arabic} />}
           {format === 'workbook'     && <WorkbookView data={data.body} arabic={arabic} />}
@@ -141,6 +163,130 @@ export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast
           {format === 'steps'        && <StepsView data={data.body} arabic={arabic} />}
         </div>
       )}
+    </div>
+  );
+}
+
+// ---------- SUMMARY ----------
+function TimeChip({ time, onSeek }) {
+  const s = parseTime(time);
+  if (!time || s == null) return null;
+  return <button className="ts-link" onClick={() => onSeek?.(s)}>{time}</button>;
+}
+
+function SummaryView({ data, onSeek }) {
+  return (
+    <div className="card p-6 space-y-4">
+      <div className="display text-3xl">{data.title}</div>
+      {data.tldr && <p className="text-base" style={{ color: 'var(--text-0)', lineHeight: 1.7 }}>{data.tldr}</p>}
+      <ul className="space-y-2">
+        {(data.key_points || []).map((k, i) => (
+          <li key={i} className="flex gap-3 items-start text-sm" style={{ color: 'var(--text-1)' }}>
+            <span className="num" style={{ color: 'var(--accent-bright)', minWidth: 18 }}>{i + 1}.</span>
+            <span className="flex-1">{k.point}</span>
+            <TimeChip time={k.time} onSeek={onSeek} />
+          </li>
+        ))}
+      </ul>
+      {(data.who_for || data.verdict) && (
+        <div className="grid md:grid-cols-2 gap-3">
+          {data.who_for && <div className="card p-3" style={{ background: 'var(--bg-2)' }}><div className="text-xs uppercase tracking-wider mb-1" style={{ color: 'var(--text-3)' }}>Who it is for</div><div className="text-sm">{data.who_for}</div></div>}
+          {data.verdict && <div className="card p-3" style={{ background: 'var(--bg-2)' }}><div className="text-xs uppercase tracking-wider mb-1" style={{ color: 'var(--text-3)' }}>Verdict</div><div className="text-sm">{data.verdict}</div></div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- TIMELINE ----------
+function TimelineView({ data, onSeek }) {
+  return (
+    <div className="card p-6">
+      <div className="display text-2xl mb-4">{data.title}</div>
+      <div className="timeline">
+        {(data.events || []).map((e, i) => (
+          <div key={i} className="timeline-item">
+            <div className="timeline-dot" />
+            <div className="flex items-center gap-2 mb-1"><TimeChip time={e.time} onSeek={onSeek} /><span className="font-medium text-sm" style={{ color: 'var(--text-0)' }}>{e.title}</span></div>
+            {e.detail && <div className="text-xs" style={{ color: 'var(--text-2)' }}>{e.detail}</div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------- CONCEPT TREE (SVG) ----------
+const TREE_COLORS = { amber: '#f5b97a', blue: '#7eb6d4', green: '#84cc8a', purple: '#b08ad4', pink: '#c68aaa', cyan: '#7ed4c8' };
+
+function layoutTree(root) {
+  // Tidy layout: leaves get consecutive rows; parents sit at the middle of their children.
+  let row = 0;
+  const nodes = [], links = [];
+  const walk = (n, depth, color, parent) => {
+    const kids = n.children || [];
+    const me = { label: n.label, depth, color };
+    nodes.push(me);
+    if (parent) links.push([parent, me]);
+    if (!kids.length) { me.row = row++; }
+    else {
+      const placed = kids.map(k => walk(k, depth + 1, color, me));
+      me.row = (placed[0].row + placed[placed.length - 1].row) / 2;
+    }
+    return me;
+  };
+  const rootNode = { label: root.title, depth: 0, color: '#f5ede1' };
+  nodes.push(rootNode);
+  const tops = (root.branches || []).map(b => walk(b, 1, TREE_COLORS[b.color] || TREE_COLORS.amber, rootNode));
+  rootNode.row = tops.length ? (tops[0].row + tops[tops.length - 1].row) / 2 : 0;
+  return { nodes, links, rows: Math.max(1, row) };
+}
+
+function TreeView({ data, arabic }) {
+  const { nodes, links, rows } = layoutTree(data);
+  const colW = 230, rowH = 34, padX = 20, padY = 24;
+  const maxDepth = Math.max(...nodes.map(n => n.depth));
+  const W = padX * 2 + (maxDepth + 1) * colW, H = padY * 2 + rows * rowH;
+  const x = (n) => arabic ? W - padX - n.depth * colW - 180 : padX + n.depth * colW;
+  const y = (n) => padY + n.row * rowH + rowH / 2;
+  return (
+    <div className="card p-4 overflow-x-auto">
+      {data.subtitle && <div className="text-xs mb-2" style={{ color: 'var(--text-2)' }}>{data.subtitle}</div>}
+      <svg width={W} height={H} style={{ display: 'block', minWidth: W }} direction={arabic ? 'rtl' : 'ltr'}>
+        {links.map(([a, b], i) => {
+          const x1 = arabic ? x(a) : x(a) + 180, x2 = arabic ? x(b) + 180 : x(b);
+          const mx = (x1 + x2) / 2;
+          return <path key={i} d={`M${x1},${y(a)} C${mx},${y(a)} ${mx},${y(b)} ${x2},${y(b)}`} fill="none" stroke={b.color} strokeOpacity="0.55" strokeWidth={b.depth === 1 ? 2.2 : 1.4} />;
+        })}
+        {nodes.map((n, i) => (
+          <g key={i} transform={`translate(${x(n)},${y(n) - 13})`}>
+            <rect width="180" height="26" rx="13" fill={n.depth === 0 ? '#322a24' : '#1c1815'} stroke={n.color} strokeOpacity={n.depth <= 1 ? 0.9 : 0.4} />
+            <text x="90" y="17" textAnchor="middle" fontSize={n.depth <= 1 ? 12.5 : 11.5} fill={n.depth <= 1 ? n.color : '#c9bfb0'}
+                  fontWeight={n.depth <= 1 ? 600 : 400} fontFamily="Geist, system-ui, sans-serif">
+              {(n.label || '').length > 28 ? n.label.slice(0, 27) + '…' : n.label}
+            </text>
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+// ---------- FLASHCARDS ----------
+function FlashcardsView({ data, onSeek }) {
+  const [flipped, setFlipped] = useState({});
+  return (
+    <div>
+      <div className="display text-2xl mb-3">{data.title}</div>
+      <div className="grid md:grid-cols-2 gap-3">
+        {(data.cards || []).map((c, i) => (
+          <div key={i} className={`flashcard card p-5 ${flipped[i] ? 'flipped' : ''}`} onClick={() => setFlipped(f => ({ ...f, [i]: !f[i] }))}>
+            <div className="text-xs uppercase tracking-wider mb-2" style={{ color: 'var(--text-3)' }}>{flipped[i] ? 'Answer' : `Card ${i + 1}`}</div>
+            <div className="text-sm" style={{ color: flipped[i] ? 'var(--accent-bright)' : 'var(--text-0)', lineHeight: 1.6 }}>{flipped[i] ? c.a : c.q}</div>
+            {flipped[i] && c.time && <div className="mt-2" onClick={e => e.stopPropagation()}><TimeChip time={c.time} onSeek={onSeek} /></div>}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

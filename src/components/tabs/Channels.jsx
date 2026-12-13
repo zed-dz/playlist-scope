@@ -33,7 +33,7 @@ export default function ChannelsTab({ data, onJumpToVideos, onOpenVideo }) {
               </div>
               <div className="flex flex-wrap gap-1 mt-2">
                 {ch.videos.slice(0, 8).map(v => (
-                  <button key={v.id} className="chip chip-clickable" onClick={() => onOpenVideo(v)}>
+                  <button key={v.id} className="chip chip-clickable max-w-full truncate text-left" onClick={() => onOpenVideo(v)}>
                     #{v.index} · {v.title.length > 50 ? v.title.slice(0, 50) + '…' : v.title}
                   </button>
                 ))}

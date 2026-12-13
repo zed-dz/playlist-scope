@@ -1,0 +1,441 @@
+"""Playlist Scope engine — local HTTP server.
+
+Run:  python engine/server.py      (then open http://127.0.0.1:8775)
+
+Serves the built web app and the /api/* routes it uses for downloads,
+captions, Whisper transcription, AI answers and video clips. Listens on
+127.0.0.1 only, so nothing outside this PC can reach it.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
+
+import config  # noqa: E402
+from clips import ClipMaker  # noqa: E402
+from downloads import DownloadManager  # noqa: E402
+import llm  # noqa: E402
+import media  # noqa: E402
+from transcribe import MODELS, Transcriber, load_cached  # noqa: E402
+
+VERSION = "4.0.0"
+ALLOWED_ORIGINS = [
+    "http://localhost:5173", "http://127.0.0.1:5173",
+    f"http://localhost:{config.PORT}", f"http://127.0.0.1:{config.PORT}",
+    "https://playlist-scope.netlify.app",
+]
+
+app = FastAPI(title="Playlist Scope engine", version=VERSION, docs_url=None, redoc_url=None)
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+
+transcriber = Transcriber()
+
+
+def _after_download(job: dict):
+    if job.get("transcribe") and job.get("filepath") and job.get("video_id"):
+        transcriber.submit(job["video_id"], url=job.get("url"), file=job["filepath"], title=job.get("title") or "")
+
+
+downloads = DownloadManager(on_done=_after_download)
+clips = ClipMaker()
+ingest_jobs: dict[str, dict] = {}
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    # 1) DNS-rebinding guard: only answer to our own host names.
+    host = (request.headers.get("host") or "").split(":")[0]
+    if host not in ("127.0.0.1", "localhost"):
+        return JSONResponse({"error": {"type": "forbidden", "message": "bad host"}}, status_code=403)
+    # 2) CSRF guard: a web page can't send a custom header to us without a CORS
+    #    pre-flight, and the pre-flight only passes for ALLOWED_ORIGINS.
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/api/"):
+        if request.headers.get("x-ps-client") != "1":
+            return JSONResponse({"error": {"type": "forbidden", "message": "missing client header"}}, status_code=403)
+    return await call_next(request)
+
+
+def body_or_400(data: dict, *keys):
+    for k in keys:
+        if not data.get(k):
+            raise HTTPException(400, f"missing '{k}'")
+
+
+# ------------------------------------------------------------ health/settings
+@app.get("/api/engine/health")
+def health():
+    gpu = None
+    try:
+        import ctranslate2
+        gpu = ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        gpu = False
+    hf = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub"
+    cached = sorted(p.name.replace("models--", "").replace("--", "/") for p in hf.glob("models--*whisper*")) if hf.exists() else []
+    keys = config.load_secrets()
+    providers = [n for n, k in (("gemini", "GEMINI_API_KEY"), ("gemini-2", "GEMINI_API_KEY_2"), ("mistral", "MISTRAL_API_KEY"),
+                                ("groq", "GROQ_API_KEY"), ("openrouter", "OPENROUTER_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")) if keys.get(k)]
+    return {
+        "ok": True, "engine": "playlist-scope", "version": VERSION,
+        "gpu": gpu, "ffmpeg": bool(config.FFMPEG), "node": bool(config.NODE), "aria2c": bool(config.ARIA2C),
+        "whisper_models_cached": cached, "whisper": transcriber.status(), "llm_providers": providers,
+        "settings": config.load_settings(), "models": list(MODELS),
+    }
+
+
+@app.get("/api/engine/settings")
+def get_settings():
+    return config.load_settings()
+
+
+@app.post("/api/engine/settings")
+async def set_settings(request: Request):
+    return config.save_settings(await request.json())
+
+
+# ------------------------------------------------------------ ingest (metadata + captions)
+def _apply_cached_whisper(video: dict):
+    cached = load_cached(video["id"])
+    if cached and cached.get("segments"):
+        video.update(segments=cached["segments"], transcript=cached["text"], transcript_chars=len(cached["text"]),
+                     transcript_lang=cached.get("lang") or video["transcript_lang"], transcript_source="whisper",
+                     content_lang=(cached.get("lang") or video["content_lang"]).split("-")[0])
+
+
+def _run_ingest(jid: str, url: str, max_videos: int, comments: int):
+    job = ingest_jobs[jid]
+    try:
+        res = media.ingest(url, max_videos=max_videos, comments=comments,
+                           on_progress=lambda p: job.update(progress=p), cancel=job["cancel"])
+        for v in res["videos"]:
+            _apply_cached_whisper(v)
+        if not job["cancel"].is_set():
+            job.update(status="done", result=res)
+    except Exception as e:
+        job.update(status="error", error=str(e).replace("ERROR: ", "")[:400])
+
+
+@app.post("/api/ingest")
+async def start_ingest(request: Request):
+    data = await request.json()
+    body_or_400(data, "url")
+    jid = uuid.uuid4().hex[:12]
+    ingest_jobs[jid] = {"id": jid, "status": "running", "progress": {"stage": "start", "done": 0, "total": 0, "current": ""},
+                        "result": None, "error": None, "cancel": threading.Event(), "created": time.time()}
+    max_videos = max(1, min(500, int(data.get("max_videos") or 50)))
+    threading.Thread(target=_run_ingest, args=(jid, data["url"], max_videos, int(data.get("comments", 25))), daemon=True).start()
+    return {"id": jid}
+
+
+@app.get("/api/ingest/{jid}")
+def get_ingest(jid: str):
+    job = ingest_jobs.get(jid)
+    if not job:
+        raise HTTPException(404, "unknown job")
+    return {k: v for k, v in job.items() if k != "cancel"}
+
+
+@app.post("/api/ingest/{jid}/cancel")
+def cancel_ingest(jid: str):
+    job = ingest_jobs.get(jid)
+    if job:
+        job["cancel"].set()
+        job["status"] = "canceled"
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ AI
+@app.post("/api/claude")
+async def ai(request: Request):
+    req = await request.json()
+    if req.get("mcp_servers"):
+        return JSONResponse({"error": {"type": "mcp_needs_anthropic", "message": "Notion/Drive/Gmail export needs the cloud version with an Anthropic key."}}, status_code=501)
+    user_key = request.headers.get("x-user-api-key")
+    req.pop("tools", None)  # web search is not needed: the engine has the real transcript
+    try:
+        import anyio
+        return await anyio.to_thread.run_sync(lambda: llm.complete(req, user_key))
+    except llm.ProviderError as e:
+        tried = getattr(e, "tried", [])
+        real = [t for t in tried if t.get("kind") not in ("offline", "skipped_too_large")]
+        hint = ("All AI providers are busy or out of free quota. Wait a minute and try again." if real
+                else "No AI key found. Add one to engine/.env (for example GEMINI_API_KEY) and restart the engine.")
+        return JSONResponse({"error": {"type": e.kind, "provider": e.provider, "status": e.status,
+                                       "message": e.message[:300], "hint": hint, "providers_tried": tried}}, status_code=502)
+
+
+# ------------------------------------------------------------ downloads
+@app.get("/api/downloads")
+def list_downloads():
+    return {"jobs": downloads.list(), "settings": config.load_settings()}
+
+
+@app.post("/api/downloads")
+async def add_downloads(request: Request):
+    d = await request.json()
+    urls = d.get("urls") or ([d["url"]] if d.get("url") else [])
+    if not urls:
+        raise HTTPException(400, "missing urls")
+    kind = "audio" if d.get("kind") == "audio" else "video"
+    return downloads.add(urls, kind=kind, quality=str(d.get("quality") or config.load_settings()["default_quality"]),
+                         subs=bool(d.get("subs")), transcribe=bool(d.get("transcribe")), folder=d.get("folder"))
+
+
+@app.post("/api/downloads/{jid}/{action}")
+def download_action(jid: str, action: str):
+    if jid == "all":
+        if action == "pause":
+            downloads.pause_all()
+        elif action == "resume":
+            downloads.resume_all()
+        elif action == "clear":
+            downloads.clear_finished()
+        return {"ok": True}
+    fn = {"pause": downloads.pause, "resume": downloads.resume, "retry": downloads.retry,
+          "cancel": downloads.cancel, "remove": downloads.remove}.get(action)
+    if not fn:
+        raise HTTPException(400, "unknown action")
+    fn(jid)
+    return {"ok": True, "job": downloads.get(jid)}
+
+
+def _reveal(path: Path):
+    if sys.platform == "win32":
+        if path.is_file():
+            subprocess.Popen(["explorer", "/select,", str(path)])
+        else:
+            os.startfile(str(path))  # type: ignore[attr-defined]
+
+
+@app.post("/api/open")
+async def open_path(request: Request):
+    """Open the downloads folder, or show one finished file in Explorer.
+    Only paths the engine itself produced can be opened."""
+    d = await request.json()
+    if d.get("job_id"):
+        raw = (downloads.get(d["job_id"]) or {}).get("filepath")
+        if not raw:
+            raise HTTPException(404, "file not found")
+        p = Path(raw)
+    elif d.get("clip_id"):
+        raw = (clips.get(d["clip_id"]) or {}).get("output")
+        if not raw:
+            raise HTTPException(404, "file not found")
+        p = Path(raw)
+    else:
+        p = Path(config.load_settings()["download_dir"])
+        p.mkdir(parents=True, exist_ok=True)
+    if not p.exists():
+        raise HTTPException(404, "file not found")
+    _reveal(p)
+    return {"ok": True}
+
+
+@app.get("/api/media/video/{video_id}")
+def media_for_video(video_id: str):
+    j = downloads.find_file(video_id, "video") or downloads.find_file(video_id)
+    if not j:
+        raise HTTPException(404, "not downloaded")
+    return FileResponse(j["filepath"])
+
+
+@app.get("/api/media/has/{video_id}")
+def has_media(video_id: str):
+    j = downloads.find_file(video_id, "video")
+    return {"video": bool(j), "job_id": j["id"] if j else None}
+
+
+@app.get("/api/media/clip/{clip_id}")
+def media_clip(clip_id: str):
+    c = clips.get(clip_id)
+    if not c or not c.get("output") or not Path(c["output"]).exists():
+        raise HTTPException(404, "no clip")
+    return FileResponse(c["output"])
+
+
+# ------------------------------------------------------------ transcription
+@app.post("/api/transcribe")
+async def start_transcribe(request: Request):
+    d = await request.json()
+    body_or_400(d, "video_id")
+    local = downloads.find_file(d["video_id"])
+    url = d.get("url") or f"https://www.youtube.com/watch?v={d['video_id']}"
+    return transcriber.submit(d["video_id"], url=url, file=local["filepath"] if local else None,
+                              language=d.get("language") or "auto", model=d.get("model"), title=d.get("title") or "")
+
+
+@app.get("/api/transcribe")
+def list_transcribe():
+    return {"jobs": transcriber.list(), "status": transcriber.status()}
+
+
+@app.get("/api/transcribe/{jid}")
+def get_transcribe(jid: str):
+    j = transcriber.get(jid)
+    if not j:
+        raise HTTPException(404, "unknown job")
+    return j
+
+
+@app.post("/api/transcribe/{jid}/cancel")
+def cancel_transcribe(jid: str):
+    transcriber.cancel(jid)
+    return {"ok": True}
+
+
+@app.get("/api/transcript/{video_id}")
+def cached_transcript(video_id: str):
+    c = load_cached(video_id)
+    if not c:
+        raise HTTPException(404, "no transcript")
+    return c
+
+
+POLISH_SYSTEM = (
+    "You fix speech-to-text transcripts. You get numbered lines. Fix ONLY clear recognition mistakes, "
+    "spelling, punctuation, casing and wrongly split words. Never translate, never summarize, never add or "
+    "drop content, never merge or split lines. Keep the language and script of each line exactly as spoken "
+    "(Arabic stays Arabic, French stays French, mixed lines stay mixed). Return ONLY a JSON array of strings, "
+    "one per input line, same order and same count."
+)
+
+
+@app.post("/api/polish")
+async def polish(request: Request):
+    """Clean one batch of transcript lines with the LLM. Returns the original
+    line wherever the model's answer can't be trusted."""
+    import json as _json
+    import anyio
+    d = await request.json()
+    lines = [str(x) for x in (d.get("lines") or [])][:120]
+    if not lines:
+        return {"lines": []}
+    ctx = f"Video title: {d.get('title', '')}\n" if d.get("title") else ""
+    prompt = ctx + "Lines:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(lines))
+    req = {"system": POLISH_SYSTEM, "messages": [{"role": "user", "content": prompt}], "max_tokens": 6000, "temperature": 0}
+    try:
+        res = await anyio.to_thread.run_sync(lambda: llm.complete(req))
+    except llm.ProviderError as e:
+        return JSONResponse({"error": {"type": e.kind, "message": e.message[:200]}}, status_code=502)
+    raw = res["content"][0]["text"].strip()
+    s, e = raw.find("["), raw.rfind("]")
+    try:
+        out = _json.loads(raw[s:e + 1])
+    except ValueError:
+        return {"lines": lines, "changed": 0, "provider": res.get("provider"), "note": "model answer not usable"}
+    if not isinstance(out, list) or len(out) != len(lines):
+        return {"lines": lines, "changed": 0, "provider": res.get("provider"), "note": "line count mismatch"}
+    final = []
+    for orig, new in zip(lines, out):
+        new = str(new).strip()
+        # Guard: reject edits that change the length a lot (likely rewrites).
+        ok = new and 0.6 <= len(new) / max(1, len(orig)) <= 1.5
+        final.append(new if ok else orig)
+    return {"lines": final, "changed": sum(a != b for a, b in zip(lines, final)), "provider": res.get("provider")}
+
+
+LANG_NAMES = {"ar": "Arabic (Modern Standard Arabic)", "en": "English", "fr": "French", "es": "Spanish", "de": "German", "pt": "Portuguese"}
+
+
+@app.post("/api/translate-lines")
+async def translate_lines(request: Request):
+    """Translate subtitle lines one-to-one, so timestamps stay valid."""
+    import json as _json
+    import anyio
+    d = await request.json()
+    lines = [str(x) for x in (d.get("lines") or [])][:120]
+    target = LANG_NAMES.get(d.get("target") or "en", d.get("target") or "English")
+    if not lines:
+        return {"lines": []}
+    system = (f"You translate subtitle lines into {target}. Translate each numbered line on its own, faithfully and "
+              "naturally, keeping names, numbers and technical terms. Never merge, split, skip or add lines. "
+              "Return ONLY a JSON array of strings: one translation per input line, same order, same count.")
+    prompt = (f"Video title: {d.get('title', '')}\n" if d.get("title") else "") + "Lines:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(lines))
+    req = {"system": system, "messages": [{"role": "user", "content": prompt}], "max_tokens": 8000, "temperature": 0.2}
+    try:
+        res = await anyio.to_thread.run_sync(lambda: llm.complete(req))
+    except llm.ProviderError as e:
+        return JSONResponse({"error": {"type": e.kind, "message": e.message[:200]}}, status_code=502)
+    raw = res["content"][0]["text"].strip()
+    s, e = raw.find("["), raw.rfind("]")
+    try:
+        out = _json.loads(raw[s:e + 1])
+    except ValueError:
+        return JSONResponse({"error": {"type": "bad_answer", "message": "The AI answer was not usable. Try again."}}, status_code=502)
+    if not isinstance(out, list) or len(out) != len(lines):
+        return JSONResponse({"error": {"type": "bad_answer", "message": "The AI returned a different number of lines. Try again."}}, status_code=502)
+    return {"lines": [str(x).strip() for x in out], "provider": res.get("provider")}
+
+
+# ------------------------------------------------------------ clips
+@app.post("/api/clips")
+async def make_clip(request: Request):
+    d = await request.json()
+    body_or_400(d, "video_id")
+    src = downloads.find_file(d["video_id"], "video")
+    if not src:
+        raise HTTPException(409, "Download the video first (Video, not Audio).")
+    ranges = [{"start": float(r["start"]), "end": float(r["end"]) if r.get("end") is not None else None}
+              for r in (d.get("ranges") or [])][:40]
+    return clips.start(src["filepath"], ranges, d.get("title") or src.get("title") or "clip",
+                       segments=d.get("segments") or [], burn=bool(d.get("burn")))
+
+
+@app.get("/api/clips/{jid}")
+def clip_status(jid: str):
+    c = clips.get(jid)
+    if not c:
+        raise HTTPException(404, "unknown job")
+    return c
+
+
+# ------------------------------------------------------------ web app
+def find_dist() -> Path | None:
+    for cand in (os.environ.get("PS_DIST_DIR"), config.DATA_DIR / "app", config.PROJECT_DIR / "dist"):
+        if cand and (Path(cand) / "index.html").exists():
+            return Path(cand)
+    return None
+
+
+DIST = find_dist()
+
+
+@app.get("/{path:path}")
+def spa(path: str):
+    if path.startswith("api/"):
+        raise HTTPException(404, "unknown api route")
+    if not DIST:
+        return JSONResponse({"ok": True, "message": "Engine is running. Build the web app (npm run build) to see the UI here."})
+    f = (DIST / path).resolve()
+    if path and f.is_file() and DIST.resolve() in f.parents:
+        return FileResponse(f)
+    return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+def main():
+    import uvicorn
+    # Windows lets two programs share a port when one binds 0.0.0.0 and the other
+    # 127.0.0.1, so a clash would fail silently. Refuse to start instead.
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        if s.connect_ex(("127.0.0.1", config.PORT)) == 0:
+            raise SystemExit(f"Port {config.PORT} is already in use by another program. "
+                             f"Close it or set PS_PORT to a free port.")
+    print(f"Playlist Scope engine {VERSION} on http://{config.HOST}:{config.PORT}  (app: {DIST or 'not built'})", flush=True)
+    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

@@ -8,6 +8,42 @@ auto-enriches partial playlists with full transcripts via web search.
 
 **Live:** https://playlist-scope.netlify.app
 
+## v4: the local engine (downloads, Whisper, Studio)
+
+The web app can only read what YouTube already publishes. The **local engine**
+is a small Python server on your PC that adds the heavy features:
+
+| Feature | What it does |
+|---|---|
+| **Downloads** | Paste videos, playlists or channels. Parallel downloads with many connections per file, pause / resume / retry, a folder per playlist, MP4 up to 4K or MP3, optional subtitles. Jobs survive a restart. |
+| **Whisper transcripts** | `faster-whisper large-v3` on your GPU (CPU fallback). Arabic, English and French get punctuated, sentence-sized lines with exact times. Results are cached. |
+| **Transcript tab** | Clickable lines that jump the player, follow-along scrolling, search, "Polish with AI", line-by-line translation, export `.srt` `.vtt` `.txt` `.md`. |
+| **Ask** | Multi-turn chat about the video. Answers cite `[m:ss]` moments you can click. Quick prompts in EN / AR / FR. Chats are saved. |
+| **Visualize** | Summary, timeline, concept tree, flashcards, mind maps and more. Save any view as a PNG. |
+| **Studio** | AI highlight reel, burned-in subtitles (original or translated), cut a clip. Uses ffmpeg. |
+
+### Start it
+
+1. Install once: `python -m pip install -r engine/requirements.txt`
+   (needs Python 3.11+, `ffmpeg` and `node` on PATH or in `claude-tools/bin`).
+2. Double-click **`Playlist Scope.cmd`**. It starts the engine and opens
+   http://127.0.0.1:8775.
+3. After changing the frontend, rebuild outside the project folder:
+   `powershell -ExecutionPolicy Bypass -File scripts\update-app.ps1`
+
+The engine listens on `127.0.0.1` only, refuses other host names, and needs an
+`x-ps-client` header on every write, so web pages cannot drive it. AI keys are
+read on the PC (`engine/.env` or environment variables) and never reach the
+browser. The order is Gemini, Anthropic, Mistral, Groq, OpenRouter, then a
+local model on `127.0.0.1:8080`.
+
+Settings: `PS_PORT` changes the port. Data lives in `%LOCALAPPDATA%\PlaylistScope`;
+downloads go to `~/Videos/Playlist Scope` (change it in the Downloads tab).
+
+Tests: `npm run test:engine`.
+
+The Netlify site still works without the engine, using the cloud features below.
+
 ---
 
 ## How AI features work

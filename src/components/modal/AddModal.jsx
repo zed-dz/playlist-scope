@@ -4,14 +4,17 @@ import Icon from '../Icon.jsx';
 import { useToast } from '../Toast.jsx';
 import { fetchSingleVideo, fetchPlaylist, buildPayloadFromVideos } from '../../lib/ingest.js';
 import { parseYouTubeUrl } from '../../lib/format.js';
+import { useEngine } from '../../lib/engine.js';
 
 const INGEST_URL = import.meta.env.VITE_INGEST_URL ||
   (typeof window !== 'undefined' && (window.PS_INGEST_URL || window.localStorage?.getItem?.('ps_ingest_url'))) || '';
 
-export default function AddModal({ onClose, onAdd, defaultTab = 'video' }) {
-  const [mode, setMode] = useState(defaultTab);
-  const [videoUrl, setVideoUrl] = useState('');
-  const [playlistUrl, setPlaylistUrl] = useState('');
+export default function AddModal({ onClose, onAdd, defaultTab = 'video', initialUrl = '' }) {
+  const engine = useEngine();
+  const initialIsList = /[?&]list=|\/playlist|\/@|\/channel\//.test(initialUrl) && !/[?&]v=/.test(initialUrl);
+  const [mode, setMode] = useState(initialUrl ? (initialIsList ? 'playlist' : 'video') : defaultTab);
+  const [videoUrl, setVideoUrl] = useState(initialIsList ? '' : initialUrl);
+  const [playlistUrl, setPlaylistUrl] = useState(initialIsList ? initialUrl : '');
   const [maxVideos, setMaxVideos] = useState(25);
   const [bundleFile, setBundleFile] = useState(null);
   const [bundleName, setBundleName] = useState('');
@@ -52,7 +55,9 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video' }) {
     setError('');
     setProgress({ done: 0, total: 1, current: 'Fetching video data and transcript...' });
     try {
-      const video = await fetchSingleVideo(videoUrl.trim());
+      const video = await fetchSingleVideo(videoUrl.trim(), {
+        onProgress: (p) => setProgress({ done: p.done || 0, total: p.total || 1, current: p.current || 'Working…' }),
+      });
       const title = video.title || 'Untitled Video';
       const payload = buildPayloadFromVideos([video], title, { url: video.url, id: video.id });
       payload.synthesis_md = `# ${title}\n\n_Single video added on ${new Date().toLocaleDateString()}_\n\n## Summary\n\n` +
@@ -75,7 +80,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video' }) {
       const result = await fetchPlaylist(
         playlistUrl.trim(),
         (p) => setProgress({ done: p.done, total: p.total, current: p.current }),
-        { maxVideos: Math.max(1, Math.min(50, Number(maxVideos) || 25)), ingestServerUrl: INGEST_URL }
+        { maxVideos: Math.max(1, Math.min(engine.online ? 500 : 50, Number(maxVideos) || 25)), ingestServerUrl: INGEST_URL }
       );
 
       if (result._isServerBundle) {
@@ -218,7 +223,11 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video' }) {
         <p className="text-sm mb-5" style={{ color: 'var(--text-2)' }}>
           Three ways to bring content in: paste a single video URL, paste a playlist URL, or upload a JSON bundle from your Python pipeline.
         </p>
-        {INGEST_URL && (
+        {engine.online ? (
+          <div className="text-xs mb-4 p-2 rounded" style={{ color: 'var(--text-1)', background: 'rgba(132,204,138,0.08)', border: '1px solid rgba(132,204,138,0.25)' }}>
+            <Icon name="check" size={12} className="inline mr-1" /> Local engine on — real captions with timestamps, top comments, and any site yt-dlp supports. Playlists up to 500 videos.
+          </div>
+        ) : INGEST_URL && (
           <div className="text-xs mb-4 p-2 rounded" style={{ color: 'var(--text-2)', background: 'rgba(132,204,138,0.06)', border: '1px solid rgba(132,204,138,0.2)' }}>
             <Icon name="check" size={12} className="inline mr-1" /> Ingest server configured — Playlist URL will use the full Python pipeline server-side.
           </div>
@@ -241,7 +250,9 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video' }) {
             </div>
             <div className="text-xs flex items-start gap-2" style={{ color: 'var(--text-2)' }}>
               <Icon name="sparkles" size={14} className="mt-0.5 flex-shrink-0" />
-              <span>The free Gemini tier will fetch the video's metadata + transcript using Google Search grounding. Works for English, Arabic, French — any language YouTube provides captions for. Takes ~30 seconds per video.</span>
+              <span>{engine.online
+                ? 'The engine reads the real captions with timestamps (YouTube, Vimeo, X, TikTok… any site yt-dlp supports). No captions? Open the video and press "Transcribe with Whisper".'
+                : 'Start the local engine for real captions. Without it, the free Gemini tier searches the web for a transcript (~30 seconds, can be incomplete).'}</span>
             </div>
             {error && <div className="text-sm p-3 rounded" style={{ color: 'var(--danger)', background: 'rgba(224,123,106,0.08)' }}>{error}</div>}
             <button className="btn-primary w-full justify-center" onClick={handleAddVideo} disabled={!videoUrl.trim() || status === 'working'}>
@@ -347,8 +358,8 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video' }) {
             <div>
               <label className="text-xs uppercase tracking-wider mb-2 block" style={{ color: 'var(--text-3)' }}>Max videos to fetch</label>
               <input type="number" value={maxVideos} onChange={e => setMaxVideos(e.target.value)}
-                min="1" max="50" className="input-base" disabled={status === 'working'} style={{ width: 120 }} />
-              <span className="text-xs ml-3" style={{ color: 'var(--text-2)' }}>Each video ≈ 30s. 25 videos ≈ 12 minutes.</span>
+                min="1" max={engine.online ? 500 : 50} className="input-base" disabled={status === 'working'} style={{ width: 120 }} />
+              <span className="text-xs ml-3" style={{ color: 'var(--text-2)' }}>{engine.online ? 'About 1 second per video with the engine.' : 'Each video ≈ 30s. 25 videos ≈ 12 minutes.'}</span>
             </div>
             <div className="text-xs flex items-start gap-2 p-3 rounded"
                  style={{ color: 'var(--text-2)', background: 'rgba(212,163,115,0.06)', border: '1px solid rgba(212,163,115,0.18)' }}>

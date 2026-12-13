@@ -135,7 +135,7 @@ export default function BriefingTab({ data, onAskPlaylist, enrichmentPanel }) {
               {topLinks.map(({ url, count }) => (
                 <div key={url} className="flex items-center gap-2">
                   <span className="num text-xs flex-shrink-0" style={{ color: 'var(--accent-bright)', minWidth: 32 }}>×{count}</span>
-                  <a href={url} target="_blank" rel="noopener" className="hover:underline truncate" style={{ color: 'var(--text-1)' }}>{url.replace(/^https?:\/\//, '')}</a>
+                  <a href={url} target="_blank" rel="noopener" className="hover:underline truncate min-w-0" style={{ color: 'var(--text-1)' }}>{url.replace(/^https?:\/\//, '')}</a>
                 </div>
               ))}
             </div>

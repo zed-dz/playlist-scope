@@ -1,0 +1,163 @@
+// Client for the local Playlist Scope engine (engine/server.py).
+//
+// The engine runs on the user's PC and does what a browser can't: download
+// videos, read real YouTube captions, run Whisper on the GPU, and cut clips.
+// When the app is served BY the engine (http://127.0.0.1:8775) calls are
+// same-origin. When it runs elsewhere (vite dev, Netlify) we call the engine
+// at 127.0.0.1:8775 directly; the engine allows those origins via CORS.
+
+import { useEffect, useState } from 'react';
+
+const DEFAULT_PORT = 8775;
+
+function computeBase() {
+  try {
+    const override = localStorage.getItem('ps_engine_url');
+    if (override) return override.replace(/\/$/, '');
+  } catch {}
+  if (typeof window !== 'undefined' && window.location.port === String(DEFAULT_PORT)) return '';
+  return `http://127.0.0.1:${DEFAULT_PORT}`;
+}
+
+export const ENGINE_BASE = computeBase();
+
+export const engineState = { online: false, health: null, checkedAt: 0 };
+const listeners = new Set();
+
+export async function probeEngine(timeoutMs = 1500) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${ENGINE_BASE}/api/engine/health`, { signal: ctrl.signal });
+    const h = r.ok ? await r.json() : null;
+    engineState.online = !!(h && h.ok);
+    engineState.health = h;
+  } catch {
+    engineState.online = false;
+    engineState.health = null;
+  } finally {
+    clearTimeout(t);
+    engineState.checkedAt = Date.now();
+    listeners.forEach(fn => fn({ ...engineState }));
+  }
+  return engineState.online;
+}
+
+// React hook: live engine status, re-checked every 10 s.
+export function useEngine() {
+  const [state, setState] = useState({ ...engineState });
+  useEffect(() => {
+    listeners.add(setState);
+    if (Date.now() - engineState.checkedAt > 3000) probeEngine();
+    const id = setInterval(() => probeEngine(), 10000);
+    return () => { listeners.delete(setState); clearInterval(id); };
+  }, []);
+  return state;
+}
+
+export async function eFetch(path, { method = 'GET', body, signal } = {}) {
+  const headers = { 'x-ps-client': '1' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const r = await fetch(`${ENGINE_BASE}${path}`, {
+    method, headers, signal, body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
+  if (!r.ok) {
+    const msg = data?.error?.message || data?.detail || data?.raw || `HTTP ${r.status}`;
+    const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    err.status = r.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// Poll a job until it is done/error. onTick receives every snapshot.
+export async function pollJob(path, { onTick, intervalMs = 1000, signal } = {}) {
+  for (;;) {
+    if (signal?.aborted) throw new Error('canceled');
+    const j = await eFetch(path, { signal });
+    onTick?.(j);
+    if (['done', 'error', 'canceled'].includes(j.status)) {
+      if (j.status === 'error') throw new Error(j.error || 'job failed');
+      if (j.status === 'canceled') throw new Error('canceled');
+      return j;
+    }
+    await sleep(intervalMs);
+  }
+}
+
+// ---------------------------------------------------------------- features
+export async function engineIngest(url, { maxVideos = 50, comments = 25, onProgress, signal } = {}) {
+  const { id } = await eFetch('/api/ingest', { method: 'POST', body: { url, max_videos: maxVideos, comments } });
+  const job = await pollJob(`/api/ingest/${id}`, { onTick: j => onProgress?.(j.progress || {}), signal, intervalMs: 800 });
+  return job.result;
+}
+
+export const downloadsApi = {
+  list: () => eFetch('/api/downloads'),
+  add: (opts) => eFetch('/api/downloads', { method: 'POST', body: opts }),
+  action: (id, action) => eFetch(`/api/downloads/${id}/${action}`, { method: 'POST' }),
+  open: (body = {}) => eFetch('/api/open', { method: 'POST', body }),
+};
+
+export async function startTranscription({ videoId, url, language = 'auto', model, title }) {
+  return eFetch('/api/transcribe', { method: 'POST', body: { video_id: videoId, url, language, model, title } });
+}
+
+export const transcribeJob = (id) => eFetch(`/api/transcribe/${id}`);
+export const cancelTranscription = (id) => eFetch(`/api/transcribe/${id}/cancel`, { method: 'POST' });
+export const listTranscriptions = () => eFetch('/api/transcribe');
+
+export async function polishLines(lines, title) {
+  return eFetch('/api/polish', { method: 'POST', body: { lines, title } });
+}
+
+export async function translateLines(lines, target, title) {
+  return eFetch('/api/translate-lines', { method: 'POST', body: { lines, target, title } });
+}
+
+export async function hasLocalVideo(videoId) {
+  try { return await eFetch(`/api/media/has/${encodeURIComponent(videoId)}`); }
+  catch { return { video: false }; }
+}
+
+export const localVideoUrl = (videoId) => `${ENGINE_BASE}/api/media/video/${encodeURIComponent(videoId)}`;
+export const clipUrl = (clipId) => `${ENGINE_BASE}/api/media/clip/${encodeURIComponent(clipId)}`;
+
+export async function makeClip({ videoId, ranges, title, burn, segments, onProgress }) {
+  const job = await eFetch('/api/clips', { method: 'POST', body: { video_id: videoId, ranges, title, burn, segments } });
+  return pollJob(`/api/clips/${job.id}`, { onTick: onProgress, intervalMs: 1200 });
+}
+
+export const getSettings = () => eFetch('/api/engine/settings');
+export const saveSettings = (patch) => eFetch('/api/engine/settings', { method: 'POST', body: patch });
+
+// Download a video (if needed) and wait until the file exists.
+export async function ensureLocalVideo(video, { quality = '720', onProgress, signal } = {}) {
+  const has = await hasLocalVideo(video.id);
+  if (has.video) return true;
+  // Reuse a download that is already running for this video.
+  const ACTIVE = ['starting', 'queued', 'downloading', 'processing'];
+  const { jobs: current } = await downloadsApi.list();
+  let jobId = current.find(x => x.video_id === video.id && x.kind !== 'audio' && ACTIVE.includes(x.status))?.id;
+  if (!jobId) {
+    const { jobs } = await downloadsApi.add({ urls: [video.url], kind: 'video', quality });
+    jobId = jobs[0];
+  }
+  for (;;) {
+    await sleep(1200);
+    if (signal?.aborted) throw new Error('stopped');
+    const { jobs: all } = await downloadsApi.list();
+    const j = all.find(x => x.id === jobId);
+    if (!j) throw new Error('download disappeared');
+    onProgress?.(j);
+    if (j.status === 'done') return true;
+    if (j.status === 'paused') throw new Error('download paused (resume it in the Downloads tab)');
+    if (['error', 'canceled'].includes(j.status)) throw new Error(j.error || 'download failed');
+  }
+}

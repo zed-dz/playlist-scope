@@ -1,6 +1,7 @@
 import { callClaudeWithSearch } from './api.js';
 import { parseYouTubeUrl } from './format.js';
 import { langKey } from './i18n.js';
+import { engineState, engineIngest } from './engine.js';
 
 // Repair JSON string-literal quoting when an LLM emits unescaped " inside a
 // string value. Heuristic: walk the input tracking whether we're inside a
@@ -70,7 +71,12 @@ function repairJsonStringQuotes(src) {
 //
 // If the user supplied a Supadata key in Settings (localStorage), it's
 // forwarded as x-user-api-key for the proxy to use.
-export async function fetchSingleVideo(videoUrl) {
+export async function fetchSingleVideo(videoUrl, opts = {}) {
+  // === BEST: local engine — real metadata + real captions with timestamps ===
+  if (engineState.online) {
+    const res = await engineIngest(videoUrl, { maxVideos: 1, comments: 25, onProgress: opts.onProgress });
+    if (res?.videos?.[0]) return res.videos[0];
+  }
   const parsed = parseYouTubeUrl(videoUrl);
   if (!parsed || (parsed.type !== 'video' && parsed.type !== 'playlist_with_video')) {
     throw new Error('Not a valid YouTube video URL');
@@ -214,6 +220,10 @@ function shapeBundle(videoId, d, lang) {
 // over web_search — it returns the full bundle in one shot.
 export async function fetchPlaylist(playlistUrl, onProgress, opts = {}) {
   const maxVideos = opts.maxVideos || 50;
+  if (engineState.online) {
+    const res = await engineIngest(playlistUrl, { maxVideos, comments: 25, onProgress });
+    return { playlist_title: res.title, uploader: res.uploader, playlist_url: res.url, playlist_id: res.id, videos: res.videos };
+  }
   const parsed = parseYouTubeUrl(playlistUrl);
   if (!parsed || (parsed.type !== 'playlist' && parsed.type !== 'playlist_with_video')) {
     throw new Error('Not a valid YouTube playlist URL');
@@ -326,7 +336,11 @@ export function buildPayloadFromVideos(videos, title, source) {
 
   videos.forEach((v, i) => {
     v.index = i + 1;
-    if (v.transcript) transcripts[v.id] = { lang: v.transcript_lang || 'en', text: v.transcript };
+    if (v.transcript) {
+      transcripts[v.id] = { lang: v.transcript_lang || 'en', text: v.transcript, source: v.transcript_source || 'web' };
+      if (v.segments?.length) transcripts[v.id].segments = v.segments;
+    }
+    delete v.segments;
     if (v.comments) comments[v.id] = v.comments;
     else comments[v.id] = [];
 

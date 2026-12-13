@@ -1,0 +1,265 @@
+import { useEffect, useMemo, useState } from 'react';
+import Icon from '../Icon.jsx';
+import { useEngine, downloadsApi, listTranscriptions, saveSettings } from '../../lib/engine.js';
+
+// Downloads — a download manager in the spirit of IDM / JDownloader:
+// paste any links (videos, playlists, channels, other sites), pick video or
+// audio, and the engine downloads several files at once, each in many parallel
+// pieces. Pause keeps the partial file; resume continues from there.
+
+const VIDEO_Q = [['best', 'Best (4K if any)'], ['2160', '2160p 4K'], ['1440', '1440p'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']];
+const AUDIO_Q = [['mp3', 'MP3'], ['m4a', 'M4A (AAC)'], ['opus', 'Opus'], ['wav', 'WAV']];
+
+export const fmtBytes = (b) => {
+  if (!b) return '—';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b.toFixed(b >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
+};
+const fmtEta = (s) => {
+  if (s == null) return '';
+  if (s < 60) return `${Math.round(s)}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+};
+
+const STATUS = {
+  starting: ['Reading link', 'info'], queued: ['Queued', 'info'], downloading: ['Downloading', 'accent'],
+  processing: ['Merging', 'accent'], done: ['Done', 'success'], paused: ['Paused', 'warn'],
+  error: ['Error', 'danger'], canceled: ['Canceled', 'muted'],
+};
+
+export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
+  const engine = useEngine();
+  const [input, setInput] = useState(initialUrl);
+  const [kind, setKind] = useState('video');
+  const [quality, setQuality] = useState('1080');
+  const [subs, setSubs] = useState(false);
+  const [transcribe, setTranscribe] = useState(false);
+  const [jobs, setJobs] = useState([]);
+  const [settings, setSettings] = useState(null);
+  const [whisper, setWhisper] = useState([]);
+  const [showSettings, setShowSettings] = useState(false);
+  const [filter, setFilter] = useState('all');
+
+  useEffect(() => { if (initialUrl) setInput(initialUrl); }, [initialUrl]);
+
+  useEffect(() => {
+    if (!engine.online) return;
+    let alive = true;
+    const tick = async () => {
+      try {
+        const [d, w] = await Promise.all([downloadsApi.list(), listTranscriptions()]);
+        if (!alive) return;
+        setJobs(d.jobs);
+        setSettings(s => s || d.settings);
+        setWhisper(w.jobs.filter(j => ['queued', 'running'].includes(j.status) || Date.now() / 1000 - j.created < 600));
+      } catch {}
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => { alive = false; clearInterval(id); };
+  }, [engine.online]);
+
+  const urls = useMemo(() => input.split(/[\s,]+/).map(s => s.trim()).filter(s => /^https?:\/\//i.test(s)), [input]);
+
+  const start = async () => {
+    if (!urls.length) return;
+    try {
+      await downloadsApi.add({ urls, kind, quality, subs, transcribe });
+      toast.push(`${urls.length} link${urls.length > 1 ? 's' : ''} added`, { type: 'success' });
+      setInput('');
+    } catch (e) { toast.push('Could not add: ' + e.message, { type: 'error' }); }
+  };
+
+  const pasteClipboard = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      setInput(v => (v ? v + '\n' : '') + t.trim());
+    } catch { toast.push('Clipboard blocked — paste with Ctrl+V', { type: 'warn' }); }
+  };
+
+  const act = async (id, action) => {
+    try { await downloadsApi.action(id, action); } catch (e) { toast.push(e.message, { type: 'error' }); }
+  };
+
+  const updateSetting = async (patch) => {
+    try { setSettings(await saveSettings(patch)); toast.push('Saved', { type: 'success' }); }
+    catch (e) { toast.push('Save failed: ' + e.message, { type: 'error' }); }
+  };
+
+  if (!engine.online) return <EngineOffline />;
+
+  const active = jobs.filter(j => ['downloading', 'processing'].includes(j.status));
+  const totalSpeed = active.reduce((s, j) => s + (j.speed || 0), 0);
+  const counts = jobs.reduce((c, j) => { c[j.status] = (c[j.status] || 0) + 1; return c; }, {});
+  const shown = jobs.filter(j => filter === 'all' || (filter === 'active' ? !['done', 'canceled'].includes(j.status) : j.status === filter));
+
+  // group by playlist folder, keep order
+  const groups = [];
+  for (const j of shown) {
+    const key = j.playlist || j.folder || '';
+    let g = groups.find(x => x.key === key);
+    if (!g) { g = { key, jobs: [] }; groups.push(g); }
+    g.jobs.push(j);
+  }
+
+  return (
+    <div className="animate-in space-y-5">
+      <div className="card p-5">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+          <div>
+            <div className="display text-3xl"><span className="display-italic">Download</span> anything</div>
+            <div className="text-xs" style={{ color: 'var(--text-2)' }}>Videos, playlists, channels — YouTube, Vimeo, X, TikTok, Facebook and 1,000+ more sites.</div>
+          </div>
+          <div className="flex gap-2">
+            <button className="btn-ghost text-xs" onClick={() => downloadsApi.open({})}><Icon name="folder" size={12} /> Open folder</button>
+            <button className="btn-ghost text-xs" onClick={() => setShowSettings(s => !s)}><Icon name="settings" size={12} /> Settings</button>
+          </div>
+        </div>
+        <textarea value={input} onChange={e => setInput(e.target.value)} rows={3}
+                  onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) start(); }}
+                  placeholder={'Paste one or more links (one per line)…\nhttps://www.youtube.com/watch?v=…\nhttps://www.youtube.com/playlist?list=…'}
+                  className="input-base font-mono" style={{ fontSize: '0.8rem' }} />
+        <div className="flex items-center gap-2 mt-3 flex-wrap">
+          <div className="switch">
+            <button className={kind === 'video' ? 'active' : ''} onClick={() => { setKind('video'); setQuality('1080'); }}>Video</button>
+            <button className={kind === 'audio' ? 'active' : ''} onClick={() => { setKind('audio'); setQuality('mp3'); }}>Audio only</button>
+          </div>
+          <select className="input-base text-xs" value={quality} onChange={e => setQuality(e.target.value)} style={{ width: 'auto', padding: '0.35rem 0.6rem' }}>
+            {(kind === 'video' ? VIDEO_Q : AUDIO_Q).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+          <label className="text-xs flex items-center gap-1" title="Save Arabic/English/French subtitles with the video">
+            <input type="checkbox" checked={subs} onChange={e => setSubs(e.target.checked)} /> Subtitles
+          </label>
+          <label className="text-xs flex items-center gap-1" title="After download, transcribe with Whisper large-v3 on your GPU">
+            <input type="checkbox" checked={transcribe} onChange={e => setTranscribe(e.target.checked)} /> Transcribe after
+          </label>
+          <div className="flex-1" />
+          <button className="btn-ghost text-xs" onClick={pasteClipboard}><Icon name="copy" size={12} /> Paste</button>
+          <button className="btn-primary" onClick={start} disabled={!urls.length}>
+            <Icon name="download" size={13} /> Download{urls.length > 1 ? ` ${urls.length}` : ''}
+          </button>
+        </div>
+        {showSettings && settings && (
+          <div className="grid md:grid-cols-3 gap-3 mt-4 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
+            <label className="text-xs" style={{ color: 'var(--text-2)' }}>Save to
+              <input className="input-base font-mono mt-1" defaultValue={settings.download_dir}
+                     onBlur={e => e.target.value !== settings.download_dir && updateSetting({ download_dir: e.target.value })} />
+            </label>
+            <label className="text-xs" style={{ color: 'var(--text-2)' }}>Files at the same time
+              <select className="input-base mt-1" value={settings.max_parallel_downloads} onChange={e => updateSetting({ max_parallel_downloads: Number(e.target.value) })}>
+                {[1, 2, 3, 4, 5, 6, 8].map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+            <label className="text-xs" style={{ color: 'var(--text-2)' }}>Connections per file
+              <select className="input-base mt-1" value={settings.fragments_per_download} onChange={e => updateSetting({ fragments_per_download: Number(e.target.value) })}>
+                {[1, 4, 8, 16, 32].map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
+      </div>
+
+      {jobs.length > 0 && (
+        <div className="flex items-center gap-2 flex-wrap text-xs" style={{ color: 'var(--text-2)' }}>
+          <span className="num">{active.length} active · {fmtBytes(totalSpeed)}/s</span>
+          <div className="flex-1" />
+          {['all', 'active', 'done', 'error'].map(f => (
+            <button key={f} className={`chip chip-clickable ${filter === f ? 'chip-on' : ''}`} onClick={() => setFilter(f)}>
+              {f}{f === 'done' && counts.done ? ` · ${counts.done}` : ''}{f === 'error' && counts.error ? ` · ${counts.error}` : ''}
+            </button>
+          ))}
+          <button className="btn-ghost text-xs" onClick={() => act('all', 'pause')}><Icon name="pause" size={11} /> Pause all</button>
+          <button className="btn-ghost text-xs" onClick={() => act('all', 'resume')}><Icon name="play" size={11} /> Resume all</button>
+          <button className="btn-ghost text-xs" onClick={() => act('all', 'clear')}><Icon name="check" size={11} /> Clear finished</button>
+        </div>
+      )}
+
+      {whisper.length > 0 && (
+        <div className="card p-4">
+          <div className="text-xs uppercase tracking-wider mb-2" style={{ color: 'var(--text-3)' }}>Whisper transcriptions</div>
+          {whisper.map(w => (
+            <div key={w.id} className="flex items-center gap-3 text-sm py-1">
+              <Icon name="mic" size={13} />
+              <span className="flex-1 truncate" dir="auto">{w.title || w.video_id}</span>
+              <span className="text-xs" style={{ color: w.status === 'error' ? 'var(--danger)' : 'var(--text-2)' }}>{w.status === 'running' ? `${Math.round(w.progress * 100)}%` : w.status}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {groups.map(g => (
+        <div key={g.key || '_'}>
+          {g.key && <div className="text-xs uppercase tracking-wider mb-2 flex items-center gap-2" style={{ color: 'var(--text-3)' }}><Icon name="folder" size={12} /> {g.key} <span className="num">· {g.jobs.length}</span></div>}
+          <div className="card divide-y" style={{ borderColor: 'var(--border)' }}>
+            {g.jobs.map(j => <JobRow key={j.id} j={j} act={act} onOpenUrl={onOpenUrl} />)}
+          </div>
+        </div>
+      ))}
+
+      {jobs.length === 0 && (
+        <div className="empty-state">
+          <div className="display text-2xl">No downloads yet</div>
+          <p>Tip: drag the <BookmarkletLink /> button to your bookmarks bar. Click it on any video page to send it here.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JobRow({ j, act, onOpenUrl }) {
+  const [label, tone] = STATUS[j.status] || [j.status, 'muted'];
+  const pct = Math.round((j.progress || 0) * 100);
+  const running = ['downloading', 'processing', 'queued', 'starting'].includes(j.status);
+  return (
+    <div className="dl-row">
+      {j.thumbnail ? <img src={j.thumbnail} alt="" className="dl-thumb" loading="lazy" /> : <div className="dl-thumb" />}
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2">
+          <span className="text-sm truncate" dir="auto" style={{ color: 'var(--text-0)' }} title={j.title}>{j.title}</span>
+        </div>
+        <div className="flex items-center gap-2 text-xs mt-1 flex-wrap" style={{ color: 'var(--text-2)' }}>
+          <span className={`chip chip-${tone}`}>{label}</span>
+          <span>{j.kind === 'audio' ? `Audio ${j.quality?.toUpperCase()}` : j.quality === 'best' ? 'Best' : `${j.quality}p`}</span>
+          {j.status === 'downloading' && <span className="num">{pct}% · {fmtBytes(j.downloaded)}{j.total ? ` / ${fmtBytes(j.total)}` : ''} · {fmtBytes(j.speed)}/s · {fmtEta(j.eta)} left</span>}
+          {j.status === 'done' && j.total && <span className="num">{fmtBytes(j.total)}</span>}
+          {j.transcribe && <span><Icon name="mic" size={10} className="inline" /> transcribe</span>}
+          {j.error && <span style={{ color: 'var(--danger)' }}>{j.error}</span>}
+        </div>
+        {(j.status === 'downloading' || j.status === 'processing' || (j.status === 'paused' && j.progress > 0)) && (
+          <div className="bar-track mt-2"><div className="bar-fill" style={{ width: `${j.status === 'processing' ? 100 : pct}%`, opacity: j.status === 'paused' ? 0.5 : 1 }} /></div>
+        )}
+      </div>
+      <div className="flex items-center gap-1 flex-shrink-0">
+        {running && <button className="btn-icon" title="Pause" onClick={() => act(j.id, 'pause')}><Icon name="pause" size={13} /></button>}
+        {['paused', 'error', 'canceled'].includes(j.status) && <button className="btn-icon" title={j.status === 'paused' ? 'Resume' : 'Retry'} onClick={() => act(j.id, 'resume')}><Icon name={j.status === 'paused' ? 'play' : 'refresh'} size={13} /></button>}
+        {j.status === 'done' && <button className="btn-icon" title="Show in folder" onClick={() => downloadsApi.open({ job_id: j.id })}><Icon name="folder" size={13} /></button>}
+        {j.status === 'done' && onOpenUrl && <button className="btn-icon" title="Open in Playlist Scope (transcript, Ask, Studio)" onClick={() => onOpenUrl(j.url)}><Icon name="sparkles" size={13} /></button>}
+        {running && <button className="btn-icon" title="Cancel" onClick={() => act(j.id, 'cancel')}><Icon name="x" size={13} /></button>}
+        {!running && <button className="btn-icon" title="Remove from list (file stays)" onClick={() => act(j.id, 'remove')}><Icon name="trash" size={13} /></button>}
+      </div>
+    </div>
+  );
+}
+
+function BookmarkletLink() {
+  const origin = typeof window !== 'undefined' && window.location.port === '8775' ? window.location.origin : 'http://127.0.0.1:8775';
+  const code = `javascript:(()=>{window.open('${origin}/#download='+encodeURIComponent(location.href),'playlistscope')})()`;
+  // React blocks javascript: hrefs in JSX, so set it on the DOM node.
+  return <a className="chip chip-clickable" ref={el => el && el.setAttribute('href', code)} onClick={e => e.preventDefault()}>⬇ Send to Playlist Scope</a>;
+}
+
+export function EngineOffline() {
+  return (
+    <div className="card p-6 max-w-2xl">
+      <div className="display text-2xl mb-2">The local engine is off</div>
+      <p className="text-sm mb-3" style={{ color: 'var(--text-1)' }}>Downloads, Whisper transcription and Studio run on your PC. Start the engine:</p>
+      <ol className="text-sm space-y-1 list-decimal ml-5" style={{ color: 'var(--text-1)' }}>
+        <li>Double-click <code>Playlist Scope.cmd</code> in the project folder (or the desktop shortcut).</li>
+        <li>This page reconnects by itself within 10 seconds.</li>
+      </ol>
+    </div>
+  );
+}

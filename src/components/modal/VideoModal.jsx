@@ -1,10 +1,14 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Modal from '../Modal.jsx';
 import Icon from '../Icon.jsx';
+import Player from '../Player.jsx';
 import { useToast } from '../Toast.jsx';
-import { callClaude } from '../../lib/api.js';
+import { callClaude, parseJsonLoose } from '../../lib/api.js';
 import { LANG_LABELS, langKey, isArabic } from '../../lib/i18n.js';
 import { formatNum, formatChars, slugify } from '../../lib/format.js';
+import { handleTimestampClick } from '../../lib/markdown.jsx';
+import { useEngine, eFetch, downloadsApi } from '../../lib/engine.js';
+import { fmtTime, parseTime, timestampedText, transcriptText } from '../../lib/transcript.js';
 
 import OverviewTab from './tabs/Overview.jsx';
 import TranscriptTab from './tabs/Transcript.jsx';
@@ -15,22 +19,50 @@ import NotesTab from './tabs/Notes.jsx';
 import VideoLinksTab from './tabs/VideoLinks.jsx';
 import AskTab from './tabs/Ask.jsx';
 import VisualizeTab from './tabs/Visualize.jsx';
+import StudioTab from './tabs/Studio.jsx';
 
 const TARGET_LANG_NAMES = { en: 'English', ar: 'Arabic', fr: 'French', es: 'Spanish', de: 'German', pt: 'Portuguese' };
 
-export default function VideoModal({ video, data, onClose, isBookmarked, onToggleBookmark, notes, onSaveNotes }) {
-  const [tab, setTab] = useState('overview');
-  const transcriptObj = data.transcripts[video.id];
-  const comments = data.comments[video.id] || [];
-  const lang = transcriptObj?.lang || video.content_lang || 'en';
-  const arabic = isArabic(lang);
+export default function VideoModal({ video, data, onClose, isBookmarked, onToggleBookmark, notes, onSaveNotes, onTranscriptUpdate, initialTab }) {
+  const engine = useEngine();
   const toast = useToast();
+  const [tab, setTab] = useState(initialTab || 'transcript');
+  const [tObj, setTObj] = useState(data.transcripts?.[video.id] || null);
+  const comments = data.comments?.[video.id] || video.comments || [];
+  const lang = tObj?.lang || video.content_lang || 'en';
+  const arabic = isArabic(lang);
+  const fullText = transcriptText(tObj);
+  const segments = tObj?.segments || [];
+  const hasTimes = segments.length > 0;
 
-  // Ask AI
-  const [aiQuery, setAiQuery] = useState('');
-  const [aiResult, setAiResult] = useState(null);
-  const [aiStatus, setAiStatus] = useState('idle');
-  const [aiError, setAiError] = useState(null);
+  // Player
+  const playerRef = useRef(null);
+  const [showPlayer, setShowPlayer] = useState(true);
+  const [currentTime, setCurrentTime] = useState(0);
+  const seek = useCallback((sec) => {
+    setShowPlayer(true);
+    setTimeout(() => playerRef.current?.seekTo(sec), showPlayer ? 0 : 400);
+  }, [showPlayer]);
+
+  useEffect(() => { setTObj(data.transcripts?.[video.id] || null); }, [video.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const updateTranscript = useCallback((next) => {
+    setTObj(next);
+    onTranscriptUpdate?.(video.id, next);
+  }, [video.id, onTranscriptUpdate]);
+
+  // A Whisper transcript made earlier (e.g. from the Downloads tab) beats captions.
+  useEffect(() => {
+    if (!engine.online || tObj?.source === 'whisper') return;
+    let alive = true;
+    eFetch(`/api/transcript/${encodeURIComponent(video.id)}`).then(r => {
+      if (alive && r?.segments?.length) {
+        updateTranscript({ lang: r.lang, text: r.text, segments: r.segments, source: 'whisper', model: r.model, translations: {} });
+        toast.push('Loaded your Whisper transcript', { type: 'success' });
+      }
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [engine.online, video.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Notes
   const [notesLocal, setNotesLocal] = useState(notes || '');
@@ -47,29 +79,20 @@ export default function VideoModal({ video, data, onClose, isBookmarked, onToggl
   // TTS
   const [ttsStatus, setTtsStatus] = useState('idle');
   const ttsAvail = typeof window !== 'undefined' && 'speechSynthesis' in window;
-
-  // Translation
-  const [translateTo, setTranslateTo] = useState('');
-  const [translation, setTranslation] = useState(null);
-  const [translateStatus, setTranslateStatus] = useState('idle');
-
-  useEffect(() => { setTranslation(null); setTranslateTo(''); }, [video.id]);
   useEffect(() => () => { if (ttsAvail) window.speechSynthesis.cancel(); }, [video.id, ttsAvail]);
 
   const playTTS = () => {
-    if (!ttsAvail || !transcriptObj) return;
+    if (!ttsAvail || !fullText) return;
     const synth = window.speechSynthesis;
     if (ttsStatus === 'paused') { synth.resume(); setTtsStatus('speaking'); return; }
     if (ttsStatus === 'speaking') { synth.pause(); setTtsStatus('paused'); return; }
     synth.cancel();
-    const text = transcriptObj.text;
-    const langTag = (transcriptObj.lang || lang || 'en').replace(/_/g, '-');
-    const sentences = text.match(/[^.!?\u061f\u06d4]+[.!?\u061f\u06d4]+|\S+/g) || [text];
+    const langTag = (lang || 'en').replace(/_/g, '-');
+    const sentences = fullText.match(/[^.!?؟۔]+[.!?؟۔]+|\S+/g) || [fullText];
     const chunks = [];
     let cur = '';
     for (const s of sentences) {
-      if (cur.length + s.length > 220) { chunks.push(cur); cur = s; }
-      else cur += ' ' + s;
+      if (cur.length + s.length > 220) { chunks.push(cur); cur = s; } else cur += ' ' + s;
     }
     if (cur.trim()) chunks.push(cur);
     chunks.forEach((chunk, i) => {
@@ -81,89 +104,54 @@ export default function VideoModal({ video, data, onClose, isBookmarked, onToggl
     });
     setTtsStatus('speaking');
   };
-
   const stopTTS = () => { if (ttsAvail) { window.speechSynthesis.cancel(); setTtsStatus('idle'); } };
 
-  const translateTranscript = async (targetLang) => {
-    if (!transcriptObj || !targetLang) return;
-    setTranslateStatus('working');
+  // Fallback translation when there are no timed lines or no engine.
+  const legacyTranslate = async (targetLang) => {
+    if (!fullText) return;
+    toast.push('Translating…', { type: 'info' });
     try {
       const langName = TARGET_LANG_NAMES[targetLang] || targetLang;
-      const text = transcriptObj.text.length > 60000 ? transcriptObj.text.slice(0, 60000) + '...[truncated]' : transcriptObj.text;
+      const text = fullText.length > 60000 ? fullText.slice(0, 60000) + '…' : fullText;
       const result = await callClaude({
-        prompt: `Translate the following transcript into ${langName}. Preserve paragraph structure. Keep proper nouns, brand names, URLs, and code references in their original form. Output ONLY the translation, no preamble, no commentary.\n\nTRANSCRIPT:\n${text}`,
-        maxTokens: 6000,
+        prompt: `Translate the following transcript into ${langName}. Preserve paragraph structure. Keep proper nouns, brand names, URLs, and code references in their original form. Output ONLY the translation.\n\nTRANSCRIPT:\n${text}`,
+        maxTokens: 8000,
       });
-      setTranslation({ lang: targetLang, text: result.trim() });
+      updateTranscript({ ...tObj, translations: { ...(tObj?.translations || {}), [targetLang]: [{ start: 0, end: 0, text: result.trim() }] } });
       toast.push(`Translated to ${langName}`, { type: 'success' });
     } catch (e) {
       toast.push(`Translation failed: ${e.message.slice(0, 80)}`, { type: 'error' });
     }
-    setTranslateStatus('idle');
   };
 
   const existingChapters = useMemo(() => {
+    if (video.chapters?.length) return video.chapters.map(c => ({ time: fmtTime(c.start), sec: c.start, title: c.title }));
     if (!video.description) return [];
     const ch = [];
     const re = /(?:^|\n)(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)/g;
     let m;
-    while ((m = re.exec(video.description)) !== null) ch.push({ time: m[1], title: m[2].trim() });
+    while ((m = re.exec(video.description)) !== null) ch.push({ time: m[1], sec: parseTime(m[1]), title: m[2].trim() });
     return ch;
-  }, [video.description]);
+  }, [video.description, video.chapters]);
 
-  const askAI = async () => {
-    if (!aiQuery.trim()) return;
-    setAiStatus('loading');
-    setAiError(null);
-    try {
-      const transcript = transcriptObj?.text || '';
-      const trimmed = transcript.length > 80000 ? transcript.slice(0, 80000) + '\n...[truncated]' : transcript;
-      const result = await callClaude({
-        prompt: `You have the FULL transcript of a YouTube video. Answer the user's question based ONLY on this transcript content. Be specific, cite particular moments if you can.
-
-Video: "${video.title}"
-Channel: ${video.uploader}
-Duration: ${video.duration_hms}
-
-User's question: ${aiQuery}
-
-${arabic ? 'IMPORTANT: Respond in Arabic (العربية). Use clear MSA. Keep tool names and URLs in their original Latin form.' : ''}
-${langKey(lang) === 'fr' ? 'IMPORTANT: Respond in French. Use proper diacritics.' : ''}
-${langKey(lang) === 'es' ? 'IMPORTANT: Respond in Spanish.' : ''}
-
-Transcript:
-${trimmed}`,
-        maxTokens: 1500,
-      });
-      setAiResult(result); setAiStatus('done');
-    } catch (e) { setAiError(e.message); setAiStatus('error'); }
-  };
+  const aiSource = hasTimes ? timestampedText(segments, 15, 90000) : fullText.slice(0, 80000);
+  const langNote = arabic ? 'Write titles and text in Arabic.' : langKey(lang) === 'fr' ? 'Write titles and text in French.' : '';
 
   const extractQuotes = async () => {
     if (quotes) return;
     setQuotesLoading(true);
     try {
-      const transcript = transcriptObj?.text || '';
-      const trimmed = transcript.length > 80000 ? transcript.slice(0, 80000) : transcript;
       const result = await callClaude({
-        prompt: `Extract the 5 most memorable, quotable lines from this video transcript. These should be sentences that stand alone, contain real insight, and would be share-worthy. Avoid generic statements.
+        prompt: `Extract the 5 most memorable, quotable lines from this video transcript: sentences that stand alone and carry real insight. Quote them exactly as spoken.
 
-Return as JSON array only (no other text, no markdown fences):
-[{"quote": "...", "context": "brief explanation of what they meant"}, ...]
-
-${arabic ? 'Quotes should be the exact original Arabic from the transcript. The context can be in Arabic.' : ''}
+Return ONLY a JSON array: [{"quote": "...", "context": "what they meant", "time": "m:ss"}]${hasTimes ? ' — "time" is the [m:ss] marker of the line the quote comes from.' : ' — use "" for time.'}
+${langNote}
 
 Transcript:
-${trimmed}`,
+${aiSource}`,
         maxTokens: 1500,
       });
-      let json = result.trim();
-      const fence = json.match(/```(?:json)?\n([\s\S]*?)\n```/);
-      if (fence) json = fence[1];
-      const arrStart = json.indexOf('[');
-      const arrEnd = json.lastIndexOf(']');
-      if (arrStart >= 0) json = json.slice(arrStart, arrEnd + 1);
-      setQuotes(JSON.parse(json));
+      setQuotes(parseJsonLoose(result, 'array'));
     } catch (e) { toast.push('Failed to extract quotes: ' + e.message, { type: 'error' }); }
     setQuotesLoading(false);
   };
@@ -172,28 +160,23 @@ ${trimmed}`,
     if (chapters) return;
     setChaptersLoading(true);
     try {
-      const transcript = transcriptObj?.text || '';
-      const trimmed = transcript.length > 60000 ? transcript.slice(0, 60000) : transcript;
       const result = await callClaude({
-        prompt: `This is a transcript of a ${video.duration_hms} YouTube video. Generate 6-10 logical chapters with rough timestamps based on where topics transition. Return as JSON array only (no other text):
+        prompt: hasTimes
+          ? `Split this ${video.duration_hms || ''} video into 5-12 chapters where the topic really changes. Each chapter starts at one of the [m:ss] markers in the transcript (use the exact marker). The first chapter starts at 0:00.
 
-[{"approx_time": "MM:SS or HH:MM:SS", "title": "Chapter title", "summary": "1-sentence summary"}, ...]
-
-Estimate timestamps by treating the transcript as evenly-paced across the ${video.duration_hms} runtime. Chapters should reflect natural content transitions.
-
-${arabic ? 'Return chapter titles and summaries in Arabic.' : ''}
+Return ONLY a JSON array: [{"approx_time": "m:ss", "title": "short chapter title", "summary": "one sentence"}]
+${langNote}
 
 Transcript:
-${trimmed}`,
+${aiSource}`
+          : `This is a transcript of a ${video.duration_hms} YouTube video. Generate 6-10 logical chapters with rough timestamps (treat the transcript as evenly paced). Return ONLY a JSON array: [{"approx_time": "MM:SS", "title": "...", "summary": "..."}]
+${langNote}
+
+Transcript:
+${aiSource}`,
         maxTokens: 2000,
       });
-      let json = result.trim();
-      const fence = json.match(/```(?:json)?\n([\s\S]*?)\n```/);
-      if (fence) json = fence[1];
-      const arrStart = json.indexOf('[');
-      const arrEnd = json.lastIndexOf(']');
-      if (arrStart >= 0) json = json.slice(arrStart, arrEnd + 1);
-      setChapters(JSON.parse(json));
+      setChapters(parseJsonLoose(result, 'array'));
     } catch (e) { toast.push('Failed to generate chapters: ' + e.message, { type: 'error' }); }
     setChaptersLoading(false);
   };
@@ -206,8 +189,15 @@ ${trimmed}`,
     setTimeout(() => setNotesSaved(false), 1500);
   };
 
+  const queueDownload = async (kind, quality) => {
+    try {
+      await downloadsApi.add({ urls: [video.url], kind, quality });
+      toast.push(kind === 'audio' ? 'Audio added to Downloads' : `Video (${quality}p) added to Downloads`, { type: 'success' });
+    } catch (e) { toast.push('Download failed to start: ' + e.message.slice(0, 100), { type: 'error' }); }
+  };
+
   const exportAsMarkdown = () => {
-    const ts = transcriptObj?.text || '';
+    const ts = hasTimes ? segments.map(s => `**[${fmtTime(s.start)}]** ${s.text}`).join('\n\n') : fullText;
     const md = `# ${video.title}
 
 **Channel:** ${video.uploader}
@@ -218,18 +208,13 @@ ${trimmed}`,
 
 ## Key Bullets
 
-${(video.bullets || []).map((b, i) => `${i+1}. ${b}`).join('\n')}
-
-## Tools Mentioned
-
-${(video.tools_mentioned || []).map(t => `- ${t}`).join('\n') || 'None'}
+${(video.bullets || []).map((b, i) => `${i + 1}. ${b}`).join('\n') || '—'}
 
 ## Description Links
 
 ${(video.description_links || []).map(l => `- ${l}`).join('\n') || 'None'}
 
 ${notesLocal ? `## My Notes\n\n${notesLocal}\n` : ''}
-
 ## Transcript
 
 ${ts}
@@ -244,78 +229,96 @@ ${ts}
   };
 
   const tabs = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'transcript', label: `Transcript · ${formatChars(video.transcript_chars)}` },
-    { id: 'comments', label: `Comments · ${comments.length}` },
+    { id: 'transcript', label: `Transcript${fullText ? ' · ' + formatChars(fullText.length) : ''}` },
+    { id: 'ask', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={12} /> Ask</span> },
+    { id: 'visualize', label: <span className="flex items-center gap-1"><Icon name="layers" size={12} /> Visualize</span> },
+    { id: 'studio', label: <span className="flex items-center gap-1"><Icon name="play" size={12} /> Studio</span> },
     { id: 'chapters', label: 'Chapters' },
+    { id: 'overview', label: 'Overview' },
     { id: 'quotes', label: 'Quotes' },
+    { id: 'comments', label: `Comments · ${comments.length}` },
     { id: 'notes', label: 'Notes' },
     { id: 'links', label: 'Links' },
-    { id: 'visualize', label: <span className="flex items-center gap-1"><Icon name="layers" size={12} /> Visualize</span> },
-    { id: 'ask', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={12} /> Ask</span> },
   ];
 
   return (
     <Modal onClose={onClose}>
-      <div className="flex items-start justify-between p-6" style={{ borderBottom: '1px solid var(--border)' }}>
+      <div className="flex flex-col-reverse sm:flex-row sm:items-start sm:justify-between gap-3 p-4 sm:p-5" style={{ borderBottom: '1px solid var(--border)' }}>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-3 mb-2 text-xs flex-wrap" style={{ color: 'var(--text-2)' }}>
             <span className="num">#{video.index} of {data.meta.video_count}</span>
             <span>·</span>
-            <a href={video.channel_url} target="_blank" rel="noopener" className="hover:underline" style={{ color: 'var(--text-1)' }}>{video.uploader}</a>
+            <a href={video.channel_url} target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: 'var(--text-1)' }}>{video.uploader}</a>
             <span>·</span>
             <span className="lang-flag">{LANG_LABELS[langKey(lang)]?.flag || langKey(lang).toUpperCase()}</span>
             <span>·</span>
             <span className="num">{video.duration_hms}</span>
-            <span>·</span>
-            <span className="num">{formatNum(video.view_count)} views</span>
-            {video.like_count != null && (<><span>·</span><span className="num">{formatNum(video.like_count)} ♥</span></>)}
+            {video.view_count > 0 && (<><span>·</span><span className="num">{formatNum(video.view_count)} views</span></>)}
           </div>
-          <h2 className={`display text-3xl ${arabic ? 'rtl-content' : ''}`} style={{ color: 'var(--text-0)' }}>{video.title}</h2>
+          <h2 className="display text-2xl md:text-3xl" dir="auto" style={{ color: 'var(--text-0)' }}>{video.title}</h2>
         </div>
-        <div className="flex items-center gap-2 ml-4 flex-shrink-0">
+        <div className="flex items-center gap-2 self-end sm:self-auto sm:ml-4 flex-shrink-0">
+          <button onClick={() => setShowPlayer(s => !s)} className={`btn-icon ${showPlayer ? 'active' : ''}`} title={showPlayer ? 'Hide player' : 'Show player'}>
+            <Icon name="play" size={14} />
+          </button>
           <button onClick={() => onToggleBookmark(video.id)} className={`btn-icon ${isBookmarked ? 'active' : ''}`}
                   title={isBookmarked ? 'Remove bookmark' : 'Bookmark this video'}>
             <Icon name="bookmark" size={16} className={isBookmarked ? 'bookmark-active' : ''} />
           </button>
-          <a href={video.url} target="_blank" rel="noopener" className="btn-icon" title="Open on YouTube"><Icon name="play" size={14} /></a>
-          <button onClick={exportAsMarkdown} className="btn-icon" title="Export as Markdown"><Icon name="download" size={14} /></button>
+          {engine.online && (
+            <div className="dl-menu">
+              <button className="btn-icon" title="Download"><Icon name="download" size={14} /></button>
+              <div className="dl-menu-list">
+                <button onClick={() => queueDownload('video', '1080')}>Video · 1080p</button>
+                <button onClick={() => queueDownload('video', 'best')}>Video · best (4K if any)</button>
+                <button onClick={() => queueDownload('video', '720')}>Video · 720p</button>
+                <button onClick={() => queueDownload('audio', 'mp3')}>Audio · MP3</button>
+                <button onClick={exportAsMarkdown}>Notes + transcript · .md</button>
+              </div>
+            </div>
+          )}
+          {!engine.online && <button onClick={exportAsMarkdown} className="btn-icon" title="Export as Markdown"><Icon name="download" size={14} /></button>}
+          <a href={video.url} target="_blank" rel="noopener noreferrer" className="btn-icon" title="Open on the original site"><Icon name="link" size={14} /></a>
           <button onClick={onClose} className="btn-icon" title="Close (Esc)"><Icon name="x" size={16} /></button>
         </div>
       </div>
 
-      <div className="px-6 flex overflow-x-auto no-scrollbar" style={{ borderBottom: '1px solid var(--border)' }}>
-        {tabs.map(t => (
-          <button key={t.id} className={`tab-btn ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>
-        ))}
-      </div>
+      <div className="flex-1 overflow-y-auto">
+        {showPlayer && (
+          <div className="player-wrap">
+            <Player ref={playerRef} video={video} onTime={setCurrentTime} />
+          </div>
+        )}
 
-      <div className="flex-1 overflow-y-auto p-6">
-        {tab === 'overview' && <OverviewTab video={video} lang={lang} arabic={arabic} />}
-        {tab === 'transcript' && <TranscriptTab
-          video={video} transcriptObj={transcriptObj} lang={lang} arabic={arabic} toast={toast}
-          translation={translation} setTranslation={setTranslation}
-          translateTo={translateTo} setTranslateTo={setTranslateTo}
-          translateStatus={translateStatus} translateTranscript={translateTranscript}
-          ttsAvail={ttsAvail} ttsStatus={ttsStatus} playTTS={playTTS} stopTTS={stopTTS} />}
-        {tab === 'comments' && <CommentsTab video={video} comments={comments} />}
-        {tab === 'chapters' && <ChaptersTab
-          arabic={arabic} existingChapters={existingChapters}
-          chapters={chapters} chaptersLoading={chaptersLoading}
-          generateChapters={generateChapters} setChapters={setChapters} />}
-        {tab === 'quotes' && <QuotesTab
-          video={video} arabic={arabic} quotes={quotes} quotesLoading={quotesLoading}
-          extractQuotes={extractQuotes} setQuotes={setQuotes} toast={toast} />}
-        {tab === 'notes' && <NotesTab
-          arabic={arabic} notesLocal={notesLocal} setNotesLocal={setNotesLocal}
-          saveNotes={saveNotes} notesSaving={notesSaving} notesSaved={notesSaved} />}
-        {tab === 'links' && <VideoLinksTab video={video} arabic={arabic} />}
-        {tab === 'visualize' && <VisualizeTab
-          video={video} transcriptObj={transcriptObj} lang={lang} arabic={arabic} toast={toast} />}
-        {tab === 'ask' && <AskTab
-          lang={lang} arabic={arabic}
-          aiQuery={aiQuery} setAiQuery={setAiQuery}
-          aiStatus={aiStatus} aiResult={aiResult} aiError={aiError} askAI={askAI} />}
+        <div className="px-5 flex overflow-x-auto no-scrollbar sticky-tabs" style={{ borderBottom: '1px solid var(--border)' }}>
+          {tabs.map(t => (
+            <button key={t.id} className={`tab-btn ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>
+          ))}
+        </div>
+
+        <div className="p-5" onClick={tab === 'chapters' || tab === 'quotes' ? handleTimestampClick(seek) : undefined}>
+          {tab === 'overview' && <OverviewTab video={video} lang={lang} arabic={arabic} />}
+          {tab === 'transcript' && <TranscriptTab
+            video={video} transcriptObj={tObj} onUpdate={updateTranscript}
+            currentTime={currentTime} onSeek={seek} toast={toast} legacyTranslate={legacyTranslate}
+            ttsAvail={ttsAvail} ttsStatus={ttsStatus} playTTS={playTTS} stopTTS={stopTTS} />}
+          {tab === 'comments' && <CommentsTab video={video} comments={comments} />}
+          {tab === 'chapters' && <ChaptersTab
+            arabic={arabic} existingChapters={existingChapters} onSeek={seek}
+            chapters={chapters} chaptersLoading={chaptersLoading}
+            generateChapters={generateChapters} setChapters={setChapters} />}
+          {tab === 'quotes' && <QuotesTab
+            video={video} arabic={arabic} quotes={quotes} quotesLoading={quotesLoading}
+            extractQuotes={extractQuotes} setQuotes={setQuotes} toast={toast} onSeek={seek} />}
+          {tab === 'notes' && <NotesTab
+            arabic={arabic} notesLocal={notesLocal} setNotesLocal={setNotesLocal}
+            saveNotes={saveNotes} notesSaving={notesSaving} notesSaved={notesSaved} />}
+          {tab === 'links' && <VideoLinksTab video={video} arabic={arabic} />}
+          {tab === 'visualize' && <VisualizeTab
+            video={video} transcriptObj={tObj} lang={lang} arabic={arabic} toast={toast} onSeek={seek} />}
+          {tab === 'studio' && <StudioTab video={video} transcriptObj={tObj} currentTime={currentTime} toast={toast} />}
+          {tab === 'ask' && <AskTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} />}
+        </div>
       </div>
     </Modal>
   );

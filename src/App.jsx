@@ -16,6 +16,8 @@ import ChannelsTab from './components/tabs/Channels.jsx';
 import ReportsTab from './components/tabs/Reports.jsx';
 import CompareTab from './components/tabs/Compare.jsx';
 import LibraryView from './components/tabs/Library.jsx';
+import DownloadsTab from './components/tabs/Downloads.jsx';
+import { probeEngine, useEngine } from './lib/engine.js';
 
 import VideoModal from './components/modal/VideoModal.jsx';
 import AddModal from './components/modal/AddModal.jsx';
@@ -33,10 +35,13 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
+        // Know whether the local engine runs before the first AI/ingest call.
+        const enginePromise = probeEngine(1200);
         const res = await fetch('/demo-payload.b64');
         if (!res.ok) throw new Error('Demo payload missing — drop one at public/demo-payload.b64 or wire VITE_INGEST_URL.');
         const b64 = (await res.text()).trim();
         const data = await decompressPayload(b64);
+        await enginePromise;
         setDemoData(data);
       } catch (e) { setBootError(e.message); }
     })();
@@ -57,6 +62,9 @@ export default function App() {
 
 function AppShell({ demoData }) {
   const library = useLibrary();
+  const engine = useEngine();
+  const [downloadUrl, setDownloadUrl] = useState('');
+  const [addUrl, setAddUrl] = useState('');
   const [activeId, setActiveId] = useState(DEMO_ID);
   const [activeData, setActiveData] = useState(demoData);
   const [loadingActive, setLoadingActive] = useState(false);
@@ -77,6 +85,37 @@ function AppShell({ demoData }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const toast = useToast();
+
+  // Links sent from the bookmarklet / other apps: #download=<url> or #add=<url>
+  useEffect(() => {
+    const onHash = () => {
+      const m = window.location.hash.match(/^#(download|add)=(.+)$/);
+      if (!m) return;
+      const url = decodeURIComponent(m[2]);
+      if (m[1] === 'download') { setDownloadUrl(url); setTab('downloads'); }
+      else { setAddUrl(url); setAddOpen(true); }
+      history.replaceState(null, '', window.location.pathname);
+    };
+    onHash();
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  // Transcript changed inside the video window (Whisper, AI polish, translation).
+  const onTranscriptUpdate = useCallback((videoId, tObj) => {
+    setActiveData(prev => {
+      if (!prev) return prev;
+      const transcripts = { ...prev.transcripts, [videoId]: tObj };
+      const videos = prev.videos.map(v => v.id === videoId ? {
+        ...v, transcript_chars: (tObj.text || '').length, transcript_lang: tObj.lang || v.transcript_lang,
+        content_lang: (tObj.lang || v.content_lang || 'en').split('-')[0],
+      } : v);
+      const total_transcript_chars = Object.values(transcripts).reduce((s, t) => s + (t.text?.length || 0), 0);
+      const next = { ...prev, transcripts, videos, meta: { ...prev.meta, total_transcript_chars } };
+      if (activeId !== DEMO_ID) library.updatePlaylist(activeId, next).catch(e => console.error('persist failed:', e));
+      return next;
+    });
+  }, [activeId, library]);
 
   // Mutation callback used by the enrichment agent. Updates the active
   // playlist's data in-place (state + persisted storage) when a video gets
@@ -225,6 +264,7 @@ function AppShell({ demoData }) {
 
   const tabs = [
     { id: 'briefing', label: 'Briefing' },
+    { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
     { id: 'videos', label: `Videos · ${activeData.meta.video_count}` },
     { id: 'search', label: 'Search' },
     { id: 'tools', label: `Tools · ${Object.keys(activeData.tool_index || {}).length}` },
@@ -269,7 +309,7 @@ function AppShell({ demoData }) {
                 {Object.keys(activeData.link_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(activeData.link_index).length} links</span></>)}
               </div>
             </div>
-            <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="flex items-center gap-2 flex-wrap">
               {tab === 'videos' && (
                 <button className="btn-ghost"
                         style={selectMode ? { color: 'var(--accent-bright)', borderColor: 'var(--accent-deep)' } : {}}
@@ -277,6 +317,10 @@ function AppShell({ demoData }) {
                   <Icon name="layers" size={12} /> {selectMode ? `Compare (${selectedIds.size})` : 'Compare mode'}
                 </button>
               )}
+              <span className={`engine-dot ${engine.online ? 'on' : ''}`}
+                    title={engine.online ? `Local engine on${engine.health?.gpu ? ' · GPU ready' : ''}` : 'Local engine off — start Playlist Scope.cmd for downloads, Whisper and Studio'}>
+                {engine.online ? (engine.health?.gpu ? 'Engine · GPU' : 'Engine on') : 'Engine off'}
+              </span>
               <button className="btn-ghost" onClick={() => setPaletteOpen(true)} title="Command palette (⌘K)">
                 <Icon name="search" size={12} /> <span className="hidden md:inline">Search</span>
                 <span className="palette-shortcut" style={{ marginLeft: 4 }}>⌘K</span>
@@ -312,6 +356,8 @@ function AppShell({ demoData }) {
           <BriefingTab data={activeData} onOpenVideo={setOpenVideo} onAskPlaylist={() => setAskOpen(true)}
             enrichmentPanel={<EnrichmentPanel agent={agent} onOpenSettings={() => setSettingsOpen(true)} hasApiKey={hasApiKey} />} />
         )}
+        {tab === 'downloads' && <DownloadsTab toast={toast} initialUrl={downloadUrl}
+          onOpenUrl={(url) => { setAddUrl(url); setAddOpen(true); }} />}
         {!loadingActive && tab === 'videos' && <VideosTab data={activeData} onOpenVideo={setOpenVideo}
           initialFilter={videosFilter} bookmarks={bookmarks}
           selectMode={selectMode} selectedIds={selectedIds} onToggleSelect={toggleSelect} />}
@@ -330,14 +376,14 @@ function AppShell({ demoData }) {
 
       <footer className="max-w-[1400px] mx-auto px-6 py-12 text-xs flex flex-wrap justify-between gap-4"
               style={{ color: 'var(--text-3)', borderTop: '1px solid var(--border)' }}>
-        <div><span className="display-italic">Playlist Scope v3</span> · Multi-playlist intelligence · ⌘K to search · ⌘N to add</div>
-        <div className="num">Storage: {Storage.backend} · Pipeline: ytplaylist.py → web_embedded + SRV1 direct fetch</div>
+        <div><span className="display-italic">Playlist Scope v4</span> · Download · Transcribe · Understand · ⌘K to search · ⌘N to add</div>
+        <div className="num">Storage: {Storage.backend} · Engine: {engine.online ? `on${engine.health?.gpu ? ' (GPU)' : ''} · ${engine.health?.llm_providers?.length || 0} AI providers` : 'off'}</div>
       </footer>
 
       {openVideo && (
         <VideoModal video={openVideo} data={activeData} onClose={() => setOpenVideo(null)}
           isBookmarked={!!bookmarks[openVideo.id]} onToggleBookmark={toggleBookmark}
-          notes={notes[openVideo.id] || ''} onSaveNotes={saveNotes} />
+          notes={notes[openVideo.id] || ''} onSaveNotes={saveNotes} onTranscriptUpdate={onTranscriptUpdate} />
       )}
 
       {paletteOpen && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}
@@ -345,7 +391,7 @@ function AppShell({ demoData }) {
         onAddClick={() => setAddOpen(true)}
         library={library} activeId={activeId} onSwitchPlaylist={switchTo} />}
 
-      {addOpen && <AddModal onClose={handleAddClose}
+      {addOpen && <AddModal onClose={(id) => { setAddUrl(''); handleAddClose(id); }} initialUrl={addUrl}
         onAdd={(meta, payload) => library.addToLibrary(meta, payload)} />}
 
       {askOpen && <AskPlaylistModal data={activeData} onClose={() => setAskOpen(false)}

@@ -1,6 +1,7 @@
 import Icon from '../../Icon.jsx';
+import { parseTime } from '../../../lib/transcript.js';
 
-export default function QuotesTab({ video, arabic, quotes, quotesLoading, extractQuotes, setQuotes, toast }) {
+export default function QuotesTab({ video, arabic, quotes, quotesLoading, extractQuotes, setQuotes, toast, onSeek }) {
   return (
     <div className="animate-in">
       <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
@@ -27,6 +28,11 @@ export default function QuotesTab({ video, arabic, quotes, quotesLoading, extrac
               {q.context && (
                 <div className={`text-xs mt-2 ${arabic ? 'rtl-content' : ''}`} style={{ color: 'var(--text-2)' }}>— {q.context}</div>
               )}
+              {q.time && parseTime(q.time) != null && (
+                <button className="btn-ghost text-xs mt-3 mr-2" onClick={() => onSeek?.(parseTime(q.time))}>
+                  <Icon name="play" size={12} /> {q.time}
+                </button>
+              )}
               <button className="btn-ghost text-xs mt-3"
                       onClick={() => { navigator.clipboard.writeText(`"${q.quote}" — ${video.uploader}, "${video.title}"`); toast.push('Quote copied', { type: 'success' }); }}>
                 <Icon name="copy" size={12} /> Copy
@@ -38,7 +44,7 @@ export default function QuotesTab({ video, arabic, quotes, quotesLoading, extrac
       {!quotes && !quotesLoading && (
         <div className="empty-state">
           <div className="display text-2xl"><span className="display-italic">Find</span> the gems</div>
-          <p>Claude reads the transcript and extracts the most memorable, share-worthy lines.</p>
+          <p>The AI reads the transcript and extracts the most memorable, share-worthy lines.</p>
         </div>
       )}
     </div>

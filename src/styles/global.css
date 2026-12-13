@@ -689,3 +689,91 @@
     .modal-content { max-height: none !important; max-width: none !important; margin: 0 !important; border: none !important; }
     .tab-btn, button.btn-ghost, button.btn-primary, .btn-icon { display: none !important; }
   }
+
+/* ===================== v4: engine, player, transcript, chat, downloads ===================== */
+.engine-dot {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 0.7rem; padding: 4px 9px;
+  border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-2); white-space: nowrap;
+}
+.engine-dot::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+.engine-dot.on { color: var(--success); border-color: rgba(132, 204, 138, 0.35); }
+.engine-dot.on::before { background: var(--success); box-shadow: 0 0 8px rgba(132, 204, 138, 0.7); }
+
+.player-wrap { background: #000; }
+.player-box { position: relative; width: 100%; max-width: 960px; margin: 0 auto; aspect-ratio: 16 / 9; max-height: 52vh; background: #000; }
+.player-box video, .player-box iframe, .yt-host, .yt-host > * { width: 100%; height: 100%; display: block; border: 0; }
+.player-empty { display: flex; align-items: center; justify-content: center; color: var(--text-2); font-size: 0.85rem; padding: 1rem; text-align: center; aspect-ratio: auto; min-height: 120px; }
+.player-badge { position: absolute; top: 8px; left: 8px; font-size: 0.65rem; padding: 2px 7px; border-radius: 999px; background: rgba(0,0,0,0.6); color: var(--success); pointer-events: none; }
+.sticky-tabs { position: sticky; top: 0; z-index: 5; background: var(--bg-0); }
+
+.transcript-list { max-height: 58vh; overflow-y: auto; padding: 6px; }
+.tline { display: flex; gap: 12px; align-items: flex-start; padding: 7px 10px; border-radius: 8px; cursor: pointer; line-height: 1.7; color: var(--text-1); }
+.tline:hover { background: var(--bg-2); }
+.tline-active { background: var(--accent-soft); color: var(--text-0); }
+.tline-time { flex-shrink: 0; font-size: 0.72rem; color: var(--accent-bright); padding-top: 3px; min-width: 42px; text-align: left; }
+.tline-time:hover { text-decoration: underline; }
+.rtl-content .tline-time { text-align: right; }
+.tline-text { flex: 1; font-size: 0.95rem; }
+.rtl-content .tline-text { font-size: 1.05rem; line-height: 2; }
+.export-group { display: inline-flex; gap: 4px; }
+
+.ts-link {
+  display: inline-flex; align-items: center; font-family: 'Geist Mono', ui-monospace, monospace; font-size: 0.72rem;
+  padding: 1px 7px; margin: 0 2px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-bright);
+  border: 1px solid rgba(212, 163, 115, 0.3); cursor: pointer; vertical-align: baseline; direction: ltr;
+}
+.ts-link:hover { background: rgba(212, 163, 115, 0.25); }
+
+.chip-success { color: var(--success); border-color: rgba(132, 204, 138, 0.35); background: rgba(132, 204, 138, 0.08); }
+.chip-warn { color: var(--accent-bright); border-color: rgba(245, 185, 122, 0.35); background: rgba(245, 185, 122, 0.08); }
+.chip-info { color: var(--info); border-color: rgba(126, 182, 212, 0.35); background: rgba(126, 182, 212, 0.08); }
+.chip-danger { color: var(--danger); border-color: rgba(224, 123, 106, 0.35); background: rgba(224, 123, 106, 0.08); }
+.chip-muted { color: var(--text-3); }
+.chip-on { background: var(--accent-soft); color: var(--accent-bright); border-color: var(--accent-deep); }
+.btn-ghost.active { color: var(--accent-bright); border-color: var(--accent-deep); background: var(--accent-soft); }
+
+.chat-log { flex: 1; min-height: 200px; max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px; }
+.chat-msg { position: relative; padding: 12px 14px; border-radius: 12px; font-size: 0.92rem; line-height: 1.65; max-width: 92%; }
+.chat-user { align-self: flex-end; background: var(--bg-3); color: var(--text-0); white-space: pre-wrap; }
+.chat-assistant { align-self: flex-start; background: var(--bg-1); border: 1px solid var(--border); color: var(--text-1); }
+.chat-copy { position: absolute; top: 6px; right: 6px; opacity: 0; color: var(--text-3); padding: 3px; }
+.chat-msg:hover .chat-copy { opacity: 1; }
+.rtl-content.chat-msg .chat-copy { right: auto; left: 6px; }
+
+.dl-menu { position: relative; }
+.dl-menu-list { display: none; position: absolute; right: 0; top: 100%; padding-top: 6px; z-index: 30; min-width: 210px; }
+.dl-menu:hover .dl-menu-list, .dl-menu:focus-within .dl-menu-list { display: flex; flex-direction: column; }
+.dl-menu-list button { text-align: left; padding: 8px 12px; font-size: 0.8rem; background: var(--bg-2); color: var(--text-1); border: 1px solid var(--border); }
+.dl-menu-list button:first-child { border-radius: 10px 10px 0 0; }
+.dl-menu-list button:last-child { border-radius: 0 0 10px 10px; }
+.dl-menu-list button:hover { background: var(--bg-3); color: var(--accent-bright); }
+
+.dl-row { display: flex; gap: 12px; align-items: center; padding: 10px 12px; }
+.dl-thumb { width: 96px; height: 54px; object-fit: cover; border-radius: 6px; background: var(--bg-2); flex-shrink: 0; }
+
+.timeline { position: relative; padding-left: 22px; }
+.timeline::before { content: ''; position: absolute; left: 6px; top: 4px; bottom: 4px; width: 2px; background: var(--border-strong); }
+.timeline-item { position: relative; padding-bottom: 16px; }
+.timeline-dot { position: absolute; left: -21px; top: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--bg-1); }
+.rtl-content .timeline { padding-left: 0; padding-right: 22px; }
+.rtl-content .timeline::before { left: auto; right: 6px; }
+.rtl-content .timeline-dot { left: auto; right: -21px; }
+.flashcard { cursor: pointer; min-height: 120px; transition: transform 0.2s, border-color 0.2s; }
+.flashcard:hover { transform: translateY(-2px); border-color: var(--accent-deep); }
+.flashcard.flipped { border-color: rgba(212, 163, 115, 0.45); }
+.viz-canvas { padding: 4px; background: var(--bg-0); }
+
+/* Phones: full-screen video window, no sideways scroll at 360 px */
+@media (max-width: 640px) {
+  .modal-content { margin: 0; max-height: 100vh; height: 100vh; border-radius: 0; border: none; width: 100vw; max-width: 100vw; overflow-x: hidden; }
+  .modal-content h2.display { font-size: 1.35rem; line-height: 1.25; }
+  .player-box { max-height: 34vh; }
+  .dl-thumb { width: 64px; height: 36px; }
+  .dl-row { flex-wrap: wrap; }
+  .chat-msg { max-width: 100%; }
+  .transcript-list { max-height: none; }
+  .tline { gap: 8px; padding: 6px; }
+}
+
+/* long links never push the page wider than the phone */
+.md a, .md code { overflow-wrap: anywhere; word-break: break-word; }

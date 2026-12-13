@@ -10,6 +10,8 @@
 // server because Gemini doesn't speak MCP — the proxy 501s gracefully when
 // MCP is requested without an Anthropic key.
 
+import { ENGINE_BASE, engineState } from './engine.js';
+
 const PROXY_URL = '/api/claude';
 const LEGACY_KEY = 'anthropic_api_key';
 const STORAGE_KEY = 'llm_api_key';
@@ -27,13 +29,37 @@ function proxyHeaders() {
   return h;
 }
 
+// When the local engine runs, AI calls go to it (keys stay on this PC and
+// there is no web-function time limit). Otherwise use the cloud proxy.
 async function dispatch(body, signal) {
-  return fetch(PROXY_URL, {
+  const viaEngine = engineState.online && !body.mcp_servers;
+  const headers = proxyHeaders();
+  if (viaEngine) headers['x-ps-client'] = '1';
+  return fetch(viaEngine ? `${ENGINE_BASE}/api/claude` : PROXY_URL, {
     method: 'POST',
-    headers: proxyHeaders(),
+    headers,
     body: JSON.stringify(body),
     signal,
   });
+}
+
+// Multi-turn chat (Ask tab). messages: [{role:'user'|'assistant', content}]
+export async function callChat({ system, messages, maxTokens = 1500, signal = null }) {
+  const response = await dispatch({ system, messages, max_tokens: maxTokens }, signal);
+  if (!response.ok) throw new Error(await readError(response));
+  const data = await response.json();
+  return (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+}
+
+// Pull the first JSON value out of a model answer (handles ``` fences and prose).
+export function parseJsonLoose(raw, kind = 'object') {
+  let s = (raw || '').trim();
+  const fence = s.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
+  if (fence) s = fence[1].trim();
+  const [open, close] = kind === 'array' ? ['[', ']'] : ['{', '}'];
+  const a = s.indexOf(open), b = s.lastIndexOf(close);
+  if (a >= 0 && b > a) s = s.slice(a, b + 1);
+  return JSON.parse(s);
 }
 
 // Parse the proxy's structured error envelope into a human-friendly message.

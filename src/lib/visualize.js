@@ -7,6 +7,30 @@ import { callClaude } from './api.js';
 
 export const FORMATS = [
   {
+    id: 'summary',
+    label: 'Summary',
+    icon: 'file',
+    blurb: 'TL;DR, key points with timestamps, who it is for, and a verdict.',
+  },
+  {
+    id: 'timeline',
+    label: 'Timeline',
+    icon: 'list',
+    blurb: 'What happens when — click any moment to jump there.',
+  },
+  {
+    id: 'tree',
+    label: 'Concept tree',
+    icon: 'git',
+    blurb: 'A real tree diagram of the ideas. Save it as an image.',
+  },
+  {
+    id: 'flashcards',
+    label: 'Flashcards',
+    icon: 'target',
+    blurb: 'Question/answer cards to test yourself. Click a card to flip it.',
+  },
+  {
     id: 'mindmap',
     label: 'Mindmap',
     icon: 'git',
@@ -44,7 +68,32 @@ export const FORMATS = [
   },
 ];
 
+const TREE_SCHEMA = `{
+  "title": "central topic — short",
+  "subtitle": "one-line framing",
+  "branches": [
+    { "label": "main idea", "color": "amber|blue|green|purple|pink|cyan",
+      "children": [ { "label": "sub-idea", "children": [{ "label": "detail" }] } ] }
+  ]
+}`;
+
 const SCHEMAS = {
+  summary: `{
+  "title": "short title",
+  "tldr": "2-3 sentence summary",
+  "key_points": [ { "point": "one clear point", "time": "m:ss or empty" } ],
+  "who_for": "who will get the most from this video",
+  "verdict": "one honest line: is it worth watching and why"
+}`,
+  timeline: `{
+  "title": "short title",
+  "events": [ { "time": "m:ss", "title": "what happens", "detail": "one sentence" } ]
+}`,
+  tree: TREE_SCHEMA,
+  flashcards: `{
+  "title": "deck title",
+  "cards": [ { "q": "question", "a": "short answer", "time": "m:ss or empty" } ]
+}`,
   mindmap: `{
   "title": "central topic — short",
   "subtitle": "one-line framing",
@@ -116,6 +165,10 @@ const SCHEMAS = {
 };
 
 const INSTRUCTIONS = {
+  summary: 'Write a sharp summary. TL;DR first, then 5-8 key points in the order they appear, each with the [m:ss] marker where it is said (empty string if the transcript has no markers). Be concrete — numbers, names, steps.',
+  timeline: 'Build a timeline of the video with 8-16 events in time order. Each event uses the exact [m:ss] marker from the transcript where it starts. Titles max 8 words.',
+  tree: 'Map the ideas as a tree. The title is the central topic. 3-6 main branches; each has 2-4 children; some children have 1-3 short details. Labels max 5 words. Pick a different color per branch.',
+  flashcards: 'Make 10-15 flashcards that test real understanding (why/how, not trivia). Answers max 2 sentences. Add the [m:ss] marker where the answer is explained (empty if none).',
   mindmap: 'Map the conceptual structure of the video as a tree. The title is the central topic. Top-level branches are the 4-7 main themes. Each branch has 2-5 child nodes; some children may have 1-3 leaf details. Keep every label tight (max 6 words). Use color to visually distinguish branches.',
   illustration: 'Compress the video into a visual infographic with 5-8 sections. Each section gets one emoji, a short heading, and 1-2 sentences of body copy. Pick varied colors. Aim for stand-alone clarity — someone glancing at this should grasp the gist without watching.',
   workbook: 'Convert the video into a self-paced learning workbook. Create 3-5 modules. Each module has a short lesson, 2-4 key terms drawn from the transcript, and 2-3 exercises (mix reflect prompts, fill-in-the-blank, and quiz questions). Exercises should make the learner actively engage with the material.',
@@ -146,9 +199,11 @@ Transcript:
 ${transcript}`;
 }
 
-export async function generateVisualization({ format, video, transcript, lang, arabic, signal }) {
+export async function generateVisualization({ format, video, transcript, timed, lang, arabic, signal }) {
   if (!SCHEMAS[format]) throw new Error(`Unknown format: ${format}`);
-  const trimmed = transcript.length > 70000 ? transcript.slice(0, 70000) + '\n...[truncated]' : transcript;
+  // Timestamped text (lines start with [m:ss]) lets formats cite real moments.
+  const src = timed || transcript;
+  const trimmed = src.length > 90000 ? src.slice(0, 90000) + '\n...[truncated]' : src;
   const raw = await callClaude({
     prompt: buildPrompt({ format, video, transcript: trimmed, arabic, lang }),
     maxTokens: 4000,
@@ -172,6 +227,13 @@ export async function generateVisualization({ format, video, transcript, lang, a
 export function visualizationToMarkdown(format, data, video) {
   const header = `# ${data.title || video.title}\n\n*From: ${video.title} — ${video.uploader}*\n\n${data.subtitle || data.intro || ''}\n`;
   switch (format) {
+    case 'summary':
+      return `# ${data.title || video.title}\n\n*From: ${video.title} — ${video.uploader}*\n\n**TL;DR:** ${data.tldr || ''}\n\n## Key points\n\n${(data.key_points || []).map(k => `- ${k.time ? `[${k.time}] ` : ''}${k.point}`).join('\n')}\n\n**Who it is for:** ${data.who_for || ''}\n\n**Verdict:** ${data.verdict || ''}\n`;
+    case 'timeline':
+      return header + '\n' + (data.events || []).map(e => `- **${e.time}** — ${e.title}${e.detail ? `: ${e.detail}` : ''}`).join('\n') + '\n';
+    case 'flashcards':
+      return header + '\n' + (data.cards || []).map((c, i) => `${i + 1}. **Q:** ${c.q}\n   **A:** ${c.a}${c.time ? ` _(${c.time})_` : ''}`).join('\n') + '\n';
+    case 'tree':
     case 'mindmap':
       return header + '\n' + renderMindmapMD(data.branches || [], 0);
     case 'illustration':
