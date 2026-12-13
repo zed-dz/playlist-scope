@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -26,7 +26,8 @@ jobs:
 
       - name: Install Playwright
         run: |
-          npx -y playwright@1.56 install --with-deps chromium
+          pip install playwright
+          python3 -m playwright install --with-deps chromium
 
       - name: Static serve + Playwright QA
         run: |
