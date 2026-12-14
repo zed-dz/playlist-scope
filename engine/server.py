@@ -35,6 +35,7 @@ VERSION = "4.0.0"
 ALLOWED_ORIGINS = [
     "http://localhost:5173", "http://127.0.0.1:5173",
     f"http://localhost:{config.PORT}", f"http://127.0.0.1:{config.PORT}",
+    "https://playlist-scope.vercel.app",
     "https://playlist-scope.netlify.app",
     *config.EXTRA_ORIGINS,
 ]

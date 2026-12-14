@@ -209,7 +209,7 @@ def build_chain(req: dict, user_key: str | None = None) -> list[tuple[str, int, 
     for label, prefix, url, model, ctx, extra in OPENAI_LIKE:
         for i, key in enumerate(keys_for(k, prefix)):
             name = label if i == 0 else f"{label}#{i + 1}"
-            hdr = {"X-Title": "Playlist Scope", "HTTP-Referer": "https://playlist-scope.netlify.app"} if label == "openrouter" else None
+            hdr = {"X-Title": "Playlist Scope", "HTTP-Referer": "https://playlist-scope.vercel.app"} if label == "openrouter" else None
             chain.append((name, ctx, lambda r, key=key, url=url, model=model, extra=extra, label=label, hdr=hdr:
                           call_openai_like(label, url, key, model, r, extra, hdr)))
     for i, key in enumerate(keys_for(k, "ANTHROPIC_API_KEY")):

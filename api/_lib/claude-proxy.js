@@ -238,7 +238,7 @@ async function callGemini(req, apiKey, model = GEMINI_MODEL) {
 
 async function callOpenAILike(req, apiKey, url, model, providerLabel, extra = null) {
   const extraHeaders = providerLabel.startsWith('openrouter')
-    ? { 'HTTP-Referer': 'https://playlist-scope.netlify.app', 'X-Title': 'Playlist Scope' } : {};
+    ? { 'HTTP-Referer': 'https://playlist-scope.vercel.app', 'X-Title': 'Playlist Scope' } : {};
   const r = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}`, ...extraHeaders },
@@ -334,7 +334,7 @@ function buildCascade(parsed, clientKey) {
 
 // ---------- Main handler ----------
 
-export default async (req) => {
+export default async function handle(req) {
   if (req.method === 'OPTIONS') return new Response(null, { headers: CORS_HEADERS });
   if (req.method !== 'POST') return jsonResponse({ error: { type: 'method_not_allowed', message: 'POST only' } }, 405);
 
@@ -354,7 +354,7 @@ export default async (req) => {
         error: {
           type: 'mcp_needs_anthropic',
           provider: 'anthropic',
-          message: 'MCP exports (Notion/Drive/Gmail) need an Anthropic API key — Gemini, Groq, OpenRouter, and Cerebras do not support MCP. Set ANTHROPIC_API_KEY in Netlify env vars or paste an sk-ant-… key in Settings.',
+          message: 'MCP exports (Notion/Drive/Gmail) need an Anthropic API key — Gemini, Groq, OpenRouter, and Cerebras do not support MCP. Set ANTHROPIC_API_KEY in Vercel env vars or paste an sk-ant-… key in Settings.',
         },
       }, 501);
     }
@@ -380,7 +380,7 @@ export default async (req) => {
     return jsonResponse({
       error: {
         type: 'no_api_key',
-        message: 'No AI provider is available for this request right now. Add a free Gemini key (https://aistudio.google.com/apikey) in app Settings, or set GEMINI_API_KEY / GROQ_API_KEY / MISTRAL_API_KEY / OPENROUTER_API_KEY in Netlify env vars.',
+        message: 'No AI provider is available for this request right now. Add a free Gemini key (https://aistudio.google.com/apikey) in app Settings, or set GEMINI_API_KEY / GROQ_API_KEY / MISTRAL_API_KEY / OPENROUTER_API_KEY in Vercel env vars.',
         providers_available: {
           gemini:     'https://aistudio.google.com/apikey (1,500 req/day free)',
           groq:       'https://console.groq.com/keys (free, very fast Llama 3.3 70B)',
@@ -444,4 +444,3 @@ function hintForError(last, attempts) {
   return null;
 }
 
-export const config = { path: '/api/claude' };

@@ -6,7 +6,7 @@ Drive / Gmail, six-report studio per playlist, multi-language support
 (EN / AR / FR / ES) with TTS + translation, and a built-in AI agent that
 auto-enriches partial playlists with full transcripts via web search.
 
-**Live:** https://playlist-scope.netlify.app
+**Live:** https://playlist-scope.vercel.app
 
 ## v4: the local engine (downloads, Whisper, Studio)
 
@@ -42,7 +42,7 @@ downloads go to `~/Videos/Playlist Scope` (change it in the Downloads tab).
 
 Tests: `npm run test:engine`.
 
-The Netlify site still works without the engine, using the cloud features below.
+The public site still works without the engine, using the cloud features below.
 
 ### Transcribe every download, and تفريغ
 
@@ -74,13 +74,13 @@ docker build -t playlist-scope .
 docker run -d --restart unless-stopped -p 8775:8775 -v ps-data:/data \
   -e PS_ACCESS_TOKEN=<long random text> \
   -e PS_PUBLIC_HOST=<your.domain> \
-  -e PS_ALLOWED_ORIGINS=https://playlist-scope.netlify.app \
+  -e PS_ALLOWED_ORIGINS=https://playlist-scope.vercel.app \
   -e GEMINI_API_KEY=... -e GROQ_API_KEY=... -e MISTRAL_API_KEY=... \
   playlist-scope
 ```
 
 - Put HTTPS in front (Caddy: `your.domain { reverse_proxy localhost:8775 }`).
-- Open the Netlify site → Downloads → **On a server**, paste `https://your.domain` and the token.
+- Open the public site → Downloads → **On a server**, paste `https://your.domain` and the token.
   Files are kept on the server; each finished job has **Save to this device**.
 - The engine refuses to listen on a public address without `PS_ACCESS_TOKEN`.
 - YouTube sometimes blocks data-center IPs. If downloads fail with a bot check, set
@@ -114,20 +114,18 @@ Both keys are **free** and take ~30 seconds each. You need *at least one* of the
 1. Sign up at https://supadata.ai (Google login, no credit card)
 2. Copy the key from the dashboard
 3. ```bash
-   npx netlify env:set SUPADATA_API_KEY <your-key> --context production
-   npx netlify deploy --prod
+   vercel env add SUPADATA_API_KEY production --sensitive   # paste the key when asked
    ```
 
 **Gemini (recommended for everything else):**
 1. Get key at https://aistudio.google.com/apikey
 2. ```bash
-   npx netlify env:set GEMINI_API_KEY AIza... --context production
-   npx netlify deploy --prod
+   vercel env add GEMINI_API_KEY production --sensitive   # paste the key when asked
    ```
 
 **Anthropic (only for MCP exports):**
 ```bash
-npx netlify env:set ANTHROPIC_API_KEY sk-ant-... --context production
+vercel env add ANTHROPIC_API_KEY production --sensitive   # paste the key when asked
 ```
 
 With Supadata + Gemini set, you get effectively unlimited free use for personal-scale playlists: Supadata burns one credit per video (100/month), Gemini handles everything else within its 250/day window.
@@ -141,7 +139,7 @@ npm install
 npm run dev    # localhost:5173
 
 # To test the proxy locally:
-npx netlify dev    # serves frontend + /api/claude on localhost:8888
+npx vercel dev     # serves frontend + /api/claude on localhost:3000
 # Set ANTHROPIC_API_KEY in .env first
 ```
 
@@ -151,15 +149,14 @@ npx netlify dev    # serves frontend + /api/claude on localhost:8888
 git push origin main
 ```
 
-CI runs in `.github/workflows/ci.yml`: build + Playwright QA + auto-deploy on main.
+CI (`.github/workflows/ci.yml`) runs the build, Playwright QA and the Docker engine check.
+Vercel (project `playlist-scope`, team amines-projects) builds and deploys every push to `main` by itself,
+and gives every other branch a preview link.
 
-The deploy job builds on Netlify, so the edge AI proxy ships too. It needs one GitHub secret:
-- `NETLIFY_AUTH_TOKEN` (a Netlify personal access token), or
-- `NETLIFY_MCP_PROXY` (the deploy link from the Netlify MCP `deploy-site` tool; it can expire).
+The API keys live in Vercel as **sensitive** (write-only) variables for Production and Preview.
+They are read only by the functions in `api/` and never reach the browser bundle (Vite exposes only `VITE_*`).
 
-Both are set; the job uses the token first. On the free Netlify plan env vars cannot be marked secret or scoped; the keys are only read by the edge function and never reach the browser bundle (Vite exposes only `VITE_*`).
-
-The AI proxy (`netlify/edge-functions/claude-proxy.js`) reads any number of keys per provider
+The AI proxy (`api/claude.js` → `api/_lib/claude-proxy.js`) reads any number of keys per provider
 (`GEMINI_API_KEY`, `GEMINI_API_KEY_2`, ... and the same for GROQ, MISTRAL, OPENROUTER, ZAI, NVIDIA,
 DEEPSEEK, CEREBRAS, ANTHROPIC). Free providers go first, Anthropic last. A key that fails is skipped
 for a while; it never blocks the others.
@@ -207,11 +204,13 @@ playlist-scope-app/
 │       ├── SettingsModal.jsx      # bring-your-own-key
 │       ├── modal/                 # 3 modal types + 8 video sub-tabs
 │       └── tabs/                  # 9 main tabs
-├── netlify/functions/
-│   └── claude-proxy.js            # server-side Anthropic proxy (solves CORS)
+├── api/                           # Vercel functions
+│   ├── claude.js                  # /api/claude  — many-provider AI proxy
+│   ├── transcript.js              # /api/transcript — Supadata proxy
+│   └── _lib/                      # their logic (web Request -> Response)
 ├── public/demo-payload.b64        # compressed demo playlist
 ├── scripts/qa.py                  # Playwright suite
-└── netlify.toml                   # functions + redirects
+└── vercel.json                    # build, function limits, SPA rewrite
 ```
 
 Storage: `window.storage` (artifact) → `localStorage` → in-memory fallback.

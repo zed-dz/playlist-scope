@@ -5,7 +5,7 @@
 //
 // Free tier: 100 requests/month. No credit card.
 // Sign up: https://supadata.ai
-// Set SUPADATA_API_KEY in Netlify env vars to enable.
+// Set SUPADATA_API_KEY in Vercel env vars to enable.
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -22,7 +22,7 @@ function envGet(name) {
   } catch { return null; }
 }
 
-export default async (req) => {
+export default async function handle(req) {
   if (req.method === 'OPTIONS') return new Response(null, { headers: CORS_HEADERS });
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -52,7 +52,7 @@ export default async (req) => {
     return new Response(JSON.stringify({
       error: {
         type: 'no_api_key',
-        message: 'No Supadata API key configured. Set SUPADATA_API_KEY in Netlify env vars (100 free requests/month at https://supadata.ai), or paste a key in app Settings.',
+        message: 'No Supadata API key configured. Set SUPADATA_API_KEY in Vercel env vars (100 free requests/month at https://supadata.ai), or paste a key in app Settings.',
       },
     }), { status: 401, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }});
   }
@@ -138,4 +138,3 @@ function extractLinks(text) {
   return Array.from(new Set((text.match(re) || []).map(u => u.replace(/[.,;:!?]+$/, ''))));
 }
 
-export const config = { path: '/api/transcript' };

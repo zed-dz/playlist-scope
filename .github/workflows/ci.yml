@@ -64,31 +64,5 @@ jobs:
           curl -fsS http://localhost:8775/ | grep -qi '<div id="root"'
           docker logs ps | tail -20
 
-  deploy-netlify:
-    # Builds on Netlify (web app + edge AI proxy). Uses a Netlify token when
-    # one is set; otherwise the Netlify MCP deploy link saved as a secret.
-    needs: build-and-test
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Deploy to Netlify
-        shell: bash
-        timeout-minutes: 10
-        env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_MCP_PROXY: ${{ secrets.NETLIFY_MCP_PROXY }}
-          SITE_ID: 80af5f0f-64bf-4bb8-89f6-0ab050fd42de
-        run: |
-          if [ -n "$NETLIFY_AUTH_TOKEN" ]; then
-            npm ci
-            npx -y netlify-cli@latest deploy --build --prod --site "$SITE_ID" --message "CI ${GITHUB_SHA::7}"
-          elif [ -n "$NETLIFY_MCP_PROXY" ]; then
-            npx -y @netlify/mcp@latest --site-id "$SITE_ID" --proxy-path "$NETLIFY_MCP_PROXY" 2>&1 | tee deploy.log
-            ! grep -qiE "error|expired|unauthori[sz]ed|forbidden" deploy.log
-          else
-            echo "::error::No Netlify deploy credential (NETLIFY_AUTH_TOKEN or NETLIFY_MCP_PROXY)."; exit 1
-          fi
+# Deploys: Vercel builds every push to main from GitHub (project playlist-scope,
+# team amines-projects). No deploy job is needed here.

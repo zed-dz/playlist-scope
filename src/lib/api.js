@@ -1,6 +1,6 @@
 // LLM API helpers — always routed through the same-origin proxy at /api/claude.
 //
-// The proxy (netlify/edge-functions/claude-proxy.js) prefers the free Gemini
+// The proxy (api/_lib/claude-proxy.js, a Vercel function) prefers the free Gemini
 // tier (1,500 req/day, no credit card) and falls back to Anthropic only if a
 // Gemini key isn't configured. No direct browser-to-provider calls are made
 // from this file — that keeps the user's Claude.ai subscription out of the
