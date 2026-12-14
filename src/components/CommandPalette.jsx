@@ -33,6 +33,7 @@ export default function CommandPalette({ open, onClose, data, onNavigate, onOpen
       { type: 'action', label: 'Go to Report Studio', icon: 'sparkles', action: () => { onNavigate('reports'); onClose(); } },
       { type: 'action', label: 'Go to Compare', icon: 'layers', action: () => { onNavigate('compare'); onClose(); } },
       { type: 'action', label: 'Open random video', icon: 'play', action: () => {
+        if (!data.videos.length) { onAddClick(); onClose(); return; }
         const v = data.videos[Math.floor(Math.random() * data.videos.length)];
         onOpenVideo(v); onClose();
       }},
@@ -43,7 +44,7 @@ export default function CommandPalette({ open, onClose, data, onNavigate, onOpen
         out.push({
           type: 'switch',
           label: `Switch to: ${entry.title}`,
-          sublabel: `${entry.videoCount} videos${entry.isDemo ? ' · demo' : ''}`,
+          sublabel: `${entry.videoCount} videos`,
           icon: 'library',
           action: () => { onSwitchPlaylist(entry.id); onClose(); },
         });

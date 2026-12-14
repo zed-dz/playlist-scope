@@ -61,18 +61,12 @@ function repairJsonStringQuotes(src) {
   return out.join('');
 }
 
-// Fetch metadata + (best-effort) transcript for a single YouTube video.
-//
-// Primary path: /api/transcript (Supadata.ai) — fast, reliable, no LLM
-//   hallucinations. Returns metadata + transcript in one go.
-// Fallback path: callClaudeWithSearch (Gemini or Anthropic via /api/claude)
-//   — slower, occasionally flaky on edge cases, but works when Supadata fails
-//   (404, no captions, etc.) or when SUPADATA_API_KEY isn't configured.
-//
-// If the user supplied a Supadata key in Settings (localStorage), it's
-// forwarded as x-user-api-key for the proxy to use.
+// Fetch metadata + transcript for a single YouTube video. Routes, best first:
+//   1. Local engine (yt-dlp): real captions with timestamps, comments.
+//   2. Free YouTube reader (/api/youtube): real captions with timestamps, no key.
+//   3. Supadata (/api/transcript): fallback only, free tier (~100/month).
+//   4. AI web search: last resort, can be incomplete.
 export async function fetchSingleVideo(videoUrl, opts = {}) {
-  // === BEST: local engine — real metadata + real captions with timestamps ===
   if (engineState.online) {
     const res = await engineIngest(videoUrl, { maxVideos: 1, comments: 25, onProgress: opts.onProgress });
     if (res?.videos?.[0]) return res.videos[0];
@@ -83,21 +77,51 @@ export async function fetchSingleVideo(videoUrl, opts = {}) {
   }
   const videoId = parsed.id;
 
-  // === PRIMARY: Supadata ===
+  // === 1. FREE: YouTube's own captions ===
+  let details = null;
   try {
-    const data = await fetchViaSupadata(videoId);
-    if (data && data.transcript && data.transcript.length > 100) {
-      return shapeBundle(videoId, data);
+    const d = await fetchFree({ videoId });
+    if (d?.ok) {
+      if ((d.transcript || '').length > 100) return shapeBundle(videoId, d);
+      details = d; // real title/channel, but no captions
     }
-    // Supadata succeeded but no usable transcript → fall through to Gemini
   } catch (e) {
-    // Supadata key missing or transient failure → fall through silently.
-    // We don't surface this to the user; the Gemini path is the fallback.
-    console.info('[ingest] Supadata path skipped:', e?.message?.slice(0, 100));
+    console.info('[ingest] free route skipped:', e?.message?.slice(0, 100));
   }
 
-  // === FALLBACK: Gemini/Claude search-grounded ===
-  return await fetchViaSearch(videoId);
+  // === 2. FALLBACK: Supadata ===
+  try {
+    const s = await fetchViaSupadata(videoId);
+    if (s && (s.transcript || '').length > 100) {
+      return shapeBundle(videoId, { ...(details || {}), ...s, transcript_source: 'supadata' });
+    }
+  } catch (e) {
+    console.info('[ingest] Supadata skipped:', e?.message?.slice(0, 100));
+  }
+
+  // === 3. LAST RESORT: AI web search. Keep the real details when we have them. ===
+  try {
+    const ai = await fetchViaSearch(videoId);
+    if (!details) return ai;
+    const real = shapeBundle(videoId, details);
+    return { ...ai, ...Object.fromEntries(Object.entries(real).filter(([k, v]) =>
+      ['title', 'uploader', 'channel_url', 'duration_hms', 'duration_sec', 'view_count', 'upload_date', 'description', 'description_links', 'tags'].includes(k) && v)) };
+  } catch (e) {
+    if (details) return shapeBundle(videoId, details);
+    throw e;
+  }
+}
+
+// POST to the free YouTube reader (Vercel function, no key).
+async function fetchFree(body) {
+  const resp = await fetch('/api/youtube', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const ct = resp.headers.get('content-type') || '';
+  if (!ct.includes('json')) throw new Error(`free reader unavailable (${resp.status})`);
+  return await resp.json();
 }
 
 async function fetchViaSupadata(videoId) {
@@ -202,6 +226,8 @@ function shapeBundle(videoId, d, lang) {
     description: d.description || '',
     transcript: d.transcript || '',
     transcript_lang: d.transcript_lang || 'en',
+    transcript_source: d.transcript_source || (d.transcript ? 'web' : 'none'),
+    segments: d.segments?.length ? d.segments : undefined,
     transcript_chars: (d.transcript || '').length,
     transcript_path: `transcripts/${videoId}.${lang}.txt`,
     content_lang: lang,
@@ -233,29 +259,44 @@ export async function fetchPlaylist(playlistUrl, onProgress, opts = {}) {
   // Server path: one POST → full bundle.
   // Supabase Edge Function URLs (/functions/v1/<name>) are used as-is.
   // Other servers get /api/ingest appended for backward compat with the Python pipeline.
+  // Optional external ingest server. If it fails, carry on with the free route.
   if (opts.ingestServerUrl) {
-    const endpoint = opts.ingestServerUrl.includes('/functions/v1/')
-      ? opts.ingestServerUrl
-      : opts.ingestServerUrl.replace(/\/$/, '') + '/api/ingest';
-    onProgress?.({ stage: 'server', done: 0, total: 0, current: `Calling ingest server (${new URL(endpoint).hostname})…` });
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: playlistUrl, max_videos: maxVideos }),
-    });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err.error || `Server returned ${resp.status}`);
+    try {
+      const endpoint = opts.ingestServerUrl.includes('/functions/v1/')
+        ? opts.ingestServerUrl
+        : opts.ingestServerUrl.replace(/\/$/, '') + '/api/ingest';
+      onProgress?.({ stage: 'server', done: 0, total: 0, current: `Calling ingest server (${new URL(endpoint).hostname})…` });
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: playlistUrl, max_videos: maxVideos }),
+      });
+      if (resp.ok) {
+        const bundle = await resp.json();
+        if (bundle?.videos?.length) {
+          onProgress?.({ stage: 'done', done: bundle.videos.length, total: bundle.videos.length, current: 'Done' });
+          return { ...bundle, _isServerBundle: true };
+        }
+      }
+      console.info('[ingest] ingest server failed, using the free route:', resp.status);
+    } catch (e) {
+      console.info('[ingest] ingest server failed, using the free route:', e?.message?.slice(0, 100));
     }
-    const bundle = await resp.json();
-    onProgress?.({ stage: 'done', done: bundle.videos?.length || 0, total: bundle.videos?.length || 0, current: 'Done' });
-    return { ...bundle, _isServerBundle: true };
   }
 
-  // Client/web-search fallback path.
-  onProgress?.({ stage: 'enumerate', done: 0, total: 0, current: 'Enumerating playlist…' });
+  // Free listing first (YouTube's own playlist data, no key). AI search only if that fails.
+  let list = null, plTitle = '', plUploader = '';
+  onProgress?.({ stage: 'enumerate', done: 0, total: 0, current: 'Reading the playlist…' });
+  try {
+    const pl = await fetchFree({ listId, max: maxVideos });
+    if (pl?.ok && pl.videos?.length) { list = pl.videos; plTitle = pl.title; plUploader = pl.uploader; }
+  } catch (e) {
+    console.info('[ingest] free playlist route skipped:', e?.message?.slice(0, 100));
+  }
 
-  const enumPrompt = `Use web_search to find every video in YouTube playlist https://www.youtube.com/playlist?list=${listId}. Visit the playlist page (also try invidious mirrors and pipedapi.kavin.rocks if the main page is rate-limited). Return STRICT JSON, no markdown fences:
+  if (!list) {
+    onProgress?.({ stage: 'enumerate', done: 0, total: 0, current: 'Searching the web for the playlist…' });
+    const enumPrompt = `Use web_search to find every video in YouTube playlist https://www.youtube.com/playlist?list=${listId}. Visit the playlist page (also try invidious mirrors and pipedapi.kavin.rocks if the main page is rate-limited). Return STRICT JSON, no markdown fences:
 
 {
   "playlist_title": "...",
@@ -268,58 +309,65 @@ export async function fetchPlaylist(playlistUrl, onProgress, opts = {}) {
 
 Return up to ${maxVideos} videos. The "id" MUST be the 11-character YouTube video ID. Include all videos you can find in playlist order. If you can only find a few, return what you have.`;
 
-  const enumResp = await callClaudeWithSearch({ prompt: enumPrompt, maxTokens: 8000 });
-  let jsonStr = enumResp.trim();
-  const fence = jsonStr.match(/```(?:json)?\n([\s\S]*?)\n```/);
-  if (fence) jsonStr = fence[1];
-  const bs = jsonStr.indexOf('{'), be = jsonStr.lastIndexOf('}');
-  if (bs >= 0 && be > bs) jsonStr = jsonStr.slice(bs, be + 1);
-  let enumData;
-  try { enumData = JSON.parse(jsonStr); }
-  catch (e) { throw new Error('Could not parse playlist enumeration: ' + enumResp.slice(0, 300)); }
-
-  const list = (enumData.videos || []).filter(v => v.id && v.id.length >= 10).slice(0, maxVideos);
-  if (list.length === 0) throw new Error('No videos found in playlist (try the JSON bundle path for full coverage)');
+    const enumResp = await callClaudeWithSearch({ prompt: enumPrompt, maxTokens: 8000 });
+    let jsonStr = enumResp.trim();
+    const fence = jsonStr.match(/```(?:json)?\n([\s\S]*?)\n```/);
+    if (fence) jsonStr = fence[1];
+    const bs = jsonStr.indexOf('{'), be = jsonStr.lastIndexOf('}');
+    if (bs >= 0 && be > bs) jsonStr = jsonStr.slice(bs, be + 1);
+    let enumData;
+    try { enumData = JSON.parse(jsonStr); }
+    catch (e) { throw new Error('Could not read this playlist. Check that it is public.'); }
+    list = (enumData.videos || []).filter(v => v.id && v.id.length >= 10).slice(0, maxVideos);
+    plTitle = enumData.playlist_title; plUploader = enumData.uploader;
+  }
+  if (!list.length) throw new Error('No videos found in this playlist. Check that it is public.');
 
   const total = list.length;
-  const videos = [];
-  for (let i = 0; i < list.length; i++) {
-    const stub = list[i];
-    onProgress?.({ stage: 'fetch', done: i, total, current: `Video ${i + 1}/${total}: ${stub.title?.slice(0, 50) || stub.id}` });
-    try {
-      const full = await fetchSingleVideo(`https://www.youtube.com/watch?v=${stub.id}`);
-      videos.push({ ...full, index: i + 1, _stub_title: stub.title });
-    } catch (err) {
-      videos.push({
-        index: i + 1,
-        id: stub.id,
-        url: `https://www.youtube.com/watch?v=${stub.id}`,
-        title: stub.title || stub.id,
-        uploader: stub.uploader || 'Unknown',
-        channel_url: '',
-        duration_hms: stub.duration_hms || '?',
-        duration_sec: 0,
-        view_count: 0, like_count: 0, comment_count: 0,
-        description: '',
-        transcript_lang: 'en',
-        transcript_chars: 0,
-        content_lang: 'en',
-        description_links: [],
-        transcript_links: [],
-        transcript: '',
-        tools_mentioned: [],
-        tags: [],
-        bullets: [],
-        comment_analysis: { count: 0, highlights: [], links: [], themes: [] },
-        _fetch_error: err.message,
-      });
+  const videos = new Array(total);
+  let done = 0, next = 0;
+  const worker = async () => {
+    while (next < total) {
+      const i = next++;
+      const stub = list[i];
+      try {
+        const full = await fetchSingleVideo(`https://www.youtube.com/watch?v=${stub.id}`);
+        videos[i] = { ...full, index: i + 1, _stub_title: stub.title };
+      } catch (err) {
+        videos[i] = {
+          index: i + 1,
+          id: stub.id,
+          url: `https://www.youtube.com/watch?v=${stub.id}`,
+          title: stub.title || stub.id,
+          uploader: stub.uploader || 'Unknown',
+          channel_url: '',
+          duration_hms: stub.duration_hms || '?',
+          duration_sec: stub.duration_sec || 0,
+          view_count: 0, like_count: 0, comment_count: 0,
+          description: '',
+          transcript_lang: 'en',
+          transcript_chars: 0,
+          content_lang: 'en',
+          description_links: [],
+          transcript_links: [],
+          transcript: '',
+          tools_mentioned: [],
+          tags: [],
+          bullets: [],
+          comment_analysis: { count: 0, highlights: [], links: [], themes: [] },
+          _fetch_error: err.message,
+        };
+      }
+      done++;
+      onProgress?.({ stage: 'fetch', done, total, current: `Video ${done}/${total}: ${(stub.title || stub.id).slice(0, 50)}` });
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, total) }, worker));
   onProgress?.({ stage: 'done', done: total, total, current: 'Building payload…' });
 
   return {
-    playlist_title: enumData.playlist_title || 'Imported Playlist',
-    uploader: enumData.uploader || 'Unknown',
+    playlist_title: plTitle || 'Imported Playlist',
+    uploader: plUploader || 'Unknown',
     playlist_url: playlistUrl,
     playlist_id: listId,
     videos,

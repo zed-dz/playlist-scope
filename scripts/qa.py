@@ -1,15 +1,28 @@
 """QA runner. Used by CI and locally.
 Usage: python3 scripts/qa.py <url>
 Exit code is the number of findings (0 == pass).
+
+1. The app opens on the start screen (no built-in playlist).
+2. A sample playlist (scripts/fixtures/sample-payload.b64) is imported through
+   Add > Upload bundle, the same way a user would.
+3. Every tab and every video-window tab is clicked.
 """
-import sys, time
+import sys, time, base64, gzip, os, tempfile
 from playwright.sync_api import sync_playwright
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:4173"
+HERE = os.path.dirname(os.path.abspath(__file__))
 findings = []
 def note(sev, area, msg):
     findings.append((sev, area, msg))
     print(f"  [{sev}] {area}: {msg}")
+
+# Sample bundle -> a temp .json file for the file picker.
+raw = open(os.path.join(HERE, "fixtures", "sample-payload.b64")).read().strip()
+tmpdir = tempfile.mkdtemp(prefix="ps-qa-")
+bundle = os.path.join(tmpdir, "sample.json")
+with open(bundle, "wb") as f:
+    f.write(gzip.decompress(base64.b64decode(raw)))
 
 with sync_playwright() as p:
     b = p.chromium.launch(headless=True)
@@ -25,9 +38,31 @@ with sync_playwright() as p:
 
     page.goto(URL, wait_until="networkidle", timeout=30000)
     page.wait_for_selector("header", timeout=15000)
-    time.sleep(2)
+    time.sleep(1)
 
-    for t in ["Briefing", "Videos", "Search", "Tools", "Links", "Channels", "Reports", "Compare", "Library"]:
+    # 1. Start screen, no preloaded playlist
+    if page.locator(".start-input").count() != 1:
+        note("BUG", "start", "start screen link box missing")
+    else:
+        print("  ✓ start screen")
+    if page.locator("button.tab-btn:has-text('Videos')").count():
+        note("BUG", "start", "a playlist is loaded before the user added one")
+
+    # 2. Import the sample through Add > Upload bundle
+    try:
+        page.locator("header button.btn-primary:has-text('Add')").first.click()
+        page.locator("button:has-text('Upload bundle')").first.click()
+        with page.expect_file_chooser(timeout=5000) as fc:
+            page.locator(".dropzone").first.click()
+        fc.value.set_files(bundle)
+        page.locator("button:has-text('Import bundle')").first.click()
+        page.wait_for_selector("button.tab-btn:has-text('Videos')", timeout=20000)
+        print("  ✓ bundle import")
+    except Exception as e:
+        note("BUG", "import", str(e)[:120])
+
+    time.sleep(1)
+    for t in ["Briefing", "Videos", "Search", "Tools", "Links", "Channels", "Reports", "Compare", "Library", "New"]:
         try:
             page.locator(f"button.tab-btn:has-text('{t}')").first.click(timeout=4000)
             time.sleep(0.4)
@@ -35,10 +70,13 @@ with sync_playwright() as p:
         except Exception as e:
             note("BUG", f"tab/{t}", str(e)[:80])
 
-    page.locator("button.tab-btn:has-text('Videos')").first.click()
-    time.sleep(0.5)
-    page.locator(".card.card-hover").first.click()
-    time.sleep(0.5)
+    try:
+        page.locator("button.tab-btn:has-text('Videos')").first.click()
+        time.sleep(0.5)
+        page.locator(".card.card-hover").first.click()
+        time.sleep(0.5)
+    except Exception as e:
+        note("BUG", "videos/open", str(e)[:80])
     for vt in ["Overview", "Transcript", "Comments", "Chapters", "Quotes", "Notes", "Links", "Ask"]:
         try:
             page.locator(f".modal-content button.tab-btn:has-text('{vt}')").first.click(timeout=2500)
@@ -46,6 +84,15 @@ with sync_playwright() as p:
             print(f"  ✓ modal/{vt}")
         except Exception as e:
             note("BUG", f"modal/{vt}", str(e)[:80])
+
+    # 3. Reload: the last opened item comes back, still no built-in playlist
+    try:
+        page.keyboard.press("Escape")
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("button.tab-btn:has-text('Videos')", timeout=15000)
+        print("  ✓ reopens last item")
+    except Exception as e:
+        note("BUG", "reload", str(e)[:80])
 
     for e in errors: note("BUG", "page", e[:160])
     own_failed = [u for u in failed if "i.ytimg.com/" not in u]
@@ -55,5 +102,6 @@ with sync_playwright() as p:
     for e in console_errs: note("WARN", "console", e[:160])
     b.close()
 
+os.remove(bundle); os.rmdir(tmpdir)
 print(f"\nTotal findings: {len(findings)}")
 sys.exit(len(findings))

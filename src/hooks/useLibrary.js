@@ -3,7 +3,6 @@ import { Storage } from '../lib/storage.js';
 import { compressJson, decompressPayload } from '../lib/decompress.js';
 import { slugify } from '../lib/format.js';
 
-export const DEMO_ID = '__demo__';
 
 export function useLibrary() {
   const [index, setIndex] = useState([]);
@@ -43,7 +42,6 @@ export function useLibrary() {
   }, []);
 
   const loadPlaylist = useCallback(async (id) => {
-    if (id === DEMO_ID) return null;
     const b64 = await Storage.getRaw(`library:playlist:${id}`);
     if (!b64) return null;
     return await decompressPayload(b64);
@@ -52,7 +50,6 @@ export function useLibrary() {
   // Save mutated bundle for an existing playlist (used by enrichment agent).
   // Returns true on success, false on failure (e.g. quota exceeded).
   const updatePlaylist = useCallback(async (id, newData) => {
-    if (id === DEMO_ID) return false;
     try {
       const compressed = await compressJson(newData);
       const ok = await Storage.setRaw(`library:playlist:${id}`, compressed);

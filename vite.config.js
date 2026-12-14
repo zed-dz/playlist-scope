@@ -10,7 +10,7 @@ export default defineConfig({
   build: {
     target: 'es2020',
     sourcemap: true,
-    // The base64-gzipped demo payload is huge; let it be inlined as a string asset.
+    // Keep assets as files (no inlining).
     assetsInlineLimit: 0,
   },
   server: {

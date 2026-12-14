@@ -208,7 +208,7 @@ playlist-scope-app/
 │   ├── claude.js                  # /api/claude  — many-provider AI proxy
 │   ├── transcript.js              # /api/transcript — Supadata proxy
 │   └── _lib/                      # their logic (web Request -> Response)
-├── public/demo-payload.b64        # compressed demo playlist
+├── scripts/fixtures/sample-payload.b64  # sample playlist, used only by the QA test
 ├── scripts/qa.py                  # Playwright suite
 └── vercel.json                    # build, function limits, SPA rewrite
 ```

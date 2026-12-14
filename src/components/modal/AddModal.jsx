@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import Modal from '../Modal.jsx';
 import Icon from '../Icon.jsx';
 import { useToast } from '../Toast.jsx';
@@ -9,7 +9,7 @@ import { useEngine } from '../../lib/engine.js';
 const INGEST_URL = import.meta.env.VITE_INGEST_URL ||
   (typeof window !== 'undefined' && (window.PS_INGEST_URL || window.localStorage?.getItem?.('ps_ingest_url'))) || '';
 
-export default function AddModal({ onClose, onAdd, defaultTab = 'video', initialUrl = '' }) {
+export default function AddModal({ onClose, onAdd, defaultTab = 'video', initialUrl = '', autoStart = false }) {
   const engine = useEngine();
   const initialIsList = /[?&]list=|\/playlist|\/@|\/channel\//.test(initialUrl) && !/[?&]v=/.test(initialUrl);
   const [mode, setMode] = useState(initialUrl ? (initialIsList ? 'playlist' : 'video') : defaultTab);
@@ -80,7 +80,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
       const result = await fetchPlaylist(
         playlistUrl.trim(),
         (p) => setProgress({ done: p.done, total: p.total, current: p.current }),
-        { maxVideos: Math.max(1, Math.min(engine.online ? 500 : 50, Number(maxVideos) || 25)), ingestServerUrl: INGEST_URL }
+        { maxVideos: Math.max(1, Math.min(engine.online ? 500 : 200, Number(maxVideos) || 25)), ingestServerUrl: INGEST_URL }
       );
 
       if (result._isServerBundle) {
@@ -178,6 +178,15 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
     onClose(id);
   };
 
+  // Started from the start screen: run at once, no second click.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!autoStart || !initialUrl || started.current) return;
+    started.current = true;
+    if (initialIsList) handleAddPlaylist(); else handleAddVideo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleBundleFile = (file) => {
     if (!file) return;
     if (!file.name.endsWith('.json')) {
@@ -221,7 +230,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
           <button onClick={() => onClose(null)} className="btn-icon"><Icon name="x" /></button>
         </div>
         <p className="text-sm mb-5" style={{ color: 'var(--text-2)' }}>
-          Three ways to bring content in: paste a single video URL, paste a playlist URL, or upload a JSON bundle from your Python pipeline.
+          Paste any YouTube video or playlist link. You can also paste many links at once, or upload a JSON bundle.
         </p>
         {engine.online ? (
           <div className="text-xs mb-4 p-2 rounded" style={{ color: 'var(--text-1)', background: 'rgba(132,204,138,0.08)', border: '1px solid rgba(132,204,138,0.25)' }}>
@@ -252,7 +261,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
               <Icon name="sparkles" size={14} className="mt-0.5 flex-shrink-0" />
               <span>{engine.online
                 ? 'The engine reads the real captions with timestamps (YouTube, Vimeo, X, TikTok… any site yt-dlp supports). No captions? Open the video and press "Transcribe with Whisper".'
-                : 'Start the local engine for real captions. Without it, the free Gemini tier searches the web for a transcript (~30 seconds, can be incomplete).'}</span>
+                : 'Reads the real YouTube captions with timestamps (free, a few seconds). If a video has no captions, Supadata and then an AI web search try next.'}</span>
             </div>
             {error && <div className="text-sm p-3 rounded" style={{ color: 'var(--danger)', background: 'rgba(224,123,106,0.08)' }}>{error}</div>}
             <button className="btn-primary w-full justify-center" onClick={handleAddVideo} disabled={!videoUrl.trim() || status === 'working'}>
@@ -283,7 +292,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
                     <span style={{ color: 'var(--danger)' }}> · {parsedBatch.skipped.length} skipped (unrecognized)</span>
                   )}
                 </span>
-                <span>~30s per video</span>
+                <span>a few seconds per video</span>
               </div>
             </div>
 
@@ -304,7 +313,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
             <div className="text-xs flex items-start gap-2 p-3 rounded"
                  style={{ color: 'var(--text-2)', background: 'rgba(212,163,115,0.06)', border: '1px solid rgba(212,163,115,0.18)' }}>
               <Icon name="sparkles" size={14} className="mt-0.5 flex-shrink-0" style={{ color: 'var(--accent)' }} />
-              <span>Videos are fetched sequentially via the free Gemini path. Failures don't stop the batch — successful videos are still added to a single library entry. Run thumbnail OCR per video afterward from the video modal.</span>
+              <span>Each video uses its real YouTube captions (free). Failures don't stop the batch — the videos that work are added together as one library item.</span>
             </div>
 
             {batchItems.length > 0 && (
@@ -358,14 +367,14 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
             <div>
               <label className="text-xs uppercase tracking-wider mb-2 block" style={{ color: 'var(--text-3)' }}>Max videos to fetch</label>
               <input type="number" value={maxVideos} onChange={e => setMaxVideos(e.target.value)}
-                min="1" max={engine.online ? 500 : 50} className="input-base" disabled={status === 'working'} style={{ width: 120 }} />
-              <span className="text-xs ml-3" style={{ color: 'var(--text-2)' }}>{engine.online ? 'About 1 second per video with the engine.' : 'Each video ≈ 30s. 25 videos ≈ 12 minutes.'}</span>
+                min="1" max={engine.online ? 500 : 200} className="input-base" disabled={status === 'working'} style={{ width: 120 }} />
+              <span className="text-xs ml-3" style={{ color: 'var(--text-2)' }}>{engine.online ? 'About 1 second per video with the engine.' : 'About 1–2 seconds per video. Up to 200 videos.'}</span>
             </div>
             <div className="text-xs flex items-start gap-2 p-3 rounded"
                  style={{ color: 'var(--text-2)', background: 'rgba(212,163,115,0.06)', border: '1px solid rgba(212,163,115,0.18)' }}>
               <Icon name="sparkles" size={14} className="mt-0.5 flex-shrink-0" style={{ color: 'var(--accent)' }} />
               <span>
-                Claude enumerates the playlist via web search, then fetches each video. <strong>For 50+ videos or maximum data quality, use the Python pipeline + Upload bundle instead</strong> — it gets word-for-word transcripts and 25 comments per video which web search can't reliably do.
+                Reads the playlist straight from YouTube, then each video's real captions with timestamps. Free, no key. Start the local engine to also get top comments and Whisper for videos with no captions.
               </span>
             </div>
             {status === 'working' && progress.total > 0 && (

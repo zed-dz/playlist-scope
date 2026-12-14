@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { decompressPayload } from './lib/decompress.js';
 import { Storage } from './lib/storage.js';
-import { useLibrary, DEMO_ID } from './hooks/useLibrary.js';
+import { useLibrary } from './hooks/useLibrary.js';
 import { useToast } from './components/Toast.jsx';
 import Icon from './components/Icon.jsx';
 import LoadingScreen from './components/LoadingScreen.jsx';
@@ -18,6 +17,7 @@ import CompareTab from './components/tabs/Compare.jsx';
 import LibraryView from './components/tabs/Library.jsx';
 import DownloadsTab from './components/tabs/Downloads.jsx';
 import WorkshopTab from './components/tabs/Workshop.jsx';
+import StartView from './components/tabs/Start.jsx';
 import { probeEngine, useEngine } from './lib/engine.js';
 
 import VideoModal from './components/modal/VideoModal.jsx';
@@ -28,49 +28,36 @@ import EnrichmentPanel from './components/EnrichmentPanel.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import { useEnrichmentAgent } from './hooks/useEnrichmentAgent.js';
 
+// Nothing is preloaded: the app opens on the start screen, or on the item the
+// user had open last time.
+const EMPTY = {
+  meta: { playlist_title: '', video_count: 0, total_transcript_chars: 0, total_comments: 0, languages: {} },
+  videos: [], transcripts: {}, comments: {}, tool_index: {}, link_index: {}, comment_link_index: {}, synthesis_md: '',
+};
+
 export default function App() {
-  const [demoData, setDemoData] = useState(null);
-  const [bootError, setBootError] = useState(null);
-
-  // Boot — fetch and decompress the demo payload once.
+  const [ready, setReady] = useState(false);
   useEffect(() => {
-    (async () => {
-      try {
-        // Know whether the local engine runs before the first AI/ingest call.
-        const enginePromise = probeEngine(1200);
-        const res = await fetch('/demo-payload.b64');
-        if (!res.ok) throw new Error('Demo payload missing — drop one at public/demo-payload.b64 or wire VITE_INGEST_URL.');
-        const b64 = (await res.text()).trim();
-        const data = await decompressPayload(b64);
-        await enginePromise;
-        setDemoData(data);
-      } catch (e) { setBootError(e.message); }
-    })();
+    // Know whether the local engine runs before the first AI/ingest call.
+    probeEngine(1200).finally(() => setReady(true));
   }, []);
-
-  if (bootError) {
-    return (
-      <div style={{ padding: 32, fontFamily: 'Geist, sans-serif', color: 'var(--text-0)' }}>
-        <h1 className="display text-4xl mb-4">Failed to load</h1>
-        <p style={{ color: 'var(--text-1)' }}>{bootError}</p>
-      </div>
-    );
-  }
-  if (!demoData) return <LoadingScreen message="Unpacking payload…" />;
-
-  return <AppShell demoData={demoData} />;
+  if (!ready) return <LoadingScreen message="Starting…" />;
+  return <AppShell />;
 }
 
-function AppShell({ demoData }) {
+function AppShell() {
   const library = useLibrary();
   const engine = useEngine();
   const [downloadUrl, setDownloadUrl] = useState('');
   const [addUrl, setAddUrl] = useState('');
-  const [activeId, setActiveId] = useState(DEMO_ID);
-  const [activeData, setActiveData] = useState(demoData);
+  const [activeId, setActiveId] = useState(null);
+  const [activeData, setActiveData] = useState(null);
   const [loadingActive, setLoadingActive] = useState(false);
+  const [autoAdd, setAutoAdd] = useState(false);
+  const data = activeData || EMPTY;
+  const hasData = !!activeData;
 
-  const [tab, setTab] = useState('briefing');
+  const [tab, setTab] = useState('start');
   const [openVideo, setOpenVideo] = useState(null);
   const [videosFilter, setVideosFilter] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -113,7 +100,7 @@ function AppShell({ demoData }) {
       } : v);
       const total_transcript_chars = Object.values(transcripts).reduce((s, t) => s + (t.text?.length || 0), 0);
       const next = { ...prev, transcripts, videos, meta: { ...prev.meta, total_transcript_chars } };
-      if (activeId !== DEMO_ID) library.updatePlaylist(activeId, next).catch(e => console.error('persist failed:', e));
+      if (activeId) library.updatePlaylist(activeId, next).catch(e => console.error('persist failed:', e));
       return next;
     });
   }, [activeId, library]);
@@ -176,19 +163,20 @@ function AppShell({ demoData }) {
       };
 
       // Persist (non-blocking; failures are logged but don't stop the agent)
-      if (activeId !== DEMO_ID) {
+      if (activeId) {
         library.updatePlaylist(activeId, next).catch(e => console.error('persist failed:', e));
       }
       return next;
     });
   }, [activeId, library]);
 
-  const agent = useEnrichmentAgent({ playlistId: activeId, data: activeData, onVideoEnriched });
+  const agent = useEnrichmentAgent({ playlistId: activeId || 'none', data: activeData, onVideoEnriched });
   const hasApiKey = (() => { try { return !!(localStorage.getItem('llm_api_key') || localStorage.getItem('anthropic_api_key')); } catch { return false; } })();
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      if (!activeId) { if (!cancelled) { setBookmarks({}); setNotes({}); setReports({}); } return; }
       const b = await Storage.get(`library:bookmarks:${activeId}`) || {};
       const n = await Storage.get(`library:notes:${activeId}`) || {};
       const r = await Storage.get(`library:reports:${activeId}`) || {};
@@ -209,17 +197,30 @@ function AppShell({ demoData }) {
     return () => document.removeEventListener('keydown', h);
   }, []);
 
-  const switchTo = useCallback(async (id) => {
+  const switchTo = useCallback(async (id, { quiet = false } = {}) => {
+    if (!id) { setActiveData(null); setActiveId(null); setTab('start'); Storage.delete('library:last'); return; }
     if (id === activeId) { setTab('briefing'); return; }
-    if (id === DEMO_ID) { setActiveData(demoData); setActiveId(DEMO_ID); setTab('briefing'); return; }
     setLoadingActive(true);
     try {
-      const data = await library.loadPlaylist(id);
-      if (data) { setActiveData(data); setActiveId(id); setTab('briefing'); }
-      else toast.push('Failed to load playlist', { type: 'error' });
-    } catch (e) { toast.push('Error: ' + e.message, { type: 'error' }); }
+      const loaded = await library.loadPlaylist(id);
+      if (loaded) { setActiveData(loaded); setActiveId(id); setTab('briefing'); Storage.set('library:last', id); }
+      else if (!quiet) toast.push('Could not open that item', { type: 'error' });
+    } catch (e) { if (!quiet) toast.push('Error: ' + e.message, { type: 'error' }); }
     setLoadingActive(false);
-  }, [activeId, demoData, library, toast]);
+  }, [activeId, library, toast]);
+
+  // Reopen what was open last time. No item yet: stay on the start screen.
+  useEffect(() => {
+    (async () => {
+      const last = await Storage.get('library:last');
+      if (last) switchTo(last, { quiet: true });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const startFromUrl = useCallback((url) => {
+    setAddUrl(url); setAutoAdd(true); setAddOpen(true);
+  }, []);
 
   const handleAddClose = useCallback((newId) => {
     setAddOpen(false);
@@ -230,7 +231,7 @@ function AppShell({ demoData }) {
   const handleWorkshopAdded = useCallback(async (meta, payload, video) => {
     const id = await library.addToLibrary(meta, payload);
     if (!id) return;
-    setActiveData(payload); setActiveId(id); setTab('videos');
+    setActiveData(payload); setActiveId(id); setTab('videos'); Storage.set('library:last', id);
     setOpenVideo(payload.videos?.find(v => v.id === video.id) || video);
   }, [library]);
 
@@ -256,10 +257,10 @@ function AppShell({ demoData }) {
 
   const handleJumpToVideos = useCallback((videoId, filter = null) => {
     if (videoId) {
-      const v = activeData.videos.find(vv => vv.id === videoId);
+      const v = data.videos.find(vv => vv.id === videoId);
       if (v) setOpenVideo(v);
     } else if (filter) { setVideosFilter(filter); setTab('videos'); }
-  }, [activeData]);
+  }, [data]);
 
   const toggleSelect = useCallback((id) => {
     setSelectedIds(s => {
@@ -271,18 +272,24 @@ function AppShell({ demoData }) {
     });
   }, [toast]);
 
-  const tabs = [
+  const tabs = hasData ? [
+    { id: 'start', label: <span className="flex items-center gap-1"><Icon name="plus" size={11} /> New</span> },
     { id: 'briefing', label: 'Briefing' },
     { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
     { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
-    { id: 'videos', label: `Videos · ${activeData.meta.video_count}` },
+    { id: 'videos', label: `Videos · ${data.meta.video_count}` },
     { id: 'search', label: 'Search' },
-    { id: 'tools', label: `Tools · ${Object.keys(activeData.tool_index || {}).length}` },
-    { id: 'links', label: `Links · ${Object.keys(activeData.link_index || {}).length}` },
+    { id: 'tools', label: `Tools · ${Object.keys(data.tool_index || {}).length}` },
+    { id: 'links', label: `Links · ${Object.keys(data.link_index || {}).length}` },
     { id: 'channels', label: 'Channels' },
     { id: 'reports', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Reports</span> },
     { id: 'compare', label: <span className="flex items-center gap-1"><Icon name="layers" size={11} /> Compare {selectedIds.size > 0 && <span className="num" style={{ color: 'var(--accent-bright)' }}>{selectedIds.size}</span>}</span> },
     { id: 'library', label: <span className="flex items-center gap-1"><Icon name="library" size={11} /> Library</span> },
+  ] : [
+    { id: 'start', label: 'Start' },
+    { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
+    { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
+    { id: 'library', label: <span className="flex items-center gap-1"><Icon name="library" size={11} /> Library{library.index.length ? ` · ${library.index.length}` : ''}</span> },
   ];
 
   return (
@@ -294,30 +301,36 @@ function AppShell({ demoData }) {
               <div className="flex items-center gap-2 mb-1">
                 <div className="w-7 h-7 rounded flex items-center justify-center text-xs font-bold"
                      style={{ background: 'var(--accent)', color: 'var(--bg-0)' }}>PS</div>
-                <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--text-2)' }}>Playlist Scope</span>
-                {activeId !== DEMO_ID && (
+                <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--text-2)' }}>{hasData ? 'Playlist Scope' : 'Download · Transcribe · Understand'}</span>
+                {hasData && (
                   <span className="chip" style={{ marginLeft: 4 }}>
                     {library.index.find(x => x.id === activeId)?.source === 'single_video' ? 'Video' : 'Playlist'}
                   </span>
                 )}
               </div>
+              {hasData ? (<>
               <h1 className="display text-3xl md:text-4xl" style={{ color: 'var(--text-0)' }}>
-                <span>{activeData.meta.playlist_title}</span>
+                <span>{data.meta.playlist_title}</span>
                 <span className="display-italic ml-2 text-2xl" style={{ color: 'var(--text-2)' }}>
-                  · {activeData.meta.video_count} {activeData.meta.video_count === 1 ? 'video' : 'videos'}
-                  {activeData.meta.total_transcript_chars > 0 && ` · ${formatChars(activeData.meta.total_transcript_chars)} chars`}
+                  · {data.meta.video_count} {data.meta.video_count === 1 ? 'video' : 'videos'}
+                  {data.meta.total_transcript_chars > 0 && ` · ${formatChars(data.meta.total_transcript_chars)} chars`}
                 </span>
               </h1>
               <div className="text-xs mt-1 flex items-center gap-3 flex-wrap" style={{ color: 'var(--text-2)' }}>
-                {activeData.meta.playlist_url && (
-                  <a href={activeData.meta.playlist_url} target="_blank" rel="noopener" className="hover:underline">
-                    {activeData.meta.playlist_uploader ? `by ${activeData.meta.playlist_uploader}` : 'view on YouTube'} ↗
+                {data.meta.playlist_url && (
+                  <a href={data.meta.playlist_url} target="_blank" rel="noopener" className="hover:underline">
+                    {data.meta.playlist_uploader && data.meta.playlist_uploader !== 'You' ? `by ${data.meta.playlist_uploader}` : 'view on YouTube'} ↗
                   </a>
                 )}
-                {activeData.meta.total_comments > 0 && (<><span>·</span><span className="num">{activeData.meta.total_comments} comments</span></>)}
-                {Object.keys(activeData.tool_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(activeData.tool_index).length} tools</span></>)}
-                {Object.keys(activeData.link_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(activeData.link_index).length} links</span></>)}
+                {data.meta.total_comments > 0 && (<><span>·</span><span className="num">{data.meta.total_comments} comments</span></>)}
+                {Object.keys(data.tool_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(data.tool_index).length} tools</span></>)}
+                {Object.keys(data.link_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(data.link_index).length} links</span></>)}
               </div>
+              </>) : (
+                <h1 className="display text-3xl md:text-4xl" style={{ color: 'var(--text-0)' }}>
+                  Playlist <span className="display-italic" style={{ color: 'var(--accent-bright)' }}>Scope</span>
+                </h1>
+              )}
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               {tab === 'videos' && (
@@ -362,27 +375,30 @@ function AppShell({ demoData }) {
             <p className="text-sm pulse-soft" style={{ color: 'var(--text-2)' }}>Loading playlist...</p>
           </div>
         )}
-        {!loadingActive && tab === 'briefing' && (
-          <BriefingTab data={activeData} onOpenVideo={setOpenVideo} onAskPlaylist={() => setAskOpen(true)}
+        {!loadingActive && tab === 'start' && (
+          <StartView library={library} onStart={startFromUrl} onOpen={switchTo} onGoTab={setTab} />
+        )}
+        {!loadingActive && hasData && tab === 'briefing' && (
+          <BriefingTab data={data} onOpenVideo={setOpenVideo} onAskPlaylist={() => setAskOpen(true)}
             enrichmentPanel={<EnrichmentPanel agent={agent} onOpenSettings={() => setSettingsOpen(true)} hasApiKey={hasApiKey} />} />
         )}
         {tab === 'downloads' && <DownloadsTab toast={toast} initialUrl={downloadUrl}
           onOpenUrl={(url) => { setAddUrl(url); setAddOpen(true); }} />}
-        {!loadingActive && tab === 'videos' && <VideosTab data={activeData} onOpenVideo={setOpenVideo}
+        {!loadingActive && hasData && tab === 'videos' && <VideosTab data={data} onOpenVideo={setOpenVideo}
           initialFilter={videosFilter} bookmarks={bookmarks}
           selectMode={selectMode} selectedIds={selectedIds} onToggleSelect={toggleSelect} />}
-        {!loadingActive && tab === 'workshop' && <WorkshopTab data={activeData} toast={toast} onAdded={handleWorkshopAdded} />}
-        {!loadingActive && tab === 'search' && <SearchTab data={activeData} onOpenVideo={setOpenVideo} />}
-        {!loadingActive && tab === 'tools' && <ToolsTab data={activeData} onJumpToVideos={handleJumpToVideos} onOpenVideo={setOpenVideo} />}
-        {!loadingActive && tab === 'links' && <LinksTab data={activeData} onOpenVideo={setOpenVideo} />}
-        {!loadingActive && tab === 'channels' && <ChannelsTab data={activeData} onJumpToVideos={handleJumpToVideos} onOpenVideo={setOpenVideo} />}
-        {!loadingActive && tab === 'reports' && <ReportsTab data={activeData} reports={reports} onSaveReport={saveReport} onOpenVideo={setOpenVideo} />}
-        {!loadingActive && tab === 'compare' && <CompareTab data={activeData} selectedIds={selectedIds}
+        {!loadingActive && tab === 'workshop' && <WorkshopTab data={data} toast={toast} onAdded={handleWorkshopAdded} />}
+        {!loadingActive && hasData && tab === 'search' && <SearchTab data={data} onOpenVideo={setOpenVideo} />}
+        {!loadingActive && hasData && tab === 'tools' && <ToolsTab data={data} onJumpToVideos={handleJumpToVideos} onOpenVideo={setOpenVideo} />}
+        {!loadingActive && hasData && tab === 'links' && <LinksTab data={data} onOpenVideo={setOpenVideo} />}
+        {!loadingActive && hasData && tab === 'channels' && <ChannelsTab data={data} onJumpToVideos={handleJumpToVideos} onOpenVideo={setOpenVideo} />}
+        {!loadingActive && hasData && tab === 'reports' && <ReportsTab data={data} reports={reports} onSaveReport={saveReport} onOpenVideo={setOpenVideo} />}
+        {!loadingActive && hasData && tab === 'compare' && <CompareTab data={data} selectedIds={selectedIds}
           onClearSelection={() => { setSelectedIds(new Set()); setSelectMode(false); }}
           onOpenVideo={setOpenVideo} onToggleSelect={toggleSelect} />}
         {!loadingActive && tab === 'library' && <LibraryView library={library} activeId={activeId}
           onSwitch={switchTo} onAddClick={() => setAddOpen(true)}
-          onDelete={async (id) => { await library.deletePlaylist(id); if (activeId === id) switchTo(DEMO_ID); toast.push('Playlist deleted', { type: 'success' }); }} />}
+          onDelete={async (id) => { await library.deletePlaylist(id); if (activeId === id) switchTo(null); toast.push('Deleted', { type: 'success' }); }} />}
       </main>
 
       <footer className="max-w-[1400px] mx-auto px-6 py-12 text-xs flex flex-wrap justify-between gap-4"
@@ -392,20 +408,20 @@ function AppShell({ demoData }) {
       </footer>
 
       {openVideo && (
-        <VideoModal video={openVideo} data={activeData} onClose={() => setOpenVideo(null)}
+        <VideoModal video={openVideo} data={data} onClose={() => setOpenVideo(null)}
           isBookmarked={!!bookmarks[openVideo.id]} onToggleBookmark={toggleBookmark}
           notes={notes[openVideo.id] || ''} onSaveNotes={saveNotes} onTranscriptUpdate={onTranscriptUpdate} />
       )}
 
       {paletteOpen && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}
-        data={activeData} onNavigate={(t) => setTab(t)} onOpenVideo={setOpenVideo}
+        data={data} onNavigate={(t) => setTab(t)} onOpenVideo={setOpenVideo}
         onAddClick={() => setAddOpen(true)}
         library={library} activeId={activeId} onSwitchPlaylist={switchTo} />}
 
-      {addOpen && <AddModal onClose={(id) => { setAddUrl(''); handleAddClose(id); }} initialUrl={addUrl}
+      {addOpen && <AddModal onClose={(id) => { setAddUrl(''); setAutoAdd(false); handleAddClose(id); }} initialUrl={addUrl} autoStart={autoAdd}
         onAdd={(meta, payload) => library.addToLibrary(meta, payload)} />}
 
-      {askOpen && <AskPlaylistModal data={activeData} onClose={() => setAskOpen(false)}
+      {askOpen && <AskPlaylistModal data={data} onClose={() => setAskOpen(false)}
         onOpenVideo={(v) => { setOpenVideo(v); setAskOpen(false); }} />}
 
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
