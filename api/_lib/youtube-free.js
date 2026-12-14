@@ -23,10 +23,12 @@ const PLAYER_CLIENTS = [
     extra: { androidSdkVersion: 30, osName: 'Android', osVersion: '11' } },
 ];
 
-const INVIDIOUS = [
-  'https://inv.nadeko.net', 'https://invidious.nerdvpn.de', 'https://yewtu.be',
-  'https://invidious.privacyredirect.com', 'https://iv.ggtyler.dev',
-];
+const INVIDIOUS = ['https://inv.nadeko.net', 'https://invidious.nerdvpn.de', 'https://yewtu.be'];
+
+// Data-centre servers (Vercel, most VPS) get YouTube's "confirm you're not a
+// bot" wall for captions. When we see it, skip the caption routes for 10
+// minutes so each video answers in under a second instead of ~15.
+let botWallUntil = 0;
 
 async function fetchT(url, opts = {}, ms = 9000) {
   const ctl = new AbortController();
@@ -164,7 +166,7 @@ async function viaWatchPage(videoId) {
 async function viaInvidious(videoId) {
   for (const base of INVIDIOUS) {
     try {
-      const r = await fetchT(`${base}/api/v1/videos/${videoId}?fields=title,author,authorId,lengthSeconds,viewCount,likeCount,description,published,keywords,captions`, {}, 7000);
+      const r = await fetchT(`${base}/api/v1/videos/${videoId}?fields=title,author,authorId,lengthSeconds,viewCount,likeCount,description,published,keywords,captions`, {}, 4000);
       if (!r.ok) continue;
       const v = await r.json();
       if (!v?.title) continue;
@@ -214,7 +216,10 @@ export async function getVideo(videoId, { lang } = {}) {
   const tried = [];
   let meta = null;
   let cap = null;
-  const attempts = [
+  const walled = Date.now() < botWallUntil;
+  if (walled) tried.push('captions skipped: YouTube bot wall seen in the last 10 minutes');
+  let walls = 0;
+  const attempts = walled ? [] : [
     ...PLAYER_CLIENTS.map(c => ({ name: `player:${c.name}`, run: (why) => viaPlayer(videoId, c, why), ua: c.ua })),
     { name: 'watch-page', run: () => viaWatchPage(videoId), ua: UA_WEB },
     { name: 'invidious', run: () => viaInvidious(videoId) },
@@ -223,7 +228,17 @@ export async function getVideo(videoId, { lang } = {}) {
     let got = null;
     const why = {};
     try { got = await a.run(why); } catch (e) { tried.push(`${a.name}: ${e.message || 'error'}`.slice(0, 80)); continue; }
-    if (!got) { tried.push(`${a.name}: ${why.reason || 'no data'}`); continue; }
+    if (!got) {
+      tried.push(`${a.name}: ${why.reason || 'no data'}`);
+      if (/LOGIN_REQUIRED|not a bot/i.test(why.reason || '')) walls++;
+      // Every app client hit the wall: this server is blocked, stop here.
+      if (walls === PLAYER_CLIENTS.length) {
+        botWallUntil = Date.now() + 10 * 60 * 1000;
+        tried.push('stopped: every client got the bot wall');
+        break;
+      }
+      continue;
+    }
     if (!meta) meta = got;
     const track = pickTrack(got._tracks, lang);
     if (!track) { tried.push(`${a.name}: no captions`); continue; }
@@ -262,6 +277,7 @@ export async function getVideo(videoId, { lang } = {}) {
     tools_mentioned: [], bullets: [],
     _source: cap ? `youtube-free (${cap.route})` : 'youtube-free (details only)',
     _partial: !cap,
+    blocked: !cap && (walled || Date.now() < botWallUntil),
     tried,
   };
 }
