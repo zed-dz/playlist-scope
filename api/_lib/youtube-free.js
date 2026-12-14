@@ -115,9 +115,23 @@ function shapeFromPlayer(pr) {
   };
 }
 
-async function viaPlayer(videoId, client) {
+// A visitor id from YouTube's home page. Servers without one are more often
+// asked to "sign in to confirm you're not a bot".
+let visitorCache = null;
+async function visitorData() {
+  if (visitorCache) return visitorCache;
+  try {
+    const r = await fetchT('https://www.youtube.com/?hl=en', { headers: { 'User-Agent': UA_WEB, Cookie: COOKIE } }, 6000);
+    const html = await r.text();
+    visitorCache = (html.match(/"VISITOR_DATA":"([^"]+)"/) || [])[1] || '';
+  } catch { visitorCache = ''; }
+  return visitorCache;
+}
+
+async function viaPlayer(videoId, client, why) {
+  const vd = await visitorData();
   const body = {
-    context: { client: { clientName: client.name, clientVersion: client.version, hl: 'en', gl: 'US', ...client.extra } },
+    context: { client: { clientName: client.name, clientVersion: client.version, hl: 'en', gl: 'US', ...(vd ? { visitorData: vd } : {}), ...client.extra } },
     videoId, contentCheckOk: true, racyCheckOk: true,
   };
   const r = await fetchT('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
@@ -125,11 +139,14 @@ async function viaPlayer(videoId, client) {
     headers: {
       'Content-Type': 'application/json', 'User-Agent': client.ua,
       'X-YouTube-Client-Name': String(client.id), 'X-YouTube-Client-Version': client.version,
+      ...(vd ? { 'X-Goog-Visitor-Id': vd } : {}),
     },
     body: JSON.stringify(body),
   });
-  if (!r.ok) return null;
+  if (!r.ok) { why && (why.reason = `http ${r.status}`); return null; }
   const pr = await r.json();
+  const ps = pr.playabilityStatus || {};
+  if (ps.status && ps.status !== 'OK' && why) why.reason = `${ps.status}: ${(ps.reason || '').slice(0, 50)}`;
   return shapeFromPlayer(pr);
 }
 
@@ -198,14 +215,15 @@ export async function getVideo(videoId, { lang } = {}) {
   let meta = null;
   let cap = null;
   const attempts = [
-    ...PLAYER_CLIENTS.map(c => ({ name: `player:${c.name}`, run: () => viaPlayer(videoId, c), ua: c.ua })),
+    ...PLAYER_CLIENTS.map(c => ({ name: `player:${c.name}`, run: (why) => viaPlayer(videoId, c, why), ua: c.ua })),
     { name: 'watch-page', run: () => viaWatchPage(videoId), ua: UA_WEB },
     { name: 'invidious', run: () => viaInvidious(videoId) },
   ];
   for (const a of attempts) {
     let got = null;
-    try { got = await a.run(); } catch (e) { tried.push(`${a.name}: ${e.message || 'error'}`.slice(0, 80)); continue; }
-    if (!got) { tried.push(`${a.name}: no data`); continue; }
+    const why = {};
+    try { got = await a.run(why); } catch (e) { tried.push(`${a.name}: ${e.message || 'error'}`.slice(0, 80)); continue; }
+    if (!got) { tried.push(`${a.name}: ${why.reason || 'no data'}`); continue; }
     if (!meta) meta = got;
     const track = pickTrack(got._tracks, lang);
     if (!track) { tried.push(`${a.name}: no captions`); continue; }
