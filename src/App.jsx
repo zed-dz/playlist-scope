@@ -294,70 +294,33 @@ function AppShell() {
 
   return (
     <div className="min-h-screen">
+      {/* Phone first: the sticky bar holds only the brand, the icon buttons and
+          the tabs. The title block scrolls with the page, full width. */}
       <header className="sticky top-0 z-40 glass" style={{ borderBottom: '1px solid var(--border)' }}>
-        <div className="max-w-[1400px] mx-auto px-6 py-4">
-          <div className="flex items-start justify-between flex-wrap gap-4">
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 mb-1">
-                <div className="w-7 h-7 rounded flex items-center justify-center text-xs font-bold"
-                     style={{ background: 'var(--accent)', color: 'var(--bg-0)' }}>PS</div>
-                <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--text-2)' }}>{hasData ? 'Playlist Scope' : 'Download · Transcribe · Understand'}</span>
-                {hasData && (
-                  <span className="chip" style={{ marginLeft: 4 }}>
-                    {library.index.find(x => x.id === activeId)?.source === 'single_video' ? 'Video' : 'Playlist'}
-                  </span>
-                )}
-              </div>
-              {hasData ? (<>
-              <h1 className="display text-3xl md:text-4xl" style={{ color: 'var(--text-0)' }}>
-                <span>{data.meta.playlist_title}</span>
-                <span className="display-italic ml-2 text-2xl" style={{ color: 'var(--text-2)' }}>
-                  · {data.meta.video_count} {data.meta.video_count === 1 ? 'video' : 'videos'}
-                  {data.meta.total_transcript_chars > 0 && ` · ${formatChars(data.meta.total_transcript_chars)} chars`}
-                </span>
-              </h1>
-              <div className="text-xs mt-1 flex items-center gap-3 flex-wrap" style={{ color: 'var(--text-2)' }}>
-                {data.meta.playlist_url && (
-                  <a href={data.meta.playlist_url} target="_blank" rel="noopener" className="hover:underline">
-                    {data.meta.playlist_uploader && data.meta.playlist_uploader !== 'You' ? `by ${data.meta.playlist_uploader}` : 'view on YouTube'} ↗
-                  </a>
-                )}
-                {data.meta.total_comments > 0 && (<><span>·</span><span className="num">{data.meta.total_comments} comments</span></>)}
-                {Object.keys(data.tool_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(data.tool_index).length} tools</span></>)}
-                {Object.keys(data.link_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(data.link_index).length} links</span></>)}
-              </div>
-              </>) : (
-                <h1 className="display text-3xl md:text-4xl" style={{ color: 'var(--text-0)' }}>
-                  Playlist <span className="display-italic" style={{ color: 'var(--accent-bright)' }}>Scope</span>
-                </h1>
-              )}
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              {tab === 'videos' && (
-                <button className="btn-ghost"
-                        style={selectMode ? { color: 'var(--accent-bright)', borderColor: 'var(--accent-deep)' } : {}}
-                        onClick={() => { setSelectMode(s => !s); if (selectMode) setSelectedIds(new Set()); }}>
-                  <Icon name="layers" size={12} /> {selectMode ? `Compare (${selectedIds.size})` : 'Compare mode'}
-                </button>
-              )}
+        <div className="max-w-[1400px] mx-auto px-4 md:px-6 pt-3 md:pt-4">
+          <div className="topbar">
+            <button className="topbar-brand" onClick={() => setTab(hasData ? 'briefing' : 'start')} title="Playlist Scope">
+              <span className="topbar-logo">PS</span>
+              <span className="topbar-name">Playlist <span className="display-italic">Scope</span></span>
+            </button>
+            <div className="topbar-actions">
               <span className={`engine-dot ${engine.online ? 'on' : ''}`}
-                    title={engine.online ? `Local engine on${engine.health?.gpu ? ' · GPU ready' : ''}` : 'Local engine off — start Playlist Scope.cmd for downloads, Whisper and Studio'}>
-                {engine.online ? (engine.health?.gpu ? 'Engine · GPU' : 'Engine on') : 'Engine off'}
+                    title={engine.online ? `Local engine on${engine.health?.gpu ? ' · GPU ready' : ''}` : 'Local engine off — start Playlist Scope.cmd for free captions, downloads and Whisper'}>
+                <span className="engine-label">{engine.online ? (engine.health?.gpu ? 'Engine · GPU' : 'Engine on') : 'Engine off'}</span>
               </span>
-              <button className="btn-ghost" onClick={() => setPaletteOpen(true)} title="Command palette (⌘K)">
-                <Icon name="search" size={12} /> <span className="hidden md:inline">Search</span>
-                <span className="palette-shortcut" style={{ marginLeft: 4 }}>⌘K</span>
+              <button className="btn-icon" onClick={() => setPaletteOpen(true)} title="Search everything (⌘K)" aria-label="Search">
+                <Icon name="search" size={15} />
               </button>
-              <button className="btn-icon" onClick={() => setSettingsOpen(true)} title="Settings">
-                <Icon name="settings" size={14} />
+              <button className="btn-icon" onClick={() => setSettingsOpen(true)} title="Settings" aria-label="Settings">
+                <Icon name="settings" size={15} />
               </button>
-              <button className="btn-primary" onClick={() => setAddOpen(true)}>
+              <button className="btn-primary topbar-add" onClick={() => setAddOpen(true)}>
                 <Icon name="plus" size={14} /> Add
               </button>
             </div>
           </div>
 
-          <nav className="flex mt-4 -mb-px overflow-x-auto no-scrollbar">
+          <nav className="flex mt-2 -mb-px overflow-x-auto no-scrollbar">
             {tabs.map(t => (
               <button key={t.id} className={`tab-btn ${tab === t.id ? 'active' : ''}`}
                       onClick={() => { setTab(t.id); if (t.id !== 'videos') setVideosFilter(null); }}>
@@ -368,7 +331,36 @@ function AppShell() {
         </div>
       </header>
 
-      <main className="max-w-[1400px] mx-auto px-6 py-8">
+      <main className="max-w-[1400px] mx-auto px-4 md:px-6 py-6 md:py-8">
+        {hasData && tab !== 'start' && (
+          <section className="page-title">
+            <div className="min-w-0">
+              <span className="chip">
+                {library.index.find(x => x.id === activeId)?.source === 'single_video' ? 'Video' : 'Playlist'}
+              </span>
+              <h1 className="display page-title-h">{data.meta.playlist_title}</h1>
+              <div className="page-title-meta">
+                <span className="num">{data.meta.video_count} {data.meta.video_count === 1 ? 'video' : 'videos'}</span>
+                {data.meta.total_transcript_chars > 0 && <><span>·</span><span className="num">{formatChars(data.meta.total_transcript_chars)} chars</span></>}
+                {data.meta.total_comments > 0 && (<><span>·</span><span className="num">{data.meta.total_comments} comments</span></>)}
+                {Object.keys(data.tool_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(data.tool_index).length} tools</span></>)}
+                {Object.keys(data.link_index || {}).length > 0 && (<><span>·</span><span className="num">{Object.keys(data.link_index).length} links</span></>)}
+                {data.meta.playlist_url && (<><span>·</span>
+                  <a href={data.meta.playlist_url} target="_blank" rel="noopener" className="hover:underline">
+                    {data.meta.playlist_uploader && data.meta.playlist_uploader !== 'You' ? `by ${data.meta.playlist_uploader}` : 'YouTube'} ↗
+                  </a></>
+                )}
+              </div>
+            </div>
+            {tab === 'videos' && (
+              <button className="btn-ghost flex-shrink-0"
+                      style={selectMode ? { color: 'var(--accent-bright)', borderColor: 'var(--accent-deep)' } : {}}
+                      onClick={() => { setSelectMode(s => !s); if (selectMode) setSelectedIds(new Set()); }}>
+                <Icon name="layers" size={12} /> {selectMode ? `Compare (${selectedIds.size})` : 'Compare'}
+              </button>
+            )}
+          </section>
+        )}
         {loadingActive && (
           <div className="text-center py-12">
             <div className="spinner spinner-lg mx-auto mb-3"></div>
@@ -401,7 +393,7 @@ function AppShell() {
           onDelete={async (id) => { await library.deletePlaylist(id); if (activeId === id) switchTo(null); toast.push('Deleted', { type: 'success' }); }} />}
       </main>
 
-      <footer className="max-w-[1400px] mx-auto px-6 py-12 text-xs flex flex-wrap justify-between gap-4"
+      <footer className="max-w-[1400px] mx-auto px-4 md:px-6 py-10 text-xs flex flex-wrap justify-between gap-4"
               style={{ color: 'var(--text-3)', borderTop: '1px solid var(--border)' }}>
         <div><span className="display-italic">Playlist Scope v4</span> · Download · Transcribe · Understand · ⌘K to search · ⌘N to add</div>
         <div className="num">Storage: {Storage.backend} · Engine: {engine.online ? `on${engine.health?.gpu ? ' (GPU)' : ''} · ${engine.health?.llm_providers?.length || 0} AI providers` : 'off'}</div>

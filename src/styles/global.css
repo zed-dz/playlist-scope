@@ -871,3 +871,27 @@
   .start-grid { grid-template-columns: 1fr 1fr; }
   .start-steps { grid-template-columns: repeat(3, 1fr); }
 }
+
+/* ---------- Top bar + page title (phone first) ---------- */
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.topbar-brand { display: flex; align-items: center; gap: 8px; min-width: 0; background: none; border: 0; padding: 0; cursor: pointer; color: var(--text-0); }
+.topbar-logo { width: 30px; height: 30px; border-radius: 7px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 0.72rem; font-weight: 700; background: var(--accent); color: var(--bg-0); }
+.topbar-name { font-family: 'Instrument Serif', serif; font-size: 1.35rem; line-height: 1; white-space: nowrap; }
+.topbar-name .display-italic { color: var(--accent-bright); }
+.topbar-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.topbar-actions .btn-icon { width: 38px; height: 38px; justify-content: center; }
+.topbar-add { min-height: 38px; padding-inline: 14px; }
+/* On phones the engine pill is only its dot; the word sits in the tooltip. */
+.engine-label { display: none; }
+.topbar .engine-dot { padding: 0; width: 22px; height: 22px; justify-content: center; border: 0; }
+@media (max-width: 379px) { .topbar-name { display: none; } }
+@media (min-width: 768px) {
+  .engine-label { display: inline; }
+  .topbar .engine-dot { padding: 4px 9px; width: auto; height: auto; border: 1px solid var(--border-strong); }
+  .topbar .engine-dot.on { border-color: rgba(132, 204, 138, 0.35); }
+  .topbar-name { font-size: 1.5rem; }
+}
+
+.page-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+.page-title-h { font-size: clamp(1.7rem, 6.5vw, 2.6rem); line-height: 1.08; color: var(--text-0); margin-top: 6px; overflow-wrap: anywhere; }
+.page-title-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; font-size: 0.78rem; color: var(--text-2); }
