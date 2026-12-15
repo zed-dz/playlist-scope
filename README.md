@@ -94,7 +94,7 @@ docker run -d --restart unless-stopped -p 8775:8775 -v ps-data:/data \
 
 - **Pinned video on phones.** The player stays at the top while you scroll the transcript. Tap a line to jump there.
 - **Both languages.** After you translate, show the original and the translation line by line. Export a 2-language `.srt`.
-- **Caption languages.** *Languages* lists every caption track (human or auto) with `.srt`, `.vtt` and `.txt` for each, and sets a default language for new videos. YouTube blocks this from the hosted server, so it works on your PC (`npm run local`) or with the engine.
+- **Caption languages.** *Languages* lists every caption track (human or auto) with `.srt`, `.vtt` and `.txt` for each, and sets a default language for new videos. On the website it uses Supadata (1 read per language) because YouTube blocks the server; at home it is free.
 - **Fast playlists.** A playlist opens as soon as its list is read; transcripts fill in behind a progress bar.
 - **Templates.** Reports: Cornell notes, quiz, outline, timeline, FAQ. Ask: more starter chips.
 - **Line notes.** Write a note on any line. *Study* turns your notes into cards.

@@ -1,5 +1,6 @@
 import { callClaudeWithSearch } from './api.js';
 import { parseYouTubeUrl } from './format.js';
+import { countUse } from './usage.js';
 import { langKey } from './i18n.js';
 import { engineState, engineIngest } from './engine.js';
 
@@ -91,9 +92,11 @@ export async function fetchSingleVideo(videoUrl, opts = {}) {
 
   // === 2. FALLBACK: Supadata ===
   try {
-    const s = await fetchViaSupadata(videoId);
+    // We already have the title etc. from the free reader: ask Supadata for the transcript only (1 credit, not 2).
+    const s = await fetchViaSupadata(videoId, { noMeta: !!details?.title, lang: captionLang() || undefined });
     if (s && (s.transcript || '').length > 100) {
-      return shapeBundle(videoId, { ...(details || {}), ...s, transcript_source: 'supadata' });
+      const keep = details ? Object.fromEntries(Object.entries(s).filter(([, v]) => v !== '' && v !== 0 && !(Array.isArray(v) && !v.length))) : s;
+      return shapeBundle(videoId, { ...(details || {}), ...keep, transcript_source: 'supadata' });
     }
   } catch (e) {
     console.info('[ingest] Supadata skipped:', e?.message?.slice(0, 100));
@@ -122,6 +125,7 @@ export function setCaptionLang(lang) {
 
 // POST to the free YouTube reader (Vercel function, no key).
 export async function fetchFree(body) {
+  countUse('free');
   const resp = await fetch('/api/youtube', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -132,7 +136,7 @@ export async function fetchFree(body) {
   return await resp.json();
 }
 
-async function fetchViaSupadata(videoId) {
+export async function fetchViaSupadata(videoId, { noMeta = false, lang } = {}) {
   const supadataKey = (() => { try { return localStorage.getItem('supadata_api_key') || null; } catch { return null; } })();
   const headers = { 'Content-Type': 'application/json' };
   if (supadataKey) headers['x-user-api-key'] = supadataKey;
@@ -140,12 +144,13 @@ async function fetchViaSupadata(videoId) {
   const resp = await fetch('/api/transcript', {
     method: 'POST',
     headers,
-    body: JSON.stringify({ videoId }),
+    body: JSON.stringify({ videoId, noMeta, lang }),
   });
   if (!resp.ok) {
     const errText = await resp.text();
     throw new Error(`Supadata ${resp.status}: ${errText.slice(0, 200)}`);
   }
+  countUse('supadata', noMeta ? 1 : 2);
   return await resp.json();
 }
 
@@ -236,6 +241,7 @@ function shapeBundle(videoId, d, lang) {
     transcript_lang: d.transcript_lang || 'en',
     transcript_source: d.transcript_source || (d.transcript ? 'web' : 'none'),
     segments: d.segments?.length ? d.segments : undefined,
+    available_langs: d.available_langs?.length ? d.available_langs : undefined,
     transcript_chars: (d.transcript || '').length,
     transcript_path: `transcripts/${videoId}.${lang}.txt`,
     content_lang: lang,
@@ -413,7 +419,9 @@ export function mergeVideoIntoPayload(payload, i, full) {
   if (v.transcript) {
     transcripts[v.id] = { lang: v.transcript_lang || 'en', text: v.transcript, source: v.transcript_source || 'web' };
     if (v.segments?.length) transcripts[v.id].segments = v.segments;
+    if (v.available_langs?.length) transcripts[v.id].langs = v.available_langs;
   }
+  delete v.available_langs;
   const comments = { ...payload.comments, [v.id]: v.comments || payload.comments?.[v.id] || [] };
   delete v.transcript; delete v.segments; delete v.comments;
   v.transcript_chars = transcripts[v.id]?.text?.length || 0;
@@ -435,8 +443,10 @@ export function buildPayloadFromVideos(videos, title, source) {
     if (v.transcript) {
       transcripts[v.id] = { lang: v.transcript_lang || 'en', text: v.transcript, source: v.transcript_source || 'web' };
       if (v.segments?.length) transcripts[v.id].segments = v.segments;
+      if (v.available_langs?.length) transcripts[v.id].langs = v.available_langs;
     }
     delete v.segments;
+    delete v.available_langs;
     if (v.comments) comments[v.id] = v.comments;
     else comments[v.id] = [];
 

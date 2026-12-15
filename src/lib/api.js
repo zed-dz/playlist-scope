@@ -11,6 +11,7 @@
 // MCP is requested without an Anthropic key.
 
 import { ENGINE_BASE, engineState, engineHeaders } from './engine.js';
+import { countUse } from './usage.js';
 
 const PROXY_URL = '/api/claude';
 const LEGACY_KEY = 'anthropic_api_key';
@@ -32,6 +33,7 @@ function proxyHeaders() {
 // When the local engine runs, AI calls go to it (keys stay on this PC and
 // there is no web-function time limit). Otherwise use the cloud proxy.
 async function dispatch(body, signal) {
+  countUse('ai');
   const viaEngine = engineState.online && !body.mcp_servers;
   const headers = viaEngine ? { ...proxyHeaders(), ...engineHeaders() } : proxyHeaders();
   return fetch(viaEngine ? `${ENGINE_BASE}/api/claude` : PROXY_URL, {

@@ -7,7 +7,8 @@ import {
   useEngine, startTranscription, transcribeJob, cancelTranscription, polishLines, translateLines,
 } from '../../../lib/engine.js';
 import { callClaude, parseJsonLoose } from '../../../lib/api.js';
-import { fetchFree, captionLang, setCaptionLang } from '../../../lib/ingest.js';
+import { fetchFree, fetchViaSupadata, captionLang, setCaptionLang } from '../../../lib/ingest.js';
+import { fetchUsage } from '../../../lib/usage.js';
 import { Storage } from '../../../lib/storage.js';
 import { slugify } from '../../../lib/format.js';
 
@@ -199,17 +200,39 @@ ${timestampedText(base, 10, 90000)}`,
   };
 
   // ---------------------------------------------------------------- caption languages (free reader)
+  // Free route first (YouTube itself). When YouTube blocks the server, the
+  // list comes from Supadata: saved with the transcript, or asked for (1 read).
+  const supadataTracks = (langs) => (langs || []).map(l => ({ lang: l, name: langName(l) || l, kind: 'supadata' }));
+  const loadLeft = () => fetchUsage().then(u => u?.supadata?.left).catch(() => null);
   const openLanguages = async () => {
     if (langPanel) { setLangPanel(null); return; }
     setLangPanel({ loading: true, tracks: [] });
     try {
       const d = await fetchFree({ videoId: video.id });
-      setLangPanel({ loading: false, tracks: d.tracks || [], blocked: !d.tracks?.length && (d.blocked || d._partial) });
+      if (d.tracks?.length) { setLangPanel({ loading: false, tracks: d.tracks }); return; }
+      const saved = supadataTracks(transcriptObj?.langs);
+      setLangPanel({ loading: false, tracks: saved, viaSupadata: true, noFree: !(d.ok && !d.blocked && !d._partial), left: await loadLeft() });
     } catch (e) {
-      setLangPanel({ loading: false, tracks: [], error: e.message });
+      setLangPanel({ loading: false, tracks: supadataTracks(transcriptObj?.langs), viaSupadata: true, error: e.message, left: await loadLeft() });
+    }
+  };
+  const askSupadataList = async () => {
+    setLangPanel(p => ({ ...p, loading: true }));
+    try {
+      const s = await fetchViaSupadata(video.id, { noMeta: true });
+      if (s.available_langs?.length) onUpdate({ ...(transcriptObj || {}), langs: s.available_langs, ...(transcriptObj ? {} : { lang: s.transcript_lang, text: s.transcript, segments: s.segments, source: 'supadata', translations: {} }) });
+      setLangPanel(p => ({ ...p, loading: false, tracks: supadataTracks(s.available_langs), asked: true, left: p.left != null ? p.left - 1 : p.left }));
+    } catch (e) {
+      setLangPanel(p => ({ ...p, loading: false, error: e.message.slice(0, 140) }));
     }
   };
   const getTrack = async (t) => {
+    if (t.kind === 'supadata') {
+      const s = await fetchViaSupadata(video.id, { noMeta: true, lang: t.lang });
+      setLangPanel(p => (p && p.left != null ? { ...p, left: p.left - 1 } : p));
+      if (!s?.segments?.length) throw new Error('No captions came back in this language.');
+      return { ...s, transcript_source: 'supadata' };
+    }
     const d = await fetchFree({ videoId: video.id, lang: t.lang, kind: t.kind });
     if (!d?.segments?.length) throw new Error('YouTube did not send this caption file. Try again.');
     return d;
@@ -217,7 +240,7 @@ ${timestampedText(base, 10, 90000)}`,
   const applyTrack = async (t) => {
     try {
       const d = await getTrack(t);
-      onUpdate({ lang: d.transcript_lang || t.lang, text: d.transcript, segments: d.segments, source: d.transcript_source, translations: {} });
+      onUpdate({ lang: d.transcript_lang || t.lang, text: d.transcript, segments: d.segments, source: d.transcript_source, translations: {}, langs: transcriptObj?.langs });
       setView('original'); setBoth(false);
       toast.push(`Now showing: ${t.name}`, { type: 'success' });
     } catch (e) { toast.push(e.message, { type: 'error' }); }
@@ -347,17 +370,25 @@ ${timestampedText(base, 10, 90000)}`,
             </label>
           </div>
           {langPanel.loading && <div className="text-xs" style={{ color: 'var(--text-2)' }}><span className="spinner" /> Asking YouTube…</div>}
-          {!langPanel.loading && langPanel.tracks.length === 0 && (
-            <p className="text-xs" style={{ color: 'var(--text-2)' }}>
-              {langPanel.error ? `Could not ask YouTube: ${langPanel.error}` : langPanel.blocked
-                ? 'YouTube does not let the website server read caption lists. Run the app on your PC (npm run local) to see every language.'
-                : 'This video has no captions on YouTube.'}
+          {langPanel.viaSupadata && (
+            <p className="text-xs mb-2" style={{ color: 'var(--text-2)' }}>
+              {langPanel.noFree ? 'YouTube blocks free caption lists on the website server, so these come from Supadata. ' : ''}
+              Each language you open or download uses 1 Supadata read{langPanel.left != null ? <> · <strong className="num" style={{ color: 'var(--text-0)' }}>{langPanel.left}</strong> left this month</> : ''}.
             </p>
+          )}
+          {langPanel.error && <p className="text-xs mb-2" style={{ color: 'var(--danger, #e57373)' }}>{langPanel.error}</p>}
+          {!langPanel.loading && langPanel.tracks.length === 0 && (
+            langPanel.viaSupadata && !langPanel.asked ? (
+              <button className="btn-primary text-xs" onClick={askSupadataList} disabled={langPanel.left === 0}>
+                <Icon name="languages" size={12} /> Get the language list (1 Supadata read)
+              </button>
+            ) : <p className="text-xs" style={{ color: 'var(--text-2)' }}>This video has no other caption languages.</p>
           )}
           {langPanel.tracks.map(t => (
             <div key={`${t.lang}-${t.kind}`} className="lang-row">
               <span className="text-sm flex-1 min-w-0 truncate" style={{ color: 'var(--text-1)' }}>{t.name}</span>
-              <span className={`chip ${t.kind === 'auto' ? 'chip-warn' : 'chip-success'}`}>{t.kind === 'auto' ? 'auto' : 'human'}</span>
+              {t.kind !== 'supadata' && <span className={`chip ${t.kind === 'auto' ? 'chip-warn' : 'chip-success'}`}>{t.kind === 'auto' ? 'auto' : 'human'}</span>}
+              {t.kind === 'supadata' && langKey(t.lang) === langKey(transcriptObj?.lang || '') && <span className="chip chip-success">showing</span>}
               <button className="btn-ghost text-xs" onClick={() => applyTrack(t)}>Use</button>
               <button className="btn-ghost text-xs" onClick={() => downloadTrack(t, 'srt')}>.srt</button>
               <button className="btn-ghost text-xs" onClick={() => downloadTrack(t, 'vtt')}>.vtt</button>

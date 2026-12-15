@@ -62,21 +62,27 @@ export default async function handle(req) {
   const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
   const opts = { headers: { 'x-api-key': apiKey } };
 
-  const transcriptResp = await fetch(`https://api.supadata.ai/v1/youtube/transcript?videoId=${videoId}`, opts);
+  // lang: a caption language picked in the app. noMeta: the app already has the
+  // title etc. from the free reader, so skip the second paid call (1 credit each).
+  const lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(body.lang || '') ? body.lang : '';
+  const transcriptResp = await fetch(`https://api.supadata.ai/v1/youtube/transcript?videoId=${videoId}${lang ? `&lang=${lang}` : ''}`, opts);
   const transcriptText = await transcriptResp.text();
   let transcript = null;
   try { transcript = JSON.parse(transcriptText); } catch {}
 
-  // Small gap so the metadata call doesn't hit the per-second rate limit
-  await new Promise(r => setTimeout(r, 600));
-
-  const metadataResp = await fetch(`https://api.supadata.ai/v1/youtube/video?id=${videoId}`, opts);
-  const metadataText = await metadataResp.text();
+  let metadataResp = { ok: false, status: 0 };
+  let metadataText = '';
   let metadata = null;
-  try { metadata = JSON.parse(metadataText); } catch {}
+  if (!body.noMeta) {
+    // Small gap so the metadata call doesn't hit the per-second rate limit
+    await new Promise(r => setTimeout(r, 600));
+    metadataResp = await fetch(`https://api.supadata.ai/v1/youtube/video?id=${videoId}`, opts);
+    metadataText = await metadataResp.text();
+    try { metadata = JSON.parse(metadataText); } catch {}
+  }
 
   // If both endpoints failed badly, return the error
-  if (!transcriptResp.ok && !metadataResp.ok) {
+  if (!transcriptResp.ok && (body.noMeta || !metadataResp.ok)) {
     return new Response(JSON.stringify({
       error: {
         type: 'supadata_error',
@@ -110,15 +116,16 @@ export default async function handle(req) {
     title: metadata?.title || '',
     uploader: metadata?.channel?.name || metadata?.channel?.title || '',
     channel_url: metadata?.channel?.id ? `https://www.youtube.com/channel/${metadata.channel.id}` : '',
-    duration_sec: metadata?.duration || 0,
-    duration_hms: secondsToHms(metadata?.duration || 0),
+    duration_sec: metadata?.duration || lastEnd(segments),
+    duration_hms: secondsToHms(metadata?.duration || lastEnd(segments)),
     view_count: metadata?.viewCount || 0,
     like_count: metadata?.likeCount || 0,
     comment_count: 0, // Supadata doesn't expose comment count
     upload_date: (metadata?.uploadDate || '').replace(/-/g, '').slice(0, 8),
     description: metadata?.description || '',
     transcript: transcriptStr,
-    transcript_lang: transcript?.lang || 'en',
+    transcript_lang: transcript?.lang || lang || 'en',
+    available_langs: Array.isArray(transcript?.availableLangs) ? transcript.availableLangs : [],
     transcript_chars: transcriptStr.length,
     description_links: extractLinks(metadata?.description || ''),
     tags: metadata?.tags || [],
@@ -133,6 +140,10 @@ export default async function handle(req) {
     headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
   });
 };
+
+function lastEnd(segments) {
+  return Math.round(segments.length ? segments[segments.length - 1].end : 0);
+}
 
 function secondsToHms(sec) {
   sec = Math.floor(sec || 0);

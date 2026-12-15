@@ -27,6 +27,7 @@ import CommandPalette from './components/CommandPalette.jsx';
 import EnrichmentPanel from './components/EnrichmentPanel.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import WatchPanel from './components/modal/WatchPanel.jsx';
+import InstallButton from './components/InstallButton.jsx';
 import { mergeVideoIntoPayload } from './lib/ingest.js';
 import { getWatchlist, checkWatchlist, freshCount, CHECK_EVERY_MS } from './lib/watchlist.js';
 import { useEnrichmentAgent } from './hooks/useEnrichmentAgent.js';
@@ -91,6 +92,13 @@ function AppShell() {
       history.replaceState(null, '', window.location.pathname);
     };
     onHash();
+    // Installed app: links shared to it (share sheet) and its shortcuts arrive as ?url= / ?text= / ?open=
+    const q = new URLSearchParams(window.location.search);
+    const shared = [q.get('url'), q.get('text'), q.get('title')].join(' ').match(/https?:\/\/\S*(youtube\.com|youtu\.be)\S*/i)?.[0];
+    if (shared) { setAddUrl(shared); setAutoAdd(true); setAddOpen(true); }
+    if (q.get('open') === 'watch') setWatchOpen(true);
+    if (q.get('open') === 'library') setTab('library');
+    if (shared || q.get('open') || q.get('source')) history.replaceState(null, '', window.location.pathname);
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -384,6 +392,7 @@ function AppShell() {
                     title={engine.online ? `Local engine on${engine.health?.gpu ? ' · GPU ready' : ''}` : 'Local engine off — start Playlist Scope.cmd for free captions, downloads and Whisper'}>
                 <span className="engine-label">{engine.online ? (engine.health?.gpu ? 'Engine · GPU' : 'Engine on') : 'Engine off'}</span>
               </span>
+              <InstallButton />
               {watchlist.length > 0 && (
                 <button className="btn-icon bell-btn" onClick={() => setWatchOpen(true)} title="Watchlist" aria-label={`Watchlist, ${newCount} new`}>
                   <Icon name="bell" size={15} />
@@ -459,7 +468,7 @@ function AppShell() {
           </div>
         )}
         {!loadingActive && tab === 'start' && (
-          <StartView library={library} onStart={startFromUrl} onOpen={switchTo} onGoTab={setTab} onWatch={() => setWatchOpen(true)} />
+          <StartView library={library} onStart={startFromUrl} onOpen={switchTo} onGoTab={setTab} onWatch={() => setWatchOpen(true)} onOpenSettings={() => setSettingsOpen(true)} />
         )}
         {!loadingActive && hasData && tab === 'briefing' && (
           <BriefingTab data={data} onOpenVideo={setOpenVideo} onAskPlaylist={() => setAskOpen(true)}

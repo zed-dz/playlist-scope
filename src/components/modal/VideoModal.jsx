@@ -261,9 +261,9 @@ ${ts}
 
   return (
     <Modal onClose={onClose}>
-      <div className="flex flex-col-reverse sm:flex-row sm:items-start sm:justify-between gap-3 p-4 sm:p-5" style={{ borderBottom: '1px solid var(--border)' }}>
+      <div className="vm-head flex flex-col-reverse sm:flex-row sm:items-start sm:justify-between gap-3 p-4 sm:p-5" style={{ borderBottom: '1px solid var(--border)' }}>
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-3 mb-2 text-xs flex-wrap" style={{ color: 'var(--text-2)' }}>
+          <div className="vm-meta flex items-center gap-3 mb-2 text-xs flex-wrap" style={{ color: 'var(--text-2)' }}>
             <span className="num">#{video.index} of {data.meta.video_count}</span>
             <span>·</span>
             <a href={video.channel_url} target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: 'var(--text-1)' }}>{video.uploader}</a>
@@ -271,9 +271,9 @@ ${ts}
             <span className="lang-flag">{LANG_LABELS[langKey(lang)]?.flag || langKey(lang).toUpperCase()}</span>
             <span>·</span>
             <span className="num">{video.duration_hms}</span>
-            {video.view_count > 0 && (<><span>·</span><span className="num">{formatNum(video.view_count)} views</span></>)}
+            {video.view_count > 0 && (<><span className="vm-views">·</span><span className="num vm-views">{formatNum(video.view_count)} views</span></>)}
           </div>
-          <h2 className="display text-2xl md:text-3xl" dir="auto" style={{ color: 'var(--text-0)' }}>{video.title}</h2>
+          <h2 className="vm-title display text-2xl md:text-3xl" dir="auto" style={{ color: 'var(--text-0)' }}>{video.title}</h2>
         </div>
         <div className="flex items-center gap-2 self-end sm:self-auto sm:ml-4 flex-shrink-0">
           <button onClick={() => setShowPlayer(s => !s)} className={`btn-icon ${showPlayer ? 'active' : ''}`} title={showPlayer ? 'Hide player' : 'Show player'}>

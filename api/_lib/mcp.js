@@ -60,7 +60,7 @@ async function supadata(id) {
   const r = await fetch(`https://api.supadata.ai/v1/youtube/transcript?videoId=${id}`, { headers: { 'x-api-key': key } });
   if (!r.ok) return null;
   const j = await r.json();
-  const segs = (j.content || []).map(c => ({ start: (c.offset || 0) / 1000, text: c.text }));
+  const segs = (j.content || []).map(c => ({ start: (c.offset || 0) / 1000, end: ((c.offset || 0) + (c.duration || 0)) / 1000, text: c.text }));
   return segs.length ? { segments: segs, lang: j.lang || '' } : null;
 }
 
@@ -75,10 +75,14 @@ async function toolTranscript({ video, lang, timestamps = true }) {
     const s = await supadata(id).catch(() => null);
     if (s) { segs = s.segments; source = 'supadata'; tlang = s.lang; }
   }
+  // oEmbed (used when YouTube blocks the server) has no length: take it from the last line.
+  const lastLine = segs[segs.length - 1];
+  const length = d.duration_sec ? d.duration_hms
+    : lastLine ? fmt((lastLine.end || lastLine.start + (lastLine.dur || 0)) || lastLine.start) : '?';
   const head = [
     `Title: ${d.title || '?'}`,
     `Channel: ${d.uploader || '?'}`,
-    `Length: ${d.duration_hms || '?'}`,
+    `Length: ${length}`,
     `URL: https://www.youtube.com/watch?v=${id}`,
     `Transcript: ${segs.length ? `${source || 'captions'}${tlang ? ` (${tlang})` : ''}, ${segs.length} lines` : 'none found'}`,
   ].join('\n');

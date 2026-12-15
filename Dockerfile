@@ -12,6 +12,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY index.html vite.config.js tailwind.config.js postcss.config.js ./
 COPY src ./src
+COPY public ./public
 RUN npx vite build
 
 FROM python:3.13-slim

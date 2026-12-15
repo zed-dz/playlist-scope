@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import Modal from './Modal.jsx';
 import Icon from './Icon.jsx';
 import { useToast } from './Toast.jsx';
+import UsagePanel from './UsagePanel.jsx';
+import InstallButton from './InstallButton.jsx';
 
 const STORAGE_KEY = 'llm_api_key';
 const LEGACY_KEY = 'anthropic_api_key';
@@ -98,6 +100,8 @@ export default function SettingsModal({ onClose }) {
         </p>
 
         <div className="space-y-4">
+          <UsagePanel />
+          <InstallButton block />
           <div>
             <div className="text-xs uppercase tracking-wider mb-2" style={{ color: 'var(--text-3)' }}>
               Free providers — grab any one (or several) and paste below
