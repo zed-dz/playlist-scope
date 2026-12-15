@@ -53,7 +53,8 @@ export default function VideoModal({ video, data, onClose, isBookmarked, onToggl
   useEffect(() => { try { localStorage.setItem('ps:skipOn', skipOn ? '1' : '0'); } catch { /* private mode */ } }, [skipOn]);
   const lastSkip = useRef(-1);
   useEffect(() => {
-    if (!skipOn || !tObj?.skips?.length) return;
+    // Only while playing: a paused player at 0:00 must not start by itself.
+    if (!skipOn || !tObj?.skips?.length || currentTime < 0.25) return;
     const r = tObj.skips.find(x => currentTime >= x.start && currentTime < x.end - 0.5);
     if (r && lastSkip.current !== r.start) {
       lastSkip.current = r.start;
