@@ -4,9 +4,18 @@
   "outputDirectory": "dist",
   "framework": "vite",
   "functions": {
-    "api/*.js": { "maxDuration": 300 }
+    "api/*.js": {
+      "maxDuration": 300
+    }
   },
   "rewrites": [
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    {
+      "source": "/v/:id",
+      "destination": "/api/v?id=:id"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
   ]
 }

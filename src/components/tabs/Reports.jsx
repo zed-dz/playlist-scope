@@ -18,6 +18,16 @@ export const REPORT_STYLES = [
     promptTemplate: () => `Write a podcast script with TWO hosts (call them Host A and Host B) having an engaging conversation about this content. Length: 8-12 minutes spoken (roughly 1500-2000 words). Include: opening hook, natural back-and-forth dialogue, hosts disagreeing or pushing back on each other, specific examples from the source, listener-friendly explanations of jargon, and a clear sign-off. Format as: **Host A:** ... / **Host B:** ... etc.` },
   { id: 'mindmap', name: 'Mindmap', icon: 'layers', desc: 'Hierarchical breakdown of concepts and relationships',
     promptTemplate: () => `Build a hierarchical mindmap in nested markdown lists. Top level = main themes (3-5). Each branches into sub-concepts. Leaf nodes are specific examples, tools, or facts. Use 4 levels of nesting maximum. Be exhaustive but precise.` },
+  { id: 'cornell', name: 'Cornell Notes', icon: 'edit', desc: 'Cue questions, notes and a summary, for revision',
+    promptTemplate: () => `Write Cornell notes. Make a markdown table with two columns: "Cue" (a short question or keyword) and "Notes" (the matching facts, 1-3 sentences, specific). 10-16 rows in the order the content goes. Under the table, write "## Summary" with 4-6 sentences that tie it together. Cite [m:ss] times when the source has them.` },
+  { id: 'quiz', name: 'Quiz', icon: 'check', desc: 'Multiple-choice questions with the answers at the end',
+    promptTemplate: () => `Write a quiz of 10 multiple-choice questions. Each question has 4 options (A-D) and exactly one right answer. Mix easy, medium and hard. Test understanding, not trivia. Number the questions. After all questions, write "## Answers" with the right letter, one sentence on why, and the [m:ss] time when the source has it.` },
+  { id: 'outline', name: 'Outline', icon: 'list', desc: 'Numbered headings and points in the order taught',
+    promptTemplate: () => `Write a clean outline of the content in the order it is presented. Use numbered sections (1, 1.1, 1.1.1), at most 3 levels. Each point is one short line. Add the [m:ss] time to each main section when the source has it. No intro, no conclusion.` },
+  { id: 'timeline', name: 'Timeline', icon: 'target', desc: 'What happens when, moment by moment',
+    promptTemplate: () => `Build a timeline. One line per key moment: "**[m:ss]** what is said or shown, and why it matters" (one sentence). 12-25 moments in time order. For a playlist, group by video with a "### Video title" heading for each.` },
+  { id: 'faq', name: 'FAQ', icon: 'message', desc: 'The questions a viewer would ask, answered from the source',
+    promptTemplate: () => `Write an FAQ: the 10-14 questions a viewer would most likely ask about this content, each as a "### Question" heading with a direct 2-4 sentence answer taken from the source. Cite [m:ss] times when the source has them. If the source does not answer something, leave it out.` },
 ];
 
 export const REPORT_LANGUAGES = [
@@ -175,7 +185,7 @@ Return ONLY the report content in markdown. No preamble, no meta-commentary like
 
       <div className="mb-6">
         <div className="text-xs uppercase tracking-wider mb-3" style={{ color: 'var(--text-3)' }}>Choose a format</div>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
           {REPORT_STYLES.map(s => (
             <div key={s.id} className={`report-style-card ${style === s.id ? 'selected' : ''}`} onClick={() => setStyle(s.id)}>
               <div className="icon"><Icon name={s.icon} size={18} /></div>

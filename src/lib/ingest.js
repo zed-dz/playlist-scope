@@ -80,7 +80,7 @@ export async function fetchSingleVideo(videoUrl, opts = {}) {
   // === 1. FREE: YouTube's own captions ===
   let details = null;
   try {
-    const d = await fetchFree({ videoId });
+    const d = await fetchFree({ videoId, lang: captionLang() || undefined });
     if (d?.ok) {
       if ((d.transcript || '').length > 100) return shapeBundle(videoId, d);
       details = d; // real title/channel, but no captions
@@ -112,8 +112,16 @@ export async function fetchSingleVideo(videoUrl, opts = {}) {
   }
 }
 
+// The caption language the user picked as default ('' = the video's own).
+export function captionLang() {
+  try { return localStorage.getItem('ps:captionLang') || ''; } catch { return ''; }
+}
+export function setCaptionLang(lang) {
+  try { if (lang) localStorage.setItem('ps:captionLang', lang); else localStorage.removeItem('ps:captionLang'); } catch { /* private mode */ }
+}
+
 // POST to the free YouTube reader (Vercel function, no key).
-async function fetchFree(body) {
+export async function fetchFree(body) {
   const resp = await fetch('/api/youtube', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -241,6 +249,8 @@ function shapeBundle(videoId, d, lang) {
   };
 }
 
+export const isChannelUrl = (url) => /youtube\.com\/(@|channel\/|c\/|user\/)/.test(url || '') && !/[?&]list=/.test(url || '');
+
 // Enumerate a playlist, then fetch each video. Calls onProgress between videos.
 // opts: { maxVideos, ingestServerUrl }. When ingestServerUrl is set, prefer it
 // over web_search — it returns the full bundle in one shot.
@@ -249,6 +259,13 @@ export async function fetchPlaylist(playlistUrl, onProgress, opts = {}) {
   if (engineState.online) {
     const res = await engineIngest(playlistUrl, { maxVideos, comments: 25, onProgress });
     return { playlist_title: res.title, uploader: res.uploader, playlist_url: res.url, playlist_id: res.id, videos: res.videos };
+  }
+  // A channel link (@handle, /channel/UC…) reads the channel's newest uploads.
+  if (isChannelUrl(playlistUrl)) {
+    onProgress?.({ stage: 'enumerate', done: 0, total: 0, current: 'Reading the channel…' });
+    const ch = await fetchFree({ channel: playlistUrl.trim(), max: Math.min(100, maxVideos) });
+    if (!ch?.ok || !ch.videos?.length) throw new Error('Could not read this channel. Check the link.');
+    return fetchPlaylist(`https://www.youtube.com/playlist?list=${ch.uploadsId}`, onProgress, opts);
   }
   const parsed = parseYouTubeUrl(playlistUrl);
   if (!parsed || (parsed.type !== 'playlist' && parsed.type !== 'playlist_with_video')) {
@@ -324,6 +341,13 @@ Return up to ${maxVideos} videos. The "id" MUST be the 11-character YouTube vide
   if (!list.length) throw new Error('No videos found in this playlist. Check that it is public.');
 
   const total = list.length;
+  // Progressive import: hand the list over first, so the app can open the
+  // playlist right away and fill in transcripts as they arrive.
+  if (opts.onList) {
+    await opts.onList(list.map((stub, i) => stubVideo(stub, i)), {
+      title: plTitle || 'Imported Playlist', uploader: plUploader || 'Unknown', url: playlistUrl, id: listId,
+    });
+  }
   const videos = new Array(total);
   let done = 0, next = 0;
   const worker = async () => {
@@ -334,30 +358,9 @@ Return up to ${maxVideos} videos. The "id" MUST be the 11-character YouTube vide
         const full = await fetchSingleVideo(`https://www.youtube.com/watch?v=${stub.id}`);
         videos[i] = { ...full, index: i + 1, _stub_title: stub.title };
       } catch (err) {
-        videos[i] = {
-          index: i + 1,
-          id: stub.id,
-          url: `https://www.youtube.com/watch?v=${stub.id}`,
-          title: stub.title || stub.id,
-          uploader: stub.uploader || 'Unknown',
-          channel_url: '',
-          duration_hms: stub.duration_hms || '?',
-          duration_sec: stub.duration_sec || 0,
-          view_count: 0, like_count: 0, comment_count: 0,
-          description: '',
-          transcript_lang: 'en',
-          transcript_chars: 0,
-          content_lang: 'en',
-          description_links: [],
-          transcript_links: [],
-          transcript: '',
-          tools_mentioned: [],
-          tags: [],
-          bullets: [],
-          comment_analysis: { count: 0, highlights: [], links: [], themes: [] },
-          _fetch_error: err.message,
-        };
+        videos[i] = stubVideo(stub, i, err.message);
       }
+      opts.onVideo?.(i, videos[i]);
       done++;
       onProgress?.({ stage: 'fetch', done, total, current: `Video ${done}/${total}: ${(stub.title || stub.id).slice(0, 50)}` });
     }
@@ -372,6 +375,51 @@ Return up to ${maxVideos} videos. The "id" MUST be the 11-character YouTube vide
     playlist_id: listId,
     videos,
   };
+}
+
+// A placeholder video: what we know from the playlist list alone.
+function stubVideo(stub, i, error) {
+  return {
+    index: i + 1,
+    id: stub.id,
+    url: `https://www.youtube.com/watch?v=${stub.id}`,
+    title: stub.title || stub.id,
+    uploader: stub.uploader || 'Unknown',
+    channel_url: '',
+    duration_hms: stub.duration_hms || '?',
+    duration_sec: stub.duration_sec || 0,
+    view_count: 0, like_count: 0, comment_count: 0,
+    description: '',
+    transcript_lang: 'en',
+    transcript_chars: 0,
+    content_lang: 'en',
+    description_links: [],
+    transcript_links: [],
+    transcript: '',
+    tools_mentioned: [],
+    tags: [],
+    bullets: [],
+    comment_analysis: { count: 0, highlights: [], links: [], themes: [] },
+    ...(error ? { _fetch_error: error } : { _pending: true }),
+  };
+}
+
+// Put one fetched video into a payload made from stubs (progressive import).
+export function mergeVideoIntoPayload(payload, i, full) {
+  if (!payload?.videos?.[i]) return payload;
+  const v = { ...full, index: i + 1 };
+  delete v._pending;
+  const transcripts = { ...payload.transcripts };
+  if (v.transcript) {
+    transcripts[v.id] = { lang: v.transcript_lang || 'en', text: v.transcript, source: v.transcript_source || 'web' };
+    if (v.segments?.length) transcripts[v.id].segments = v.segments;
+  }
+  const comments = { ...payload.comments, [v.id]: v.comments || payload.comments?.[v.id] || [] };
+  delete v.transcript; delete v.segments; delete v.comments;
+  v.transcript_chars = transcripts[v.id]?.text?.length || 0;
+  const videos = payload.videos.map((x, k) => (k === i ? v : x));
+  const total_transcript_chars = Object.values(transcripts).reduce((n, t) => n + (t.text?.length || 0), 0);
+  return { ...payload, videos, transcripts, comments, meta: { ...payload.meta, total_transcript_chars } };
 }
 
 // Turn an array of video objects into the artifact's `data` payload shape.

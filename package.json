@@ -9,12 +9,14 @@
     "preview": "vite preview",
     "lint": "eslint src --ext js,jsx",
     "engine": "python engine/server.py",
-    "test:engine": "python -m pytest engine -q -p no:cacheprovider"
+    "test:engine": "python -m pytest engine -q -p no:cacheprovider",
+    "local": "node scripts/local-server.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "html-to-image": "^1.11.11"
+    "html-to-image": "^1.11.11",
+    "@vercel/blob": "^2.9.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",

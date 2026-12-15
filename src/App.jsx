@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Storage } from './lib/storage.js';
 import { useLibrary } from './hooks/useLibrary.js';
 import { useToast } from './components/Toast.jsx';
@@ -26,6 +26,9 @@ import AskPlaylistModal from './components/modal/AskPlaylistModal.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import EnrichmentPanel from './components/EnrichmentPanel.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
+import WatchPanel from './components/modal/WatchPanel.jsx';
+import { mergeVideoIntoPayload } from './lib/ingest.js';
+import { getWatchlist, checkWatchlist, freshCount, CHECK_EVERY_MS } from './lib/watchlist.js';
 import { useEnrichmentAgent } from './hooks/useEnrichmentAgent.js';
 
 // Nothing is preloaded: the app opens on the start screen, or on the item the
@@ -71,6 +74,9 @@ function AppShell() {
   const [notes, setNotes] = useState({});
   const [reports, setReports] = useState({});
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [watchOpen, setWatchOpen] = useState(false);
+  const [watchlist, setWatchlist] = useState([]);
+  const [bgJob, setBgJob] = useState(null); // playlist filling in behind the scenes
 
   const toast = useToast();
 
@@ -218,6 +224,76 @@ function AppShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ---- Progressive playlist import: the playlist opens at once, transcripts fill in after.
+  const bgRef = useRef(null);
+  const activeIdRef = useRef(null);
+  const activeDataRef = useRef(null);
+  useEffect(() => { activeIdRef.current = activeId; activeDataRef.current = activeData; }, [activeId, activeData]);
+  const background = useMemo(() => ({
+    start: async (meta, payload) => {
+      const id = await library.addToLibrary(meta, payload);
+      bgRef.current = { id, data: payload, n: 0 };
+      activeIdRef.current = id;
+      setActiveData(payload); setActiveId(id); setTab('videos'); Storage.set('library:last', id);
+      setBgJob({ id, title: meta.title, done: 0, total: payload.videos.length });
+      return id;
+    },
+    video: (id, i, v) => {
+      const bg = bgRef.current;
+      if (!bg || bg.id !== id) return;
+      bg.data = mergeVideoIntoPayload(bg.data, i, v);
+      if (activeIdRef.current === id) setActiveData(prev => (prev ? mergeVideoIntoPayload(prev, i, v) : prev));
+      bg.n++;
+      setBgJob(j => (j && j.id === id ? { ...j, done: j.done + 1 } : j));
+      if (bg.n % 5 === 0) {
+        const cur = activeIdRef.current === id && activeDataRef.current ? activeDataRef.current : bg.data;
+        library.updatePlaylist(id, cur);
+      }
+    },
+    finish: async (id, finalPayload, note) => {
+      const bg = bgRef.current;
+      const cur = (activeIdRef.current === id && activeDataRef.current) || bg?.data;
+      // Keep work the user did while it was loading (Whisper, polish, translations, skips).
+      const kept = Object.fromEntries(Object.entries(cur?.transcripts || {}).filter(([, t]) =>
+        t.source === 'whisper' || t.polished || t.skips || Object.keys(t.translations || {}).length));
+      const next = { ...finalPayload, transcripts: { ...finalPayload.transcripts, ...kept } };
+      await library.updatePlaylist(id, next);
+      if (activeIdRef.current === id) setActiveData(next);
+      bgRef.current = null;
+      setBgJob(null);
+      toast.push(note, { type: 'success' });
+    },
+    fail: (id, message) => {
+      const bg = bgRef.current;
+      if (bg?.id === id) library.updatePlaylist(id, (activeIdRef.current === id && activeDataRef.current) || bg.data);
+      bgRef.current = null;
+      setBgJob(null);
+      toast.push('Stopped reading transcripts: ' + String(message).slice(0, 120), { type: 'error', duration: 8000 });
+    },
+  }), [library, toast]);
+
+  // ---- Watchlist: check on open and every 30 minutes.
+  useEffect(() => {
+    let alive = true;
+    const run = async (first) => {
+      const list = await getWatchlist();
+      if (!list.length) { if (alive) setWatchlist([]); return; }
+      if (first && alive) setWatchlist(list);
+      try {
+        const r = await checkWatchlist();
+        if (!alive) return;
+        setWatchlist(r.list);
+        if (r.added && 'Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
+          new Notification('Playlist Scope', { body: `${r.added} new video${r.added > 1 ? 's' : ''} in your watchlist` });
+        }
+      } catch { /* offline: try again next time */ }
+    };
+    run(true);
+    const t = setInterval(() => run(false), CHECK_EVERY_MS);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  const newCount = freshCount(watchlist);
+
   const startFromUrl = useCallback((url) => {
     setAddUrl(url); setAutoAdd(true); setAddOpen(true);
   }, []);
@@ -308,6 +384,12 @@ function AppShell() {
                     title={engine.online ? `Local engine on${engine.health?.gpu ? ' · GPU ready' : ''}` : 'Local engine off — start Playlist Scope.cmd for free captions, downloads and Whisper'}>
                 <span className="engine-label">{engine.online ? (engine.health?.gpu ? 'Engine · GPU' : 'Engine on') : 'Engine off'}</span>
               </span>
+              {watchlist.length > 0 && (
+                <button className="btn-icon bell-btn" onClick={() => setWatchOpen(true)} title="Watchlist" aria-label={`Watchlist, ${newCount} new`}>
+                  <Icon name="bell" size={15} />
+                  {newCount > 0 && <span className="bell-badge num">{newCount > 99 ? '99+' : newCount}</span>}
+                </button>
+              )}
               <button className="btn-icon" onClick={() => setPaletteOpen(true)} title="Search everything (⌘K)" aria-label="Search">
                 <Icon name="search" size={15} />
               </button>
@@ -361,6 +443,15 @@ function AppShell() {
             )}
           </section>
         )}
+        {bgJob && (
+          <div className="card p-3 mb-4 bg-job" role="status">
+            <div className="flex justify-between text-xs mb-1 gap-3" style={{ color: 'var(--text-2)' }}>
+              <span className="truncate">Reading transcripts · {bgJob.title}</span>
+              <span className="num flex-shrink-0">{bgJob.done}/{bgJob.total}</span>
+            </div>
+            <div className="bar-track"><div className="bar-fill" style={{ width: `${(bgJob.done / Math.max(1, bgJob.total)) * 100}%` }} /></div>
+          </div>
+        )}
         {loadingActive && (
           <div className="text-center py-12">
             <div className="spinner spinner-lg mx-auto mb-3"></div>
@@ -368,7 +459,7 @@ function AppShell() {
           </div>
         )}
         {!loadingActive && tab === 'start' && (
-          <StartView library={library} onStart={startFromUrl} onOpen={switchTo} onGoTab={setTab} />
+          <StartView library={library} onStart={startFromUrl} onOpen={switchTo} onGoTab={setTab} onWatch={() => setWatchOpen(true)} />
         )}
         {!loadingActive && hasData && tab === 'briefing' && (
           <BriefingTab data={data} onOpenVideo={setOpenVideo} onAskPlaylist={() => setAskOpen(true)}
@@ -411,7 +502,10 @@ function AppShell() {
         library={library} activeId={activeId} onSwitchPlaylist={switchTo} />}
 
       {addOpen && <AddModal onClose={(id) => { setAddUrl(''); setAutoAdd(false); handleAddClose(id); }} initialUrl={addUrl} autoStart={autoAdd}
-        onAdd={(meta, payload) => library.addToLibrary(meta, payload)} />}
+        onAdd={(meta, payload) => library.addToLibrary(meta, payload)} background={bgJob ? null : background} />}
+
+      {watchOpen && <WatchPanel list={watchlist} setList={setWatchlist} toast={toast}
+        onClose={() => setWatchOpen(false)} onRead={(url) => { setWatchOpen(false); startFromUrl(url); }} />}
 
       {askOpen && <AskPlaylistModal data={data} onClose={() => setAskOpen(false)}
         onOpenVideo={(v) => { setOpenVideo(v); setAskOpen(false); }} />}

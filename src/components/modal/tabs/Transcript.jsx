@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../../Icon.jsx';
 import { LANG_LABELS, langKey, isRTL } from '../../../lib/i18n.js';
 import { highlightMatches } from '../../../lib/markdown.jsx';
-import { activeIndex, download, fmtTime, SOURCE_LABELS, toSRT, toVTT, transcriptText } from '../../../lib/transcript.js';
+import { activeIndex, download, fmtTime, parseTime, SOURCE_LABELS, timestampedText, toSRT, toVTT, transcriptText } from '../../../lib/transcript.js';
 import {
   useEngine, startTranscription, transcribeJob, cancelTranscription, polishLines, translateLines,
 } from '../../../lib/engine.js';
+import { callClaude, parseJsonLoose } from '../../../lib/api.js';
+import { fetchFree, captionLang, setCaptionLang } from '../../../lib/ingest.js';
+import { Storage } from '../../../lib/storage.js';
 import { slugify } from '../../../lib/format.js';
 
 const LANGS = [
@@ -18,48 +21,88 @@ const TRANSLATE_TO = [
   { id: 'en', label: 'English' }, { id: 'ar', label: 'العربية' }, { id: 'fr', label: 'Français' },
   { id: 'es', label: 'Español' }, { id: 'de', label: 'Deutsch' }, { id: 'pt', label: 'Português' },
 ];
+const SKIP_LABEL = { intro: 'Intro', sponsor: 'Ad', outro: 'Outro', other: 'Off-topic' };
 const BATCH = 60;
+const noteKey = (s) => Number(s.start || 0).toFixed(1);
+const langName = (code) => LANG_LABELS[langKey(code)]?.label || TRANSLATE_TO.find(l => l.id === code)?.label || code;
 
 export default function TranscriptTab({
   video, transcriptObj, onUpdate, currentTime, onSeek, toast,
-  ttsAvail, ttsStatus, playTTS, stopTTS, legacyTranslate,
+  ttsAvail, ttsStatus, playTTS, stopTTS, legacyTranslate, skipOn, setSkipOn,
 }) {
   const engine = useEngine();
   const [query, setQuery] = useState('');
   const [follow, setFollow] = useState(true);
   const [view, setView] = useState('original'); // original | <lang code>
-  const [job, setJob] = useState(null);        // whisper job snapshot
+  const [both, setBoth] = useState(false);      // original + translation, line by line
+  const [job, setJob] = useState(null);         // whisper job snapshot
   const [wLang, setWLang] = useState('auto');
   const [busy, setBusy] = useState(null);       // {kind, done, total}
+  const [stamps, setStamps] = useState(() => { try { return localStorage.getItem('ps:stampCopy') === '1'; } catch { return false; } });
+  const [langPanel, setLangPanel] = useState(null); // {loading, tracks, blocked, error}
+  const [defLang, setDefLang] = useState(captionLang());
+  const [notes, setNotes] = useState({});
+  const [editing, setEditing] = useState(null);  // note key being edited
+  const [draft, setDraft] = useState('');
+  const [shareUrl, setShareUrl] = useState('');
   const listRef = useRef(null);
   const lastActive = useRef(-1);
 
+  const isYT = /^[A-Za-z0-9_-]{11}$/.test(video.id || '');
+  const base = transcriptObj?.segments || [];
   const translations = transcriptObj?.translations || {};
-  const segments = view === 'original' ? (transcriptObj?.segments || []) : (translations[view] || []);
+  // Translations made line by line keep the same number of lines: they can sit side by side.
+  const pairLangs = Object.keys(translations).filter(l => base.length > 1 && translations[l]?.length === base.length);
+  const pairLang = pairLangs.includes(view) ? view : pairLangs[0];
+  const showBoth = both && !!pairLang;
+  const segments = showBoth || view === 'original' ? base : (translations[view] || []);
+  const second = showBoth ? translations[pairLang] : null;
   const hasSegments = segments.length > 0;
-  const lang = view === 'original' ? (transcriptObj?.lang || video.content_lang || 'en') : view;
-  const rtl = isRTL(lang);
+  const lang = showBoth || view === 'original' ? (transcriptObj?.lang || video.content_lang || 'en') : view;
+  const rtl = isRTL(lang) && !showBoth;
   const source = SOURCE_LABELS[transcriptObj?.source] || null;
+  const skips = transcriptObj?.skips || [];
+  const inSkip = (t) => skips.some(r => t >= r.start && t < r.end);
+  const hiding = skipOn && skips.length > 0;
 
   const active = hasSegments ? activeIndex(segments, currentTime || 0) : -1;
 
-  // Keep the playing line in view.
+  // Line notes, saved per video on this device.
   useEffect(() => {
-    if (!follow || active < 0 || active === lastActive.current || query) return;
+    let alive = true;
+    setNotes({}); setEditing(null); setShareUrl(''); setLangPanel(null);
+    Storage.get(`linenotes:${video.id}`).then(n => { if (alive && n && typeof n === 'object') setNotes(n); });
+    return () => { alive = false; };
+  }, [video.id]);
+  const saveNote = (key, text) => {
+    const next = { ...notes };
+    if (text.trim()) next[key] = text.trim(); else delete next[key];
+    setNotes(next);
+    Storage.set(`linenotes:${video.id}`, next);
+    setEditing(null);
+  };
+
+  // Keep the playing line in view. On phones the list does not scroll by
+  // itself (the window does), so scroll the line into view instead.
+  useEffect(() => {
+    if (!follow || active < 0 || active === lastActive.current || query || editing) return;
     lastActive.current = active;
-    const el = listRef.current?.querySelector(`[data-i="${active}"]`);
-    if (el && listRef.current) {
-      const box = listRef.current;
+    const box = listRef.current;
+    const el = box?.querySelector(`[data-i="${active}"]`);
+    if (!el || !box) return;
+    if (box.scrollHeight > box.clientHeight + 4) {
       const top = el.offsetTop - box.offsetTop - box.clientHeight / 3;
       box.scrollTo({ top, behavior: 'smooth' });
+    } else {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
-  }, [active, follow, query]);
+  }, [active, follow, query, editing]);
 
   const matches = useMemo(() => {
     if (!query.trim() || !hasSegments) return null;
     const q = query.trim().toLowerCase();
-    return new Set(segments.map((s, i) => (s.text.toLowerCase().includes(q) ? i : -1)).filter(i => i >= 0));
-  }, [query, segments, hasSegments]);
+    return new Set(segments.map((s, i) => (s.text.toLowerCase().includes(q) || second?.[i]?.text?.toLowerCase().includes(q) ? i : -1)).filter(i => i >= 0));
+  }, [query, segments, second, hasSegments]);
 
   // ---------------------------------------------------------------- Whisper
   const runWhisper = async () => {
@@ -91,7 +134,6 @@ export default function TranscriptTab({
 
   // ---------------------------------------------------------------- AI polish / translate (batched, timestamps kept)
   const runBatched = async (kind, target) => {
-    const base = transcriptObj.segments;
     const out = [];
     let changed = 0;
     setBusy({ kind, done: 0, total: base.length });
@@ -110,7 +152,7 @@ export default function TranscriptTab({
       } else {
         onUpdate({ ...transcriptObj, translations: { ...translations, [target]: out } });
         setView(target);
-        toast.push(`Translated to ${TRANSLATE_TO.find(l => l.id === target)?.label || target}`, { type: 'success' });
+        toast.push(`Translated to ${langName(target)}`, { type: 'success' });
       }
     } catch (e) {
       toast.push(`${kind === 'polish' ? 'Polish' : 'Translation'} stopped: ${e.message.slice(0, 120)}`, { type: 'error', duration: 8000 });
@@ -121,27 +163,128 @@ export default function TranscriptTab({
   const onTranslate = (target) => {
     if (!target) return;
     if (translations[target]) { setView(target); return; }
-    if (engine.online && transcriptObj?.segments?.length) runBatched('translate', target);
+    if (engine.online && base.length) runBatched('translate', target);
     else legacyTranslate?.(target);
   };
 
-  // ---------------------------------------------------------------- export
-  const base = `${video.index || 1}_${slugify(video.title) || video.id}_${lang}`;
-  const plain = hasSegments ? segments.map(s => s.text).join('\n') : transcriptText(transcriptObj);
+  // ---------------------------------------------------------------- intro / ad / outro finder
+  const findSkips = async () => {
+    setBusy({ kind: 'skips', done: 0, total: 1 });
+    try {
+      const raw = await callClaude({
+        prompt: `Find the parts of this video transcript that are NOT the main content:
+- "intro": greeting, channel intro, "subscribe" requests at the start, a preview of what comes later
+- "sponsor": sponsor or ad reads, product promotion, "this video is sponsored by"
+- "outro": goodbye, "like and subscribe", end-screen talk, plugs at the end
+
+Each line starts with an [m:ss] marker. "start" is the marker where the part begins. "end" is the marker where the main content starts again.
+Only mark parts you are sure about. A short greeting under 10 seconds does not count.
+
+Return ONLY a JSON array: [{"start": "m:ss", "end": "m:ss", "kind": "intro|sponsor|outro", "label": "a few words"}]. Return [] if there are none.
+
+Transcript:
+${timestampedText(base, 10, 90000)}`,
+        maxTokens: 800,
+      });
+      const found = (parseJsonLoose(raw, 'array') || [])
+        .map(r => ({ start: parseTime(r.start), end: parseTime(r.end), kind: SKIP_LABEL[r.kind] ? r.kind : 'other', label: String(r.label || '').slice(0, 60) }))
+        .filter(r => r.start != null && r.end != null && r.end > r.start);
+      onUpdate({ ...transcriptObj, skips: found });
+      if (found.length) { setSkipOn(true); toast.push(`Found ${found.length} part${found.length > 1 ? 's' : ''} to skip`, { type: 'success' }); }
+      else toast.push('No intro, ad or outro found', { type: 'info' });
+    } catch (e) {
+      toast.push('Could not check: ' + e.message.slice(0, 120), { type: 'error' });
+    }
+    setBusy(null);
+  };
+
+  // ---------------------------------------------------------------- caption languages (free reader)
+  const openLanguages = async () => {
+    if (langPanel) { setLangPanel(null); return; }
+    setLangPanel({ loading: true, tracks: [] });
+    try {
+      const d = await fetchFree({ videoId: video.id });
+      setLangPanel({ loading: false, tracks: d.tracks || [], blocked: !d.tracks?.length && (d.blocked || d._partial) });
+    } catch (e) {
+      setLangPanel({ loading: false, tracks: [], error: e.message });
+    }
+  };
+  const getTrack = async (t) => {
+    const d = await fetchFree({ videoId: video.id, lang: t.lang, kind: t.kind });
+    if (!d?.segments?.length) throw new Error('YouTube did not send this caption file. Try again.');
+    return d;
+  };
+  const applyTrack = async (t) => {
+    try {
+      const d = await getTrack(t);
+      onUpdate({ lang: d.transcript_lang || t.lang, text: d.transcript, segments: d.segments, source: d.transcript_source, translations: {} });
+      setView('original'); setBoth(false);
+      toast.push(`Now showing: ${t.name}`, { type: 'success' });
+    } catch (e) { toast.push(e.message, { type: 'error' }); }
+  };
+  const downloadTrack = async (t, fmt) => {
+    try {
+      const d = await getTrack(t);
+      const name = `${slugify(video.title) || video.id}_${t.lang}${t.kind === 'auto' ? '-auto' : ''}`;
+      if (fmt === 'srt') download(`${name}.srt`, toSRT(d.segments));
+      else if (fmt === 'vtt') download(`${name}.vtt`, toVTT(d.segments), 'text/vtt');
+      else download(`${name}.txt`, d.segments.map(s => s.text).join('\n'));
+    } catch (e) { toast.push(e.message, { type: 'error' }); }
+  };
+  const pickDefault = (l) => {
+    setDefLang(l); setCaptionLang(l);
+    toast.push(l ? `New videos will use ${langName(l)} captions when they have them` : 'New videos will use their own language', { type: 'success' });
+  };
+
+  // ---------------------------------------------------------------- export (respects "hide skipped parts" and the times switch)
+  const keep = (s) => !(hiding && inSkip(s.start));
+  const visible = hasSegments ? segments.filter(keep) : [];
+  const fileBase = `${video.index || 1}_${slugify(video.title) || video.id}_${lang}`;
+  const plain = hasSegments
+    ? visible.map(s => (stamps ? `[${fmtTime(s.start)}] ${s.text}` : s.text)).join('\n')
+    : transcriptText(transcriptObj);
+  const bilingual = () => base.map((s, i) => ({ ...s, text: `${s.text}\n${second?.[i]?.text || ''}`.trim() })).filter(keep);
   const exportAs = (fmt) => {
-    if (fmt === 'srt') download(`${base}.srt`, toSRT(segments));
-    else if (fmt === 'vtt') download(`${base}.vtt`, toVTT(segments), 'text/vtt');
-    else if (fmt === 'md') download(`${base}.md`, `# ${video.title}\n\n${video.url}\n\n` + (hasSegments ? segments.map(s => `**[${fmtTime(s.start)}]** ${s.text}`).join('\n\n') : plain), 'text/markdown');
-    else download(`${base}.txt`, plain);
+    if (fmt === 'srt') download(`${fileBase}.srt`, toSRT(visible));
+    else if (fmt === 'srt2') download(`${fileBase}+${pairLang}.srt`, toSRT(bilingual()));
+    else if (fmt === 'vtt') download(`${fileBase}.vtt`, toVTT(visible), 'text/vtt');
+    else if (fmt === 'md') download(`${fileBase}.md`, `# ${video.title}\n\n${video.url}\n\n` + (hasSegments ? visible.map(s => `**[${fmtTime(s.start)}]** ${s.text}`).join('\n\n') : plain), 'text/markdown');
+    else download(`${fileBase}.txt`, plain);
+  };
+  const toggleStamps = () => {
+    setStamps(v => { try { localStorage.setItem('ps:stampCopy', v ? '0' : '1'); } catch { /* private mode */ } return !v; });
+  };
+
+  // ---------------------------------------------------------------- share page
+  const share = async () => {
+    setBusy({ kind: 'share', done: 0, total: 1 });
+    try {
+      const r = await fetch('/api/share', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          video: { id: video.id, title: video.title, uploader: video.uploader, url: video.url, duration_hms: video.duration_hms },
+          transcript: { lang, source: transcriptObj?.source, segments: hasSegments ? visible : [], text: hasSegments ? '' : plain },
+        }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.url) throw new Error(j.error || `Share failed (${r.status})`);
+      setShareUrl(j.url);
+      try { await navigator.clipboard.writeText(j.url); toast.push('Link copied', { type: 'success' }); } catch { /* shown below */ }
+    } catch (e) {
+      toast.push(e.message.slice(0, 140), { type: 'error' });
+    }
+    setBusy(null);
   };
 
   const whisperRunning = job && ['queued', 'running'].includes(job.status);
+  const busyLabel = { polish: 'Polishing with AI…', translate: 'Translating line by line…', skips: 'Looking for the intro, ads and outro…', share: 'Making the share page…' };
 
-  if (!transcriptObj && !engine.online) {
+  if (!transcriptObj && !engine.online && !isYT) {
     return (
       <div className="empty-state">
         <div className="display text-2xl">No transcript</div>
-        <p>Start the local engine to read captions or transcribe this video with Whisper.</p>
+        <p>Start the local engine to transcribe this file with Whisper.</p>
       </div>
     );
   }
@@ -153,14 +296,19 @@ export default function TranscriptTab({
         <div className="text-xs flex items-center gap-2 flex-wrap" style={{ color: 'var(--text-2)' }}>
           {source && <span className={`chip chip-${source.tone}`}>{source.label}</span>}
           {transcriptObj?.polished && <span className="chip chip-success">AI-polished</span>}
-          {transcriptObj && <span>{LANG_LABELS[langKey(transcriptObj.lang)]?.label || transcriptObj.lang}</span>}
-          {hasSegments && <span>· <span className="num">{transcriptObj.segments.length}</span> lines</span>}
+          {transcriptObj && <span>{langName(transcriptObj.lang)}</span>}
+          {base.length > 0 && <span>· <span className="num">{base.length}</span> lines</span>}
           {transcriptObj?.source === 'youtube_auto' && (
             <span style={{ color: 'var(--accent-bright)' }}>Auto-captions miss words — Whisper is much more accurate.</span>
           )}
         </div>
-        {engine.online && (
-          <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          {isYT && (
+            <button className={`btn-ghost text-xs ${langPanel ? 'active' : ''}`} onClick={openLanguages} title="Every caption language this video has">
+              <Icon name="languages" size={12} /> Languages
+            </button>
+          )}
+          {engine.online && <>
             <select className="input-base text-xs" value={wLang} onChange={e => setWLang(e.target.value)}
                     disabled={whisperRunning} style={{ width: 'auto', padding: '0.3rem 0.6rem' }} title="Spoken language">
               {LANGS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
@@ -172,8 +320,8 @@ export default function TranscriptTab({
                 <Icon name="mic" size={12} /> {transcriptObj?.source === 'whisper' ? 'Re-transcribe' : 'Transcribe with Whisper'}
               </button>
             )}
-          </div>
-        )}
+          </>}
+        </div>
         {whisperRunning && (
           <div className="w-full">
             <div className="flex justify-between text-xs mb-1" style={{ color: 'var(--text-2)' }}>
@@ -185,42 +333,99 @@ export default function TranscriptTab({
         )}
       </div>
 
+      {/* Caption languages */}
+      {langPanel && (
+        <div className="card p-4 mb-3 lang-panel">
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+            <div className="text-sm font-medium" style={{ color: 'var(--text-0)' }}>Caption languages</div>
+            <label className="text-xs flex items-center gap-2" style={{ color: 'var(--text-2)' }}>
+              Always use
+              <select className="input-base text-xs" value={defLang} onChange={e => pickDefault(e.target.value)} style={{ width: 'auto', padding: '0.25rem 0.5rem' }}>
+                <option value="">The video's own language</option>
+                {[...new Set(['en', 'ar', 'fr', ...langPanel.tracks.map(t => t.lang.split('-')[0])])].map(l => <option key={l} value={l}>{langName(l)}</option>)}
+              </select>
+            </label>
+          </div>
+          {langPanel.loading && <div className="text-xs" style={{ color: 'var(--text-2)' }}><span className="spinner" /> Asking YouTube…</div>}
+          {!langPanel.loading && langPanel.tracks.length === 0 && (
+            <p className="text-xs" style={{ color: 'var(--text-2)' }}>
+              {langPanel.error ? `Could not ask YouTube: ${langPanel.error}` : langPanel.blocked
+                ? 'YouTube does not let the website server read caption lists. Run the app on your PC (npm run local) to see every language.'
+                : 'This video has no captions on YouTube.'}
+            </p>
+          )}
+          {langPanel.tracks.map(t => (
+            <div key={`${t.lang}-${t.kind}`} className="lang-row">
+              <span className="text-sm flex-1 min-w-0 truncate" style={{ color: 'var(--text-1)' }}>{t.name}</span>
+              <span className={`chip ${t.kind === 'auto' ? 'chip-warn' : 'chip-success'}`}>{t.kind === 'auto' ? 'auto' : 'human'}</span>
+              <button className="btn-ghost text-xs" onClick={() => applyTrack(t)}>Use</button>
+              <button className="btn-ghost text-xs" onClick={() => downloadTrack(t, 'srt')}>.srt</button>
+              <button className="btn-ghost text-xs" onClick={() => downloadTrack(t, 'vtt')}>.vtt</button>
+              <button className="btn-ghost text-xs" onClick={() => downloadTrack(t, 'txt')}>.txt</button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {!transcriptObj ? (
         <div className="empty-state">
           <div className="display text-2xl">No transcript yet</div>
-          <p>Press <strong>Transcribe with Whisper</strong>. A 10-minute video takes about 30 seconds on your GPU.</p>
+          <p>{engine.online
+            ? <>Press <strong>Transcribe with Whisper</strong>. A 10-minute video takes about 30 seconds on your GPU.</>
+            : <>Press <strong>Languages</strong> to pick a caption track, or start the local engine to transcribe it with Whisper.</>}</p>
         </div>
       ) : (
         <>
-          {/* Toolbar */}
-          <div className="flex items-center gap-2 mb-3 flex-wrap">
-            <div className="relative flex-1 min-w-[180px]">
+          {/* Search + follow */}
+          <div className="flex items-center gap-2 mb-2">
+            <div className="relative flex-1 min-w-0">
               <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search in transcript…"
                      className="input-base text-sm" style={{ paddingLeft: 30 }} />
               <span style={{ position: 'absolute', left: 9, top: 9, color: 'var(--text-3)' }}><Icon name="search" size={13} /></span>
               {matches && <span className="num text-xs" style={{ position: 'absolute', right: 10, top: 9, color: 'var(--text-2)' }}>{matches.size}</span>}
             </div>
-            {Object.keys(translations).length > 0 && (
-              <select className="input-base text-xs" value={view} onChange={e => setView(e.target.value)} style={{ width: 'auto', padding: '0.3rem 0.6rem' }}>
-                <option value="original">Original</option>
-                {Object.keys(translations).map(l => <option key={l} value={l}>{TRANSLATE_TO.find(x => x.id === l)?.label || l}</option>)}
-              </select>
+            {hasSegments && (
+              <button className={`btn-ghost text-xs flex-shrink-0 ${follow ? 'active' : ''}`} onClick={() => setFollow(f => !f)}
+                      title="Scroll with the video">
+                <Icon name="target" size={12} /> {follow ? 'Following' : 'Follow'}
+              </button>
             )}
-            <select className="input-base text-xs" value="" disabled={!!busy || whisperRunning}
+          </div>
+
+          {/* Tools */}
+          <div className="flex items-center gap-2 mb-3 flex-wrap">
+            <select className="input-base text-xs" value="" disabled={!!busy || whisperRunning} aria-label="Translate"
                     onChange={e => onTranslate(e.target.value)} style={{ width: 'auto', padding: '0.3rem 0.6rem' }}>
               <option value="">Translate…</option>
               {TRANSLATE_TO.filter(l => l.id !== langKey(transcriptObj.lang)).map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
-            {engine.online && hasSegments && view === 'original' && (
-              <button className="btn-ghost text-xs" onClick={() => runBatched('polish')} disabled={!!busy || whisperRunning}
-                      title="Fix spelling, punctuation and misheard words. Timestamps stay the same.">
-                <Icon name="sparkles" size={12} /> Polish with AI
+            {Object.keys(translations).length > 0 && (
+              <select className="input-base text-xs" value={view} onChange={e => setView(e.target.value)} aria-label="Language shown"
+                      style={{ width: 'auto', padding: '0.3rem 0.6rem' }}>
+                <option value="original">Original</option>
+                {Object.keys(translations).map(l => <option key={l} value={l}>{langName(l)}</option>)}
+              </select>
+            )}
+            {pairLangs.length > 0 && (
+              <button className={`btn-ghost text-xs ${showBoth ? 'active' : ''}`} onClick={() => setBoth(b => !b)}
+                      title="Show the original and the translation line by line">
+                <Icon name="languages" size={12} /> Both languages
               </button>
             )}
-            {hasSegments && (
-              <button className={`btn-ghost text-xs ${follow ? 'active' : ''}`} onClick={() => setFollow(f => !f)}
-                      title="Scroll with the video">
-                <Icon name="target" size={12} /> {follow ? 'Following' : 'Follow'}
+            {base.length > 0 && (skips.length === 0 ? (
+              <button className="btn-ghost text-xs" onClick={findSkips} disabled={!!busy} title="Find the intro, sponsor reads and outro with AI">
+                <Icon name="skip" size={12} /> Skip intro & ads
+              </button>
+            ) : (
+              <button className={`btn-ghost text-xs ${skipOn ? 'active' : ''}`} onClick={() => setSkipOn(v => !v)}
+                      title={skips.map(r => `${SKIP_LABEL[r.kind]} ${fmtTime(r.start)}–${fmtTime(r.end)}`).join(', ')}>
+                <Icon name="skip" size={12} /> {skipOn ? `Skipping ${skips.length}` : `Skip ${skips.length} part${skips.length > 1 ? 's' : ''}`}
+              </button>
+            ))}
+            {engine.online && base.length > 0 && view === 'original' && !showBoth && (
+              <button className="btn-ghost text-xs" onClick={() => runBatched('polish')} disabled={!!busy || whisperRunning}
+                      title="Fix spelling, punctuation and misheard words. Timestamps stay the same.">
+                <Icon name="sparkles" size={12} /> Polish
               </button>
             )}
             {ttsAvail && (
@@ -228,25 +433,43 @@ export default function TranscriptTab({
                 <Icon name={ttsStatus === 'speaking' ? 'pause' : 'play'} size={12} /> {ttsStatus === 'speaking' ? 'Pause' : ttsStatus === 'paused' ? 'Resume' : 'Listen'}
               </button>
             )}
-            {ttsAvail && ttsStatus !== 'idle' && <button className="btn-ghost text-xs" onClick={stopTTS}><Icon name="x" size={12} /></button>}
+            {ttsAvail && ttsStatus !== 'idle' && <button className="btn-ghost text-xs" onClick={stopTTS} aria-label="Stop reading"><Icon name="x" size={12} /></button>}
+            <button className="btn-ghost text-xs" onClick={share} disabled={!!busy} title="Make a public page with this transcript">
+              <Icon name="share" size={12} /> Share
+            </button>
             <button className="btn-ghost text-xs" onClick={() => { navigator.clipboard.writeText(plain); toast.push('Copied', { type: 'success' }); }}>
               <Icon name="copy" size={12} /> Copy
             </button>
-            <div className="export-group">
-              {hasSegments && <button className="btn-ghost text-xs" onClick={() => exportAs('srt')}>.srt</button>}
-              {hasSegments && <button className="btn-ghost text-xs" onClick={() => exportAs('vtt')}>.vtt</button>}
-              <button className="btn-ghost text-xs" onClick={() => exportAs('txt')}>.txt</button>
-              <button className="btn-ghost text-xs" onClick={() => exportAs('md')}>.md</button>
-            </div>
+            <details className="menu">
+              <summary className="btn-ghost text-xs"><Icon name="download" size={12} /> Export</summary>
+              <div className="menu-list">
+                <label className="menu-check">
+                  <input type="checkbox" checked={stamps} onChange={toggleStamps} /> Times in Copy and .txt
+                </label>
+                {hasSegments && <button onClick={() => exportAs('srt')}>Subtitles · .srt</button>}
+                {hasSegments && <button onClick={() => exportAs('vtt')}>Subtitles · .vtt</button>}
+                {showBoth && <button onClick={() => exportAs('srt2')}>2-language subtitles · .srt</button>}
+                <button onClick={() => exportAs('txt')}>Text · .txt</button>
+                <button onClick={() => exportAs('md')}>Markdown · .md</button>
+                {hiding && <div className="menu-note">Skipped parts are left out.</div>}
+              </div>
+            </details>
           </div>
+
+          {shareUrl && (
+            <div className="card p-3 mb-3 text-xs flex items-center gap-2 flex-wrap" style={{ color: 'var(--text-2)' }}>
+              <Icon name="share" size={12} /> Public page:
+              <a href={shareUrl} target="_blank" rel="noopener noreferrer" className="hover:underline break-all" style={{ color: 'var(--accent-bright)' }}>{shareUrl}</a>
+            </div>
+          )}
 
           {busy && (
             <div className="mb-3">
               <div className="flex justify-between text-xs mb-1" style={{ color: 'var(--text-2)' }}>
-                <span>{busy.kind === 'polish' ? 'Polishing with AI…' : 'Translating line by line…'}</span>
-                <span className="num">{busy.done}/{busy.total}</span>
+                <span>{busyLabel[busy.kind]}</span>
+                {busy.total > 1 && <span className="num">{busy.done}/{busy.total}</span>}
               </div>
-              <div className="bar-track"><div className="bar-fill" style={{ width: `${(busy.done / Math.max(1, busy.total)) * 100}%` }} /></div>
+              <div className="bar-track"><div className={`bar-fill ${busy.total <= 1 ? 'bar-indeterminate' : ''}`} style={{ width: busy.total > 1 ? `${(busy.done / Math.max(1, busy.total)) * 100}%` : '35%' }} /></div>
             </div>
           )}
 
@@ -254,10 +477,45 @@ export default function TranscriptTab({
             <div ref={listRef} className={`card transcript-list ${rtl ? 'rtl-content' : ''}`}>
               {segments.map((s, i) => {
                 if (matches && !matches.has(i)) return null;
+                const skipped = skips.length > 0 && inSkip(s.start);
+                if (skipped && skipOn && !query) {
+                  // One marker for each skipped part, at its first line.
+                  const r = skips.find(x => s.start >= x.start && s.start < x.end);
+                  const first = i === 0 || !(segments[i - 1].start >= r.start && segments[i - 1].start < r.end);
+                  return first ? (
+                    <button key={i} data-i={i} className="tline-skip" onClick={() => setSkipOn(false)} title="Show these lines">
+                      <Icon name="skip" size={11} /> {SKIP_LABEL[r.kind]} skipped · {fmtTime(r.start)}–{fmtTime(r.end)}{r.label ? ` · ${r.label}` : ''}
+                    </button>
+                  ) : null;
+                }
+                const k = noteKey(s);
                 return (
-                  <div key={i} data-i={i} className={`tline ${i === active ? 'tline-active' : ''}`} onClick={() => onSeek(s.start)}>
-                    <button className="tline-time num" onClick={(e) => { e.stopPropagation(); onSeek(s.start); }}>{fmtTime(s.start)}</button>
-                    <span className="tline-text">{query ? highlightMatches(s.text, query.trim()) : s.text}</span>
+                  <div key={i} data-i={i} className={`tline-wrap ${skipped ? 'tline-dim' : ''}`}>
+                    <div className={`tline ${i === active ? 'tline-active' : ''}`} onClick={() => onSeek(s.start)}>
+                      <button className="tline-time num" onClick={(e) => { e.stopPropagation(); onSeek(s.start); }}>{fmtTime(s.start)}</button>
+                      <span className="tline-body">
+                        <span className="tline-text" dir={showBoth ? 'auto' : undefined}>{query ? highlightMatches(s.text, query.trim()) : s.text}</span>
+                        {second && <span className="tline-sub" dir="auto">{query ? highlightMatches(second[i]?.text || '', query.trim()) : second[i]?.text}</span>}
+                      </span>
+                      <button className={`tline-note-btn ${notes[k] ? 'has' : ''}`} aria-label="Add a note to this line" title="Note"
+                              onClick={(e) => { e.stopPropagation(); setEditing(k); setDraft(notes[k] || ''); }}>
+                        <Icon name="edit" size={12} />
+                      </button>
+                    </div>
+                    {editing === k ? (
+                      <div className="tline-note-edit" onClick={e => e.stopPropagation()}>
+                        <textarea className="input-base text-sm" rows={2} autoFocus value={draft} dir="auto"
+                                  onChange={e => setDraft(e.target.value)} placeholder="Your note on this line…"
+                                  onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveNote(k, draft); if (e.key === 'Escape') setEditing(null); }} />
+                        <div className="flex gap-2 mt-1">
+                          <button className="btn-primary text-xs" onClick={() => saveNote(k, draft)}>Save</button>
+                          {notes[k] && <button className="btn-ghost text-xs" onClick={() => saveNote(k, '')}>Delete</button>}
+                          <button className="btn-ghost text-xs" onClick={() => setEditing(null)}>Cancel</button>
+                        </div>
+                      </div>
+                    ) : notes[k] ? (
+                      <div className="tline-note" dir="auto" onClick={() => { setEditing(k); setDraft(notes[k]); }}>{notes[k]}</div>
+                    ) : null}
                   </div>
                 );
               })}

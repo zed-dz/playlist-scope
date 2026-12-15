@@ -90,6 +90,23 @@ docker run -d --restart unless-stopped -p 8775:8775 -v ps-data:/data \
 
 ---
 
+## Reading tools (added 2026-12-15)
+
+- **Pinned video on phones.** The player stays at the top while you scroll the transcript. Tap a line to jump there.
+- **Both languages.** After you translate, show the original and the translation line by line. Export a 2-language `.srt`.
+- **Caption languages.** *Languages* lists every caption track (human or auto) with `.srt`, `.vtt` and `.txt` for each, and sets a default language for new videos. YouTube blocks this from the hosted server, so it works on your PC (`npm run local`) or with the engine.
+- **Fast playlists.** A playlist opens as soon as its list is read; transcripts fill in behind a progress bar.
+- **Templates.** Reports: Cornell notes, quiz, outline, timeline, FAQ. Ask: more starter chips.
+- **Line notes.** Write a note on any line. *Study* turns your notes into cards.
+- **Skip intro and ads.** AI marks the intro, sponsor reads and outro. The player jumps over them and exports leave them out. A switch puts times in Copy and `.txt`.
+- **Watchlist.** Follow a playlist or channel (`@handle` works). The app checks every 30 minutes while open and shows a badge.
+- **Share pages.** *Share* saves the transcript to Vercel Blob and gives a public `/v/<id>` page.
+- **MCP server.** `/api/mcp` (Bearer `PS_MCP_TOKEN`): `get_transcript`, `list_playlist_videos`, `get_shared`.
+  `claude mcp add --transport http playlist-scope https://playlist-scope.vercel.app/api/mcp --header "Authorization: Bearer <token>"`
+- **Bot guard.** `/api/youtube`, `/api/transcript`, `/api/claude` and `/api/share` answer only the app's own pages, with a per-IP limit.
+
+Run everything on your PC (free captions from a home connection): `npm run build && npm run local` → http://localhost:4180
+
 ## How AI features work
 
 The app uses a **two-source architecture** to fetch video data:

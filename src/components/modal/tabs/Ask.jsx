@@ -18,6 +18,10 @@ const QUICK = {
     ['Quiz me', 'Quiz me with 5 multiple-choice questions on this video. Put the answers (with timestamps) at the end.'],
     ['Action steps', 'What concrete steps does the video tell me to take? Numbered list with timestamps.'],
     ['Fact check', 'Which claims in this video are doubtful, one-sided or need a source? Be specific, cite timestamps.'],
+    ['Cornell notes', 'Make Cornell notes of this video: a table with a Cue column (question) and a Notes column (answer with timestamp), then a 4-sentence summary.'],
+    ['Outline', 'Give me a numbered outline of this video in the order it is taught, with the timestamp of each main section.'],
+    ['Key terms', 'List the key terms used in this video. For each: a one-line definition as the video uses it, and the timestamp where it comes up.'],
+    ['Other side', 'What would a well-informed critic say against the main points of this video? Give the strongest counter-arguments, each tied to the timestamp of the point it answers.'],
   ],
   ar: [
     ['ملخص', 'لخّص هذا الفيديو في 5 نقاط واضحة، مع الوقت لكل نقطة.'],
@@ -25,6 +29,9 @@ const QUICK = {
     ['اشرح ببساطة', 'اشرح الفكرة الرئيسية لهذا الفيديو كأنني طفل عمره 12 سنة.'],
     ['اختبرني', 'اختبرني بخمسة أسئلة اختيار من متعدد عن هذا الفيديو، وضع الأجوبة مع الأوقات في النهاية.'],
     ['خطوات عملية', 'ما الخطوات العملية التي يطلبها الفيديو؟ قائمة مرقمة مع الأوقات.'],
+    ['ملاحظات كورنيل', 'اكتب ملاحظات كورنيل لهذا الفيديو: جدول فيه عمود للسؤال وعمود للجواب مع الوقت، ثم ملخص في أربع جمل.'],
+    ['مخطط', 'أعطني مخططا مرقما لهذا الفيديو بترتيب عرضه، مع وقت كل قسم رئيسي.'],
+    ['المصطلحات', 'اذكر المصطلحات المهمة في هذا الفيديو، مع تعريف قصير لكل مصطلح كما ورد، ووقت وروده.'],
   ],
   fr: [
     ['Résumé', 'Résume cette vidéo en 5 points clairs, chacun avec son horodatage.'],
@@ -32,6 +39,9 @@ const QUICK = {
     ['Explique simplement', 'Explique l\'idée principale de cette vidéo comme si j\'avais 12 ans.'],
     ['Quiz', 'Pose-moi 5 questions à choix multiples sur cette vidéo. Mets les réponses (avec horodatages) à la fin.'],
     ['Étapes', 'Quelles étapes concrètes la vidéo me demande-t-elle de suivre ? Liste numérotée avec horodatages.'],
+    ['Notes Cornell', 'Fais des notes Cornell de cette vidéo : un tableau avec une colonne Indice (question) et une colonne Notes (réponse avec horodatage), puis un résumé en 4 phrases.'],
+    ['Plan', 'Donne-moi un plan numéroté de la vidéo dans l\'ordre où elle est présentée, avec l\'horodatage de chaque section.'],
+    ['Termes clés', 'Liste les termes clés de la vidéo, avec une définition courte comme la vidéo l\'emploie, et l\'horodatage.'],
   ],
 };
 

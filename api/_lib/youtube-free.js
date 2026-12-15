@@ -57,12 +57,20 @@ function decodeEntities(s) {
 
 // Pick the best track: a human-made track in the video's own language, then
 // the auto (asr) track, then anything. Never a machine translation.
-function pickTrack(tracks, wantLang) {
+function pickTrack(tracks, wantLang, wantKind, spokenLang) {
   if (!tracks?.length) return null;
   const lc = (t) => (t.languageCode || '').toLowerCase();
-  const asr = tracks.find(t => t.kind === 'asr');
-  const spoken = (wantLang || (asr && lc(asr)) || '').split('-')[0];
-  const manualSame = spoken && tracks.find(t => t.kind !== 'asr' && lc(t).split('-')[0] === spoken);
+  // An exact ask (from the language list in the app) wins.
+  if (wantLang && wantKind) {
+    const exact = tracks.find(t => lc(t) === wantLang.toLowerCase() && (wantKind === 'auto') === (t.kind === 'asr'));
+    if (exact) return exact;
+  }
+  const base = (t) => lc(t).split('-')[0];
+  // Dubbed videos list an auto track per dubbed language: use the spoken one.
+  const firstAsr = tracks.find(t => t.kind === 'asr');
+  const spoken = (wantLang || spokenLang || (firstAsr && lc(firstAsr)) || '').split('-')[0].toLowerCase();
+  const asr = (spoken && tracks.find(t => t.kind === 'asr' && base(t) === spoken)) || firstAsr;
+  const manualSame = spoken && tracks.find(t => t.kind !== 'asr' && base(t) === spoken);
   return manualSame || asr || tracks.find(t => t.kind !== 'asr') || tracks[0];
 }
 
@@ -114,6 +122,9 @@ function shapeFromPlayer(pr) {
     description: desc,
     tags: d.keywords || [],
     _tracks: pr.captions?.playerCaptionsTracklistRenderer?.captionTracks || [],
+    // The original audio track id ends in ".4" (dubs end in ".10"), e.g. "en-US.4".
+    _spoken: ((pr.captions?.playerCaptionsTracklistRenderer?.audioTracks || [])
+      .find(a => /\.4$/.test(a.audioTrackId || ''))?.audioTrackId || '').split('.')[0],
   };
 }
 
@@ -212,7 +223,16 @@ async function oembed(videoId) {
   } catch { return null; }
 }
 
-export async function getVideo(videoId, { lang } = {}) {
+// The caption languages a video has, for the language list in the app.
+function trackList(tracks) {
+  return (tracks || []).map(t => ({
+    lang: (t.languageCode || '').toLowerCase(),
+    name: typeof t.name === 'string' ? t.name : (txt(t.name) || t.languageCode || ''),
+    kind: t.kind === 'asr' ? 'auto' : 'manual',
+  })).filter(t => t.lang);
+}
+
+export async function getVideo(videoId, { lang, kind } = {}) {
   const tried = [];
   let meta = null;
   let cap = null;
@@ -240,7 +260,7 @@ export async function getVideo(videoId, { lang } = {}) {
       continue;
     }
     if (!meta) meta = got;
-    const track = pickTrack(got._tracks, lang);
+    const track = pickTrack(got._tracks, lang, kind, got._spoken);
     if (!track) { tried.push(`${a.name}: no captions`); continue; }
     try {
       cap = track._inv ? await readInvidiousTrack(track._inv) : await readTrack(track.baseUrl, a.ua);
@@ -249,6 +269,7 @@ export async function getVideo(videoId, { lang } = {}) {
       cap.lang = (track.languageCode || 'en').toLowerCase();
       cap.kind = track.kind === 'asr' ? 'auto' : 'manual';
       cap.route = a.name;
+      cap.tracks = trackList(got._tracks);
       meta = { ...meta, ...got };
       break;
     }
@@ -274,6 +295,7 @@ export async function getVideo(videoId, { lang } = {}) {
     transcript: cap?.text || '', transcript_lang: cap?.lang || '',
     transcript_source: cap ? (cap.kind === 'auto' ? 'youtube_auto' : 'youtube_manual') : '',
     segments: segs,
+    tracks: cap?.tracks || trackList(meta._tracks),
     tools_mentioned: [], bullets: [],
     _source: cap ? `youtube-free (${cap.route})` : 'youtube-free (details only)',
     _partial: !cap,
@@ -348,6 +370,43 @@ async function browse(body) {
   });
   if (!r.ok) return null;
   return r.json();
+}
+
+// A channel (@handle, /channel/UC..., or a channel URL) -> its uploads list.
+// The uploads playlist of channel UCxxxx is UUxxxx.
+export async function resolveChannel(input) {
+  const raw = String(input || '').trim();
+  let m = raw.match(/(UC[A-Za-z0-9_-]{22})/);
+  if (m) return m[1];
+  const handle = raw.match(/@[\w.-]+/)?.[0];
+  const url = handle ? `https://www.youtube.com/${handle}` : (/^https?:\/\//.test(raw) ? raw : '');
+  if (!url) return null;
+  try {
+    const r = await fetchT('https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': UA_WEB },
+      body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: '2.20250312.04.00', hl: 'en' } }, url }),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const id = j?.endpoint?.browseEndpoint?.browseId;
+      if (/^UC[A-Za-z0-9_-]{22}$/.test(id || '')) return id;
+    }
+  } catch { /* try the page */ }
+  try {
+    const r = await fetchT(url, { headers: { 'User-Agent': UA_WEB, Cookie: COOKIE } });
+    const html = await r.text();
+    m = html.match(/"(?:channelId|externalId)":"(UC[A-Za-z0-9_-]{22})"/);
+    if (m) return m[1];
+  } catch { /* give up */ }
+  return null;
+}
+
+export async function getChannel(input, { max = 30 } = {}) {
+  const channelId = await resolveChannel(input);
+  if (!channelId) return { ok: false, error: 'Could not find this channel' };
+  const out = await getPlaylist('UU' + channelId.slice(2), { max });
+  return { ...out, channelId, uploadsId: 'UU' + channelId.slice(2) };
 }
 
 export async function getPlaylist(listId, { max = 200 } = {}) {
@@ -431,7 +490,7 @@ export default async function handle(req) {
   try { body = await req.json(); } catch { return json({ error: 'Body must be JSON' }, 400); }
   if (body.videoId) {
     if (!/^[A-Za-z0-9_-]{11}$/.test(body.videoId)) return json({ error: 'videoId must be 11 characters' }, 400);
-    const out = await getVideo(body.videoId, { lang: body.lang });
+    const out = await getVideo(body.videoId, { lang: body.lang, kind: body.kind });
     return json(out, out.ok ? 200 : 502);
   }
   if (body.listId) {
@@ -439,5 +498,10 @@ export default async function handle(req) {
     const out = await getPlaylist(body.listId, { max: Math.min(500, +body.max || 200) });
     return json(out, out.ok ? 200 : 502);
   }
-  return json({ error: 'Send videoId or listId' }, 400);
+  if (body.channel) {
+    if (String(body.channel).length > 200) return json({ error: 'bad channel' }, 400);
+    const out = await getChannel(body.channel, { max: Math.min(100, +body.max || 30) });
+    return json(out, out.ok ? 200 : 502);
+  }
+  return json({ error: 'Send videoId, listId or channel' }, 400);
 }

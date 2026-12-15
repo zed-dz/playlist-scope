@@ -4,7 +4,7 @@ import { parseYouTubeUrl, formatDateAgo } from '../../lib/format.js';
 
 // The first screen: no built-in playlist. Paste any YouTube video or
 // playlist link and the app reads it; recent items reopen in one tap.
-export default function StartView({ library, onStart, onOpen, onGoTab }) {
+export default function StartView({ library, onStart, onOpen, onGoTab, onWatch }) {
   const [url, setUrl] = useState('');
   const [err, setErr] = useState('');
   const recent = (library.index || []).slice(0, 6);
@@ -48,6 +48,7 @@ export default function StartView({ library, onStart, onOpen, onGoTab }) {
           <button className="chip" onClick={() => onGoTab('workshop')}><Icon name="upload" size={11} /> Transcribe a file</button>
           <button className="chip" onClick={() => onGoTab('workshop')}><Icon name="file" size={11} /> Text from a picture</button>
           <button className="chip" onClick={() => onGoTab('downloads')}><Icon name="download" size={11} /> Download a video</button>
+          {onWatch && <button className="chip" onClick={onWatch}><Icon name="bell" size={11} /> Follow a channel</button>}
         </div>
       </section>
 

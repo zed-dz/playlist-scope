@@ -48,6 +48,19 @@ export default function VideoModal({ video, data, onClose, isBookmarked, onToggl
 
   useEffect(() => { setTObj(data.transcripts?.[video.id] || null); }, [video.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Skip intro / ads / outro: when on, the player jumps over the marked parts.
+  const [skipOn, setSkipOn] = useState(() => { try { return localStorage.getItem('ps:skipOn') !== '0'; } catch { return true; } });
+  useEffect(() => { try { localStorage.setItem('ps:skipOn', skipOn ? '1' : '0'); } catch { /* private mode */ } }, [skipOn]);
+  const lastSkip = useRef(-1);
+  useEffect(() => {
+    if (!skipOn || !tObj?.skips?.length) return;
+    const r = tObj.skips.find(x => currentTime >= x.start && currentTime < x.end - 0.5);
+    if (r && lastSkip.current !== r.start) {
+      lastSkip.current = r.start;
+      playerRef.current?.seekTo(r.end);
+    } else if (!r) lastSkip.current = -1;
+  }, [currentTime, skipOn, tObj]);
+
   const updateTranscript = useCallback((next) => {
     setTObj(next);
     onTranscriptUpdate?.(video.id, next);
@@ -287,7 +300,7 @@ ${ts}
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className={`flex-1 overflow-y-auto modal-scroll ${showPlayer ? 'has-player' : ''}`}>
         {showPlayer && (
           <div className="player-wrap">
             <Player ref={playerRef} video={video} onTime={setCurrentTime} />
@@ -305,6 +318,7 @@ ${ts}
           {tab === 'transcript' && <TranscriptTab
             video={video} transcriptObj={tObj} onUpdate={updateTranscript}
             currentTime={currentTime} onSeek={seek} toast={toast} legacyTranslate={legacyTranslate}
+            skipOn={skipOn} setSkipOn={setSkipOn}
             ttsAvail={ttsAvail} ttsStatus={ttsStatus} playTTS={playTTS} stopTTS={stopTTS} />}
           {tab === 'comments' && <CommentsTab video={video} comments={comments} />}
           {tab === 'chapters' && <ChaptersTab
@@ -323,7 +337,7 @@ ${ts}
           {tab === 'studio' && <StudioTab video={video} transcriptObj={tObj} currentTime={currentTime} toast={toast} />}
           {tab === 'tafrigh' && <TafrighTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} toast={toast} />}
           {tab === 'study' && (fullText
-            ? <StudyCards storeKey={`cards:${video.id}`} text={fullText} segments={segments} lang={lang} onSeek={seek} title={`${slugify(video.title || video.id)}-cards`} />
+            ? <StudyCards storeKey={`cards:${video.id}`} notesKey={`linenotes:${video.id}`} text={fullText} segments={segments} lang={lang} onSeek={seek} title={`${slugify(video.title || video.id)}-cards`} />
             : <div className="text-sm" style={{ color: 'var(--text-2)' }}>No transcript yet. Open the Transcript tab first.</div>)}
           {tab === 'ask' && <AskTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} />}
         </div>

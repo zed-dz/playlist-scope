@@ -1,6 +1,8 @@
 // Vercel function: /api/claude. The logic lives in _lib/claude-proxy.js (web Request -> Response).
 import handle from './_lib/claude-proxy.js';
+import { guard } from './_lib/guard.js';
 
-export const POST = (req) => handle(req);
-export const OPTIONS = (req) => handle(req);
-export const GET = (req) => handle(req);
+const run = (req) => guard(req, { bucket: 'ai', limit: 90 }) || handle(req);
+export const POST = run;
+export const OPTIONS = run;
+export const GET = run;

@@ -9,7 +9,7 @@ import { useEngine } from '../../lib/engine.js';
 const INGEST_URL = import.meta.env.VITE_INGEST_URL ||
   (typeof window !== 'undefined' && (window.PS_INGEST_URL || window.localStorage?.getItem?.('ps_ingest_url'))) || '';
 
-export default function AddModal({ onClose, onAdd, defaultTab = 'video', initialUrl = '', autoStart = false }) {
+export default function AddModal({ onClose, onAdd, defaultTab = 'video', initialUrl = '', autoStart = false, background = null }) {
   const engine = useEngine();
   const initialIsList = /[?&]list=|\/playlist|\/@|\/channel\//.test(initialUrl) && !/[?&]v=/.test(initialUrl);
   const [mode, setMode] = useState(initialUrl ? (initialIsList ? 'playlist' : 'video') : defaultTab);
@@ -76,11 +76,24 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
     setStatus('working');
     setError('');
     setProgress({ done: 0, total: 0, current: 'Enumerating playlist…' });
+    // Without the engine, open the playlist as soon as its list is known and
+    // read the transcripts behind the scenes (progress bar on the main page).
+    let bgId = null;
+    const bgOpts = background && !engine.online ? {
+      onList: async (stubs, info) => {
+        const payload = buildPayloadFromVideos(stubs, info.title, { url: info.url, id: info.id });
+        bgId = await background.start({
+          title: info.title, source: 'playlist', videoCount: stubs.length, language: 'mixed', playlist_url: info.url,
+        }, payload);
+        onClose(null);
+      },
+      onVideo: (i, v) => { if (bgId) background.video(bgId, i, v); },
+    } : {};
     try {
       const result = await fetchPlaylist(
         playlistUrl.trim(),
         (p) => setProgress({ done: p.done, total: p.total, current: p.current }),
-        { maxVideos: Math.max(1, Math.min(engine.online ? 500 : 200, Number(maxVideos) || 25)), ingestServerUrl: INGEST_URL }
+        { maxVideos: Math.max(1, Math.min(engine.online ? 500 : 200, Number(maxVideos) || 25)), ingestServerUrl: INGEST_URL, ...bgOpts }
       );
 
       if (result._isServerBundle) {
@@ -109,6 +122,10 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
           .sort((a, b) => b[1].length - a[1].length).slice(0, 12)
           .map(([t, vids]) => `- **${t}** — ${vids.length} mentions`).join('\n') || '_No tools detected yet._'
       }`;
+      if (bgId) {
+        await background.finish(bgId, payload, `Playlist ready: ${succeeded} with transcripts${failed ? `, ${failed} without` : ''}`);
+        return;
+      }
       const meta = {
         title: result.playlist_title,
         source: 'playlist',
@@ -120,6 +137,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
       toast.push(`Playlist added (${succeeded} fully, ${failed} stub)`, { type: 'success' });
       onClose(id);
     } catch (e) {
+      if (bgId) { background.fail(bgId, e.message); return; }
       setError(e.message);
       setStatus('idle');
     }

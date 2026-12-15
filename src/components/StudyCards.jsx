@@ -6,7 +6,8 @@ import { download } from '../lib/transcript.js';
 
 // Study cards: every answer is backed by an exact quote from the source.
 // List view + practice view (Leitner boxes, saved per source).
-export default function StudyCards({ storeKey, text, segments, lang, onSeek, title = 'study-cards' }) {
+export default function StudyCards({ storeKey, notesKey, text, segments, lang, onSeek, title = 'study-cards' }) {
+  const [lineNotes, setLineNotes] = useState({});
   const [cards, setCards] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -22,7 +23,22 @@ export default function StudyCards({ storeKey, text, segments, lang, onSeek, tit
     return () => { alive = false; };
   }, [storeKey]);
 
+  useEffect(() => {
+    let alive = true;
+    setLineNotes({});
+    if (notesKey) Storage.get(notesKey).then(n => { if (alive && n && typeof n === 'object') setLineNotes(n); });
+    return () => { alive = false; };
+  }, [notesKey]);
+
   const save = (c) => { setCards(c); if (storeKey) Storage.set(storeKey, c); };
+
+  // Your own line notes become cards: the note is the cue, the line is the answer.
+  const noteCards = Object.entries(lineNotes).map(([k, note]) => {
+    const t = Number(k);
+    const seg = (segments || []).reduce((best, s) => (Math.abs(s.start - t) < Math.abs((best?.start ?? Infinity) - t) ? s : best), null);
+    return seg ? { q: note, a: seg.text, quote: seg.text, time: seg.start, box: 1, mine: true } : null;
+  }).filter(Boolean).filter(nc => !cards.some(c => c.mine && c.time === nc.time && c.q === nc.q));
+  const addNoteCards = () => save([...cards, ...noteCards]);
 
   const make = async () => {
     setBusy(true); setError(''); setNote('');
@@ -63,6 +79,11 @@ export default function StudyCards({ storeKey, text, segments, lang, onSeek, tit
           <button className="btn-ghost" onClick={exportCsv}><Icon name="download" size={14} /> CSV</button>
           <span className="chip">{mastered}/{cards.length} known</span>
         </>}
+        {noteCards.length > 0 && (
+          <button className="btn-ghost" onClick={addNoteCards} title="Make a card from each note you wrote on a transcript line">
+            <Icon name="edit" size={14} /> Add my {noteCards.length} note{noteCards.length > 1 ? 's' : ''} as cards
+          </button>
+        )}
       </div>
       {error && <div className="text-sm mb-3" style={{ color: 'var(--danger, #e57373)' }}>{error}</div>}
       {note && <div className="text-xs mb-3" style={{ color: 'var(--text-2)' }}>{note}</div>}
@@ -72,7 +93,7 @@ export default function StudyCards({ storeKey, text, segments, lang, onSeek, tit
 
       {mode === 'list' && cards.map((c, i) => (
         <div key={i} className="sc-card">
-          <div className="sc-q"><span className="sc-n">{i + 1}</span> {c.q}</div>
+          <div className="sc-q"><span className="sc-n">{i + 1}</span> {c.mine && <span className="chip mr-1">my note</span>}{c.q}</div>
           <details>
             <summary>Answer</summary>
             <div className="sc-a">{c.a}</div>
