@@ -95,7 +95,8 @@ with sync_playwright() as p:
         note("BUG", "reload", str(e)[:80])
 
     for e in errors: note("BUG", "page", e[:160])
-    own_failed = [u for u in failed if "i.ytimg.com/" not in u]
+    # A static file server (CI) has no /api functions; those are checked on the live site.
+    own_failed = [u for u in failed if "i.ytimg.com/" not in u and "/api/" not in u]
     if not own_failed:
         console_errs = [e for e in console_errs if not e.startswith("Failed to load resource")]
     for u in own_failed: note("WARN", "network", u[:160])
