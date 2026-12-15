@@ -62,7 +62,7 @@ export default async function handle(req) {
   const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
   const opts = { headers: { 'x-api-key': apiKey } };
 
-  const transcriptResp = await fetch(`https://api.supadata.ai/v1/youtube/transcript?videoId=${videoId}&text=true`, opts);
+  const transcriptResp = await fetch(`https://api.supadata.ai/v1/youtube/transcript?videoId=${videoId}`, opts);
   const transcriptText = await transcriptResp.text();
   let transcript = null;
   try { transcript = JSON.parse(transcriptText); } catch {}
@@ -95,8 +95,18 @@ export default async function handle(req) {
     Array.isArray(transcript?.content) ? transcript.content.map(c => c.text || '').join(' ') :
     '';
 
+  // Timed lines (offset/duration in ms) so the app gets clickable times, notes and skips.
+  const segments = Array.isArray(transcript?.content)
+    ? transcript.content.filter(c => (c.text || '').trim()).map(c => ({
+      start: +((c.offset || 0) / 1000).toFixed(2),
+      end: +(((c.offset || 0) + (c.duration || 0)) / 1000).toFixed(2),
+      text: String(c.text).replace(/\s+/g, ' ').trim(),
+    }))
+    : [];
+
   const out = {
     videoId,
+    segments,
     title: metadata?.title || '',
     uploader: metadata?.channel?.name || metadata?.channel?.title || '',
     channel_url: metadata?.channel?.id ? `https://www.youtube.com/channel/${metadata.channel.id}` : '',
