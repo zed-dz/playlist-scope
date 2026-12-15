@@ -4,6 +4,7 @@
 import { getVideo, getPlaylist, getChannel } from './youtube-free.js';
 import { getShared } from './share.js';
 import { hasToken } from './guard.js';
+import transcriptProxy from './transcript-proxy.js';
 
 const SERVER = { name: 'playlist-scope', version: '1.0.0' };
 
@@ -53,15 +54,16 @@ function videoId(input) {
   return m ? m[1] : null;
 }
 
-// Supadata fallback when YouTube blocks this server (it does from data centres).
-async function supadata(id) {
-  const key = globalThis.process?.env?.SUPADATA_API_KEY;
-  if (!key) return null;
-  const r = await fetch(`https://api.supadata.ai/v1/youtube/transcript?videoId=${id}`, { headers: { 'x-api-key': key } });
+// Paid fallback when YouTube blocks this server (it does from data centres):
+// the same chain the app uses (Supadata, then TranscriptAPI.com).
+async function paidTranscript(id, lang) {
+  const r = await transcriptProxy(new Request('http://local/api/transcript', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoId: id, noMeta: true, lang: lang || undefined }),
+  }));
   if (!r.ok) return null;
   const j = await r.json();
-  const segs = (j.content || []).map(c => ({ start: (c.offset || 0) / 1000, end: ((c.offset || 0) + (c.duration || 0)) / 1000, text: c.text }));
-  return segs.length ? { segments: segs, lang: j.lang || '' } : null;
+  return j.segments?.length ? { segments: j.segments, lang: j.transcript_lang || '', source: j._source || 'supadata' } : null;
 }
 
 async function toolTranscript({ video, lang, timestamps = true }) {
@@ -72,8 +74,8 @@ async function toolTranscript({ video, lang, timestamps = true }) {
   let source = d.transcript_source || '';
   let tlang = d.transcript_lang || '';
   if (!segs.length) {
-    const s = await supadata(id).catch(() => null);
-    if (s) { segs = s.segments; source = 'supadata'; tlang = s.lang; }
+    const s = await paidTranscript(id, lang).catch(() => null);
+    if (s) { segs = s.segments; source = s.source; tlang = s.lang; }
   }
   // oEmbed (used when YouTube blocks the server) has no length: take it from the last line.
   const lastLine = segs[segs.length - 1];

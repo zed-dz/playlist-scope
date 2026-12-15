@@ -220,7 +220,7 @@ ${timestampedText(base, 10, 90000)}`,
     setLangPanel(p => ({ ...p, loading: true }));
     try {
       const s = await fetchViaSupadata(video.id, { noMeta: true });
-      if (s.available_langs?.length) onUpdate({ ...(transcriptObj || {}), langs: s.available_langs, ...(transcriptObj ? {} : { lang: s.transcript_lang, text: s.transcript, segments: s.segments, source: 'supadata', translations: {} }) });
+      if (s.available_langs?.length) onUpdate({ ...(transcriptObj || {}), langs: s.available_langs, ...(transcriptObj ? {} : { lang: s.transcript_lang, text: s.transcript, segments: s.segments, source: s._source || 'supadata', translations: {} }) });
       setLangPanel(p => ({ ...p, loading: false, tracks: supadataTracks(s.available_langs), asked: true, left: p.left != null ? p.left - 1 : p.left }));
     } catch (e) {
       setLangPanel(p => ({ ...p, loading: false, error: e.message.slice(0, 140) }));
@@ -231,7 +231,7 @@ ${timestampedText(base, 10, 90000)}`,
       const s = await fetchViaSupadata(video.id, { noMeta: true, lang: t.lang });
       setLangPanel(p => (p && p.left != null ? { ...p, left: p.left - 1 } : p));
       if (!s?.segments?.length) throw new Error('No captions came back in this language.');
-      return { ...s, transcript_source: 'supadata' };
+      return { ...s, transcript_source: s._source || 'supadata' };
     }
     const d = await fetchFree({ videoId: video.id, lang: t.lang, kind: t.kind });
     if (!d?.segments?.length) throw new Error('YouTube did not send this caption file. Try again.');

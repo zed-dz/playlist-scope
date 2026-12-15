@@ -9,20 +9,22 @@ export function deviceUse() {
   try { return JSON.parse(localStorage.getItem(KEY()) || '{}'); } catch { return {}; }
 }
 
-// kind: 'supadata' (credits), 'ai' (calls), 'free' (free YouTube reads)
+// kind: 'supadata' / 'transcriptapi' (credits), 'ai' (calls), 'free' (free YouTube reads)
 export function countUse(kind, n = 1) {
   try {
     const u = deviceUse();
     u[kind] = (u[kind] || 0) + n;
     localStorage.setItem(KEY(), JSON.stringify(u));
   } catch { /* private mode */ }
-  if (kind === 'supadata') window.dispatchEvent(new Event('ps-usage'));
+  if (kind === 'supadata' || kind === 'transcriptapi') window.dispatchEvent(new Event('ps-usage'));
 }
 
 let cache = null;
 export async function fetchUsage(force = false) {
   if (!force && cache && Date.now() - cache.at < 60_000) return cache.value;
-  const r = await fetch('/api/usage');
+  // Send the user's own Supadata key (if any) so the server can show what is left on it too.
+  const own = (() => { try { return localStorage.getItem('supadata_api_key') || ''; } catch { return ''; } })();
+  const r = await fetch('/api/usage', own ? { headers: { 'x-user-api-key': own } } : undefined);
   if (!r.ok) throw new Error(`Usage check failed (${r.status})`);
   const value = await r.json();
   cache = { at: Date.now(), value };

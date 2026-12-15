@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import Icon from './Icon.jsx';
 import { useUsage } from '../lib/usage.js';
 
@@ -6,6 +7,17 @@ export default function UsagePanel({ compact = false, onOpen }) {
   const { usage, error, refresh, device } = useUsage();
   const sd = usage?.supadata;
   const pct = sd?.max ? Math.min(100, (sd.used / sd.max) * 100) : 0;
+  const own = usage?.supadata_own;
+  const tapi = usage?.transcriptapi;
+  const [ownKey, setOwnKey] = useState(() => { try { return localStorage.getItem('supadata_api_key') || ''; } catch { return ''; } });
+  const saveOwnKey = (v) => {
+    const k = v.trim();
+    setOwnKey(k);
+    try { if (k) localStorage.setItem('supadata_api_key', k); else localStorage.removeItem('supadata_api_key'); } catch { /* private mode */ }
+    refresh(true);
+  };
+  // Backups that still work when the shared Supadata reads run out.
+  const backups = [own?.left > 0 && 'your Supadata key', tapi?.configured && 'TranscriptAPI'].filter(Boolean);
   const tone = !sd?.max ? 'var(--text-2)' : sd.left <= 10 ? 'var(--danger, #e57373)' : sd.left <= 30 ? 'var(--accent-bright)' : 'var(--success)';
 
   if (compact) {
@@ -14,8 +26,9 @@ export default function UsagePanel({ compact = false, onOpen }) {
         <span className="usage-dot" style={{ background: tone }} />
         {sd?.max != null
           ? <span><strong className="num">{sd.left}</strong> of <span className="num">{sd.max}</span> Supadata reads left this month</span>
-          : <span>{error ? 'Limits: could not check' : 'Checking limits…'}</span>}
+          : <span>{error ? 'Limits: could not check' : sd?.error ? 'Shared Supadata key not working' : sd?.configured === false ? 'Supadata not set up' : 'Checking limits…'}</span>}
         {usage?.youtube?.free && <span className="usage-free">· free YouTube captions on</span>}
+        {!usage?.youtube?.free && backups.length > 0 && <span className="usage-free">· backup: {backups.join(' + ')}</span>}
       </button>
     );
   }
@@ -38,6 +51,38 @@ export default function UsagePanel({ compact = false, onOpen }) {
         {sd?.max != null && <div className="bar-track mt-1"><div className="bar-fill" style={{ width: `${pct}%`, background: tone }} /></div>}
         <p className="text-xs mt-1" style={{ color: 'var(--text-2)' }}>
           {sd?.plan ? `${sd.plan}. ` : ''}Used only when YouTube blocks free captions. One video = 1 read. Resets each month.
+        </p>
+      </div>
+
+      <div className="usage-row">
+        <div className="flex justify-between gap-3 text-sm">
+          <span style={{ color: 'var(--text-0)' }}>Backup: TranscriptAPI</span>
+          <span style={{ color: tapi?.configured ? 'var(--success)' : 'var(--text-2)' }}>
+            {usage ? (tapi?.configured ? 'ready' : 'not set up') : '…'}
+          </span>
+        </div>
+        <p className="text-xs mt-1" style={{ color: 'var(--text-2)' }}>
+          A second paid service. It runs only when Supadata fails or has no reads left.
+        </p>
+      </div>
+
+      <div className="usage-row">
+        <div className="flex justify-between gap-3 text-sm">
+          <span style={{ color: 'var(--text-0)' }}>Backup: your own Supadata key</span>
+          <span className="num" style={{ color: own?.left > 0 ? 'var(--success)' : 'var(--text-2)' }}>
+            {own?.max != null ? `${own.left} of ${own.max} left` : own?.error ? 'key not accepted' : ownKey ? '…' : 'none'}
+          </span>
+        </div>
+        <input
+          className="input-base text-xs mt-1 w-full"
+          type="password"
+          autoComplete="off"
+          placeholder="sd_… (free at supadata.ai, 100 reads a month)"
+          defaultValue={ownKey}
+          onBlur={e => { if (e.target.value.trim() !== ownKey) saveOwnKey(e.target.value); }}
+        />
+        <p className="text-xs mt-1" style={{ color: 'var(--text-2)' }}>
+          Stays on this device. Used only when the shared reads run out.
         </p>
       </div>
 
@@ -68,6 +113,7 @@ export default function UsagePanel({ compact = false, onOpen }) {
         <div className="text-sm mb-1" style={{ color: 'var(--text-0)' }}>This device, this month</div>
         <div className="usage-grid text-xs" style={{ color: 'var(--text-2)' }}>
           <span>Supadata reads</span><span className="num">{device.supadata || 0}</span>
+          {device.transcriptapi > 0 && <><span>TranscriptAPI reads</span><span className="num">{device.transcriptapi}</span></>}
           <span>Free YouTube reads</span><span className="num">{device.free || 0}</span>
           <span>AI calls</span><span className="num">{device.ai || 0}</span>
         </div>

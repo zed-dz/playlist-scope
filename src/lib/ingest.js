@@ -96,7 +96,7 @@ export async function fetchSingleVideo(videoUrl, opts = {}) {
     const s = await fetchViaSupadata(videoId, { noMeta: !!details?.title, lang: captionLang() || undefined });
     if (s && (s.transcript || '').length > 100) {
       const keep = details ? Object.fromEntries(Object.entries(s).filter(([, v]) => v !== '' && v !== 0 && !(Array.isArray(v) && !v.length))) : s;
-      return shapeBundle(videoId, { ...(details || {}), ...keep, transcript_source: 'supadata' });
+      return shapeBundle(videoId, { ...(details || {}), ...keep, transcript_source: s._source || 'supadata' });
     }
   } catch (e) {
     console.info('[ingest] Supadata skipped:', e?.message?.slice(0, 100));
@@ -148,10 +148,15 @@ export async function fetchViaSupadata(videoId, { noMeta = false, lang } = {}) {
   });
   if (!resp.ok) {
     const errText = await resp.text();
-    throw new Error(`Supadata ${resp.status}: ${errText.slice(0, 200)}`);
+    let msg = errText;
+    try { msg = JSON.parse(errText)?.error?.message || errText; } catch { /* not JSON */ }
+    throw new Error(`Transcript services ${resp.status}: ${String(msg).slice(0, 200)}`);
   }
-  countUse('supadata', noMeta ? 1 : 2);
-  return await resp.json();
+  const out = await resp.json();
+  // Count the service that really answered (Supadata, or TranscriptAPI when Supadata failed).
+  if (out._source === 'transcriptapi') countUse('transcriptapi', 1);
+  else countUse('supadata', noMeta ? 1 : 2);
+  return out;
 }
 
 async function fetchViaSearch(videoId) {

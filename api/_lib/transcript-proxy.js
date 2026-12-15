@@ -1,11 +1,7 @@
-// Supadata.ai transcript + metadata proxy.
-// Reliable alternative to the Gemini search-grounding path: directly fetches
-// the YouTube transcript via Supadata's residential infrastructure, without
-// LLM hallucinations or date-based refusals.
-//
-// Free tier: 100 requests/month. No credit card.
-// Sign up: https://supadata.ai
-// Set SUPADATA_API_KEY in Vercel env vars to enable.
+// Paid transcript fallback, used only when YouTube blocks the free reader.
+// Order: Supadata (server key) -> Supadata (key the user pasted in Settings)
+// -> TranscriptAPI.com. Each one runs only if the one before it fails.
+// Env: SUPADATA_API_KEY (100 free reads a month), TRANSCRIPTAPI_KEY (optional).
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -45,54 +41,114 @@ export default async function handle(req) {
     });
   }
 
+  // Key order: the server's Supadata key, then a key the user pasted in Settings,
+  // then TranscriptAPI.com. Each one is tried only when the one before it fails
+  // (no credits, rate limit, down). So one dead service never stops the app.
   const envKey = envGet('SUPADATA_API_KEY');
   const clientKey = req.headers.get('x-user-api-key');
-  const apiKey = envKey || clientKey;
-  if (!apiKey) {
+  const tapiKey = envGet('TRANSCRIPTAPI_KEY');
+  const sdKeys = [...new Set([envKey, clientKey].filter(Boolean))];
+  if (!sdKeys.length && !tapiKey) {
     return new Response(JSON.stringify({
       error: {
         type: 'no_api_key',
-        message: 'No Supadata API key configured. Set SUPADATA_API_KEY in Vercel env vars (100 free requests/month at https://supadata.ai), or paste a key in app Settings.',
+        message: 'No transcript service is set up. Set SUPADATA_API_KEY or TRANSCRIPTAPI_KEY in Vercel, or paste your own Supadata key in Settings.',
       },
     }), { status: 401, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }});
   }
 
-  // Fetch transcript first (more important), then metadata after a short gap.
-  // Parallel calls trigger Supadata's per-second rate limit and 429 one of them.
-  const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
-  const opts = { headers: { 'x-api-key': apiKey } };
-
   // lang: a caption language picked in the app. noMeta: the app already has the
   // title etc. from the free reader, so skip the second paid call (1 credit each).
   const lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(body.lang || '') ? body.lang : '';
-  const transcriptResp = await fetch(`https://api.supadata.ai/v1/youtube/transcript?videoId=${videoId}${lang ? `&lang=${lang}` : ''}`, opts);
-  const transcriptText = await transcriptResp.text();
-  let transcript = null;
-  try { transcript = JSON.parse(transcriptText); } catch {}
+  const tried = [];
+  for (const apiKey of sdKeys) {
+    const r = await trySupadata(videoId, apiKey, lang, body.noMeta);
+    if (r.ok) return json200(normalizeSupadata(videoId, r.transcript, r.metadata, lang));
+    tried.push(`supadata${apiKey === envKey ? '' : ' (your key)'} ${r.status}: ${r.message}`);
+  }
+  if (tapiKey) {
+    const r = await tryTranscriptApi(videoId, tapiKey, lang);
+    if (r.ok) return json200(r.out);
+    tried.push(`transcriptapi ${r.status}: ${r.message}`);
+  }
+  return new Response(JSON.stringify({
+    error: { type: 'transcript_services_failed', message: tried.join(' | ').slice(0, 400) },
+  }), { status: 502, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }});
+}
 
-  let metadataResp = { ok: false, status: 0 };
-  let metadataText = '';
+function json200(out) {
+  return new Response(JSON.stringify(out), { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } });
+}
+
+async function trySupadata(videoId, apiKey, lang, noMeta) {
+  // Transcript first, then metadata after a short gap: parallel calls hit
+  // Supadata's per-second rate limit and one of them gets a 429.
+  const opts = { headers: { 'x-api-key': apiKey } };
+  let transcriptResp, transcriptText = '', transcript = null;
+  try {
+    transcriptResp = await fetch(`https://api.supadata.ai/v1/youtube/transcript?videoId=${videoId}${lang ? `&lang=${lang}` : ''}`, opts);
+    transcriptText = await transcriptResp.text();
+    try { transcript = JSON.parse(transcriptText); } catch {}
+  } catch (e) { return { ok: false, status: 0, message: String(e.message || e).slice(0, 120) }; }
+  if (!transcriptResp.ok) {
+    return { ok: false, status: transcriptResp.status, message: String(transcript?.message || transcript?.error || transcriptText).slice(0, 160) };
+  }
   let metadata = null;
-  if (!body.noMeta) {
-    // Small gap so the metadata call doesn't hit the per-second rate limit
+  if (!noMeta) {
     await new Promise(r => setTimeout(r, 600));
-    metadataResp = await fetch(`https://api.supadata.ai/v1/youtube/video?id=${videoId}`, opts);
-    metadataText = await metadataResp.text();
-    try { metadata = JSON.parse(metadataText); } catch {}
+    try {
+      const m = await fetch(`https://api.supadata.ai/v1/youtube/video?id=${videoId}`, opts);
+      if (m.ok) metadata = await m.json();
+    } catch { /* details are optional */ }
   }
+  return { ok: true, transcript, metadata };
+}
 
-  // If both endpoints failed badly, return the error
-  if (!transcriptResp.ok && (body.noMeta || !metadataResp.ok)) {
-    return new Response(JSON.stringify({
-      error: {
-        type: 'supadata_error',
-        transcript_status: transcriptResp.status,
-        metadata_status: metadataResp.status,
-        message: (transcript?.error || metadata?.error || transcriptText || metadataText).toString().slice(0, 300),
-      },
-    }), { status: 502, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }});
+// TranscriptAPI.com: second paid service. 1 credit per transcript; title and
+// channel come in the same call (send_metadata). Times are in seconds.
+async function tryTranscriptApi(videoId, key, lang) {
+  const q = new URLSearchParams({ video_url: videoId, format: 'json', include_timestamp: 'true', send_metadata: 'true' });
+  if (lang) q.set('language', lang);
+  let r, j = null, text = '';
+  try {
+    r = await fetch(`https://transcriptapi.com/api/v2/youtube/transcript?${q}`, { headers: { Authorization: `Bearer ${key}` } });
+    text = await r.text();
+    try { j = JSON.parse(text); } catch {}
+  } catch (e) { return { ok: false, status: 0, message: String(e.message || e).slice(0, 120) }; }
+  if (!r.ok || !Array.isArray(j?.transcript)) {
+    const d = j?.detail;
+    const msg = typeof d === 'string' ? d : d?.message || j?.message || text;
+    return { ok: false, status: r.status, message: String(msg).slice(0, 160) };
   }
+  const segments = j.transcript.filter(c => (c.text || '').trim()).map(c => ({
+    start: +(+c.start || 0).toFixed(2),
+    end: +((+c.start || 0) + (+c.duration || 0)).toFixed(2),
+    text: String(c.text).replace(/\s+/g, ' ').trim(),
+  }));
+  const transcriptStr = segments.map(s => s.text).join(' ');
+  const dur = +j.length_seconds || lastEnd(segments);
+  const md = j.metadata || {};
+  return { ok: true, out: {
+    videoId,
+    segments,
+    title: md.title || '',
+    uploader: md.author_name || '',
+    channel_url: md.author_url || '',
+    duration_sec: dur,
+    duration_hms: secondsToHms(dur),
+    view_count: 0, like_count: 0, comment_count: 0,
+    upload_date: '', description: '',
+    transcript: transcriptStr,
+    transcript_lang: j.language || lang || 'en',
+    available_langs: [],
+    transcript_chars: transcriptStr.length,
+    description_links: [], tags: [], tools_mentioned: [], bullets: [],
+    _source: 'transcriptapi',
+    _partial: !transcriptStr,
+  } };
+}
 
+function normalizeSupadata(videoId, transcript, metadata, lang) {
   // Normalize to the shape the frontend expects (matches Gemini path output)
   // Transcript shape: { content: string, lang: string } when text=true
   // Metadata shape:   { id, title, description, duration, channel, uploadDate, viewCount, likeCount, ... }
@@ -135,11 +191,8 @@ export default async function handle(req) {
     _partial: !transcriptStr, // mark partial if no transcript could be fetched
   };
 
-  return new Response(JSON.stringify(out), {
-    status: 200,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-  });
-};
+  return out;
+}
 
 function lastEnd(segments) {
   return Math.round(segments.length ? segments[segments.length - 1].end : 0);

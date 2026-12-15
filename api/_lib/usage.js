@@ -29,12 +29,11 @@ async function youtubeStatus() {
   return value;
 }
 
-async function supadataStatus() {
-  const key = env('SUPADATA_API_KEY');
+async function supadataStatus(key = env('SUPADATA_API_KEY')) {
   if (!key) return { configured: false };
   try {
     const r = await fetch('https://api.supadata.ai/v1/me', { headers: { 'x-api-key': key } });
-    if (!r.ok) return { configured: true, error: `Supadata answered ${r.status}` };
+    if (!r.ok) return { configured: true, error: r.status === 401 || r.status === 403 ? 'key not working' : r.status === 402 || r.status === 429 ? 'no reads left' : `Supadata answered ${r.status}` };
     const j = await r.json();
     const max = +j.maxCredits || 0, used = +j.usedCredits || 0;
     return { configured: true, plan: j.plan || '', max, used, left: Math.max(0, max - used) };
@@ -43,11 +42,17 @@ async function supadataStatus() {
 
 export default async function handle(req) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
-  const [supadata, youtube] = await Promise.all([supadataStatus(), youtubeStatus()]);
+  const own = req.headers.get('x-user-api-key');
+  const [supadata, youtube, supadata_own] = await Promise.all([
+    supadataStatus(), youtubeStatus(), own && /^sd_\w+$/.test(own) ? supadataStatus(own) : null,
+  ]);
   const providers = AI.map(([name, prefix]) => ({ name, keys: countKeys(prefix) })).filter(p => p.keys);
   const body = {
     at: new Date().toISOString(),
     supadata,
+    supadata_own,
+    // TranscriptAPI.com has no free balance check: we only say if it is set up.
+    transcriptapi: { configured: !!env('TRANSCRIPTAPI_KEY') },
     youtube,
     ai: { providers, keys: providers.reduce((n, p) => n + p.keys, 0) },
     limits: { youtube_per_min: 300, supadata_per_min: 40, ai_per_min: 90, share_per_min: 10 },
