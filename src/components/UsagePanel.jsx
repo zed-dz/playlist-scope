@@ -1,5 +1,10 @@
 import { useState } from 'react';
 import Icon from './Icon.jsx';
+import { ENGINE_BASE } from '../lib/engine.js';
+
+// Page served by the engine on the PC (or a phone on the same Wi-Fi):
+// YouTube, Whisper and downloads run on the PC, so no Supadata reads are used.
+const ON_PC = ENGINE_BASE === '';
 import { useUsage } from '../lib/usage.js';
 
 // How much is left of each limit. compact = one line for the start screen.
@@ -19,6 +24,25 @@ export default function UsagePanel({ compact = false, onOpen }) {
   // Backups that still work when the shared Supadata reads run out.
   const backups = [own?.left > 0 && 'your Supadata key', tapi?.configured && 'TranscriptAPI'].filter(Boolean);
   const tone = !sd?.max ? 'var(--text-2)' : sd.left <= 10 ? 'var(--danger, #e57373)' : sd.left <= 30 ? 'var(--accent-bright)' : 'var(--success)';
+
+  if (compact && ON_PC) {
+    return (
+      <button className="usage-chip" onClick={onOpen} title="Settings">
+        <span className="usage-dot" style={{ background: 'var(--success)' }} />
+        <span>Running on your PC · free, no Supadata reads</span>
+      </button>
+    );
+  }
+
+  if (!compact && ON_PC && !usage) {
+    return (
+      <div className="usage-panel text-sm" style={{ color: 'var(--text-2)' }}>
+        <div className="text-xs uppercase tracking-wider mb-2" style={{ color: 'var(--text-3)' }}>Limits</div>
+        Running on your PC. YouTube captions, Whisper and downloads use this PC, so no Supadata reads are spent.
+        AI uses the free keys on this PC, or the PC's own model (Downloads tab → engine settings).
+      </div>
+    );
+  }
 
   if (compact) {
     return (

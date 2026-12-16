@@ -6,6 +6,18 @@ import { renderMarkdown, MindmapSVG } from '../../lib/markdown.jsx';
 import { slugify } from '../../lib/format.js';
 
 export const REPORT_STYLES = [
+  { id: 'dars', name: 'Dars (درس)', icon: 'book', desc: 'Lesson notes: issues, definitions, evidence, benefits, review',
+    promptTemplate: () => `Write the lesson up as a student's study notes (a "dars"), in the order the teacher taught it. Use markdown.
+Start with "# " and the lesson title, then one line naming the book or subject and the lesson number when the source says them.
+Then these sections, each only if the source has it:
+## The main points — numbered issues (masa'il) as "### 1. ..." headings, each explained in 2-5 short sentences.
+## Definitions — each term in **bold**, with its linguistic and technical meaning when the teacher gives both.
+## Evidence — Quran verses copied exactly as recited, in ﴿ ﴾ with the surah name and verse number when known; hadith in « » with who narrated or graded it only if the teacher said so; scholars' words with their name.
+## Examples — the worked examples, i'rab or cases the teacher gave.
+## Benefits (fawa'id) — short bullets of lessons and side notes.
+## Summary — 4-6 sentences.
+## Review questions — 5-8 questions a student should be able to answer, with short answers.
+Strict: use only what is in the source. Never add a verse, hadith, ruling, grading or name that the teacher did not say. If a word is unclear in the source, write it as heard, do not guess. Cite [m:ss] times when the source has them.` },
   { id: 'briefing', name: 'Briefing', icon: 'file', desc: 'Executive summary with key findings and topic clusters',
     promptTemplate: () => `Write a structured briefing document. Include: a one-sentence top-line summary; 3-5 main themes with explanation; key tools/products discussed; standout claims or controversies; what to take away. Editorial tone. Use markdown headings and prose paragraphs (not just bullets). Be specific, name names, quote when useful.` },
   { id: 'study_guide', name: 'Study Guide', icon: 'book', desc: 'Question-and-answer format for learning',

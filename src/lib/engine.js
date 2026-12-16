@@ -22,7 +22,20 @@ function computeBase() {
 export const ENGINE_BASE = computeBase();
 
 // Access token for an engine running on a server (cloud mode). Empty on your PC.
-function readToken() { try { return localStorage.getItem('ps_engine_token') || ''; } catch { return ''; } }
+function readToken() {
+  try {
+    // Phone mode: the PC shows a link like http://192.168.1.5:8775/?k=SECRET.
+    // Keep the secret, then remove it from the address bar.
+    const u = new URL(window.location.href);
+    const k = u.searchParams.get('k');
+    if (k && /^[\w-]{24,}$/.test(k)) {
+      localStorage.setItem('ps_engine_token', k);
+      u.searchParams.delete('k');
+      window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+    }
+    return localStorage.getItem('ps_engine_token') || '';
+  } catch { return ''; }
+}
 export const ENGINE_TOKEN = readToken();
 export const isRemoteEngine = /^https:\/\//.test(ENGINE_BASE);
 export function engineHeaders(extra = {}) {
@@ -231,4 +244,11 @@ export function uploadForTranscription(file, { language = 'auto', onProgress, si
     signal?.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.send(file);
   });
+}
+
+// Phone mode: links that open this app on a phone on the same Wi-Fi (PC only).
+export async function phoneLinks() {
+  const r = await fetch(`${ENGINE_BASE}/api/engine/phone-link`, { headers: engineHeaders() });
+  if (!r.ok) return { on: false };
+  return r.json();
 }

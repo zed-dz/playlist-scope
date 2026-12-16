@@ -82,6 +82,25 @@ export default function WorkshopTab({ data, toast, onAdded }) {
   };
   const ocrText = ocrFiles.filter(f => f.status === 'done' && f.text).map(f => f.text).join('\n\n');
 
+  // Handwritten class notes -> a reading document: the text of all pages, in
+  // the order they were added, becomes a library item and opens on تفريغ,
+  // which adds headings, paragraphs, highlights, a summary and key terms.
+  const makeReadingNotes = async () => {
+    const first = ocrText.split('\n').map(l => l.replace(/^[#*\s\-–•]+/, '').trim()).find(l => l.length > 3) || 'Class notes';
+    const title = first.slice(0, 80);
+    const id = 'notes-' + hashText(ocrText);
+    const lang = guessLang(ocrText);
+    const video = {
+      id, title, uploader: 'Your notes', url: '', thumbnail: null, duration: 0, duration_hms: '',
+      content_lang: lang, transcript: ocrText, transcript_lang: lang, transcript_source: 'pictures',
+      segments: [], bullets: [], tools_mentioned: [], description_links: [], source: 'notes',
+    };
+    const payload = buildPayloadFromVideos([video], title, { id, url: '' });
+    payload.synthesis_md = `# ${title}\n\n_${ocrFiles.length} page${ocrFiles.length === 1 ? '' : 's'} of notes, read on ${new Date().toLocaleDateString()}_`;
+    toast?.push('Opening your notes as a reading document…', { type: 'success' });
+    await onAdded?.({ title, source: 'notes', videoCount: 1, language: lang || 'ar' }, payload, { ...video, _tab: 'tafrigh' });
+  };
+
   // ---- file transcription (engine)
   const [upload, setUpload] = useState(null); // {name, stage, progress}
   const [upLang, setUpLang] = useState('auto');
@@ -163,7 +182,7 @@ export default function WorkshopTab({ data, toast, onAdded }) {
         onPaste={e => addOcrFiles(e.clipboardData?.files || [])}
         onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addOcrFiles(e.dataTransfer.files); }}>
         <h3 className="ws-h">Read text from pictures</h3>
-        <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>Photos of book pages, slides, notes or screenshots. Arabic is kept letter for letter, with harakat when printed. Drop, paste, or pick pictures.</p>
+        <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>Photos of handwritten class notes, book pages, slides or screenshots. Add pages in reading order, then press Make reading notes. Arabic is kept letter for letter, with harakat when printed. Drop, paste, or pick pictures.</p>
         <input ref={ocrInput} type="file" accept="image/*" multiple hidden onChange={e => { addOcrFiles(e.target.files); e.target.value = ''; }} />
         <div className="flex flex-wrap gap-2 mb-3">
           <button className="btn-ghost" onClick={() => ocrInput.current?.click()}><Icon name="upload" size={14} /> Add pictures</button>
@@ -171,7 +190,8 @@ export default function WorkshopTab({ data, toast, onAdded }) {
           {ocrText && <>
             <button className="btn-ghost" onClick={() => { navigator.clipboard?.writeText(ocrText); toast?.push('Copied', { type: 'success' }); }}><Icon name="copy" size={14} /> Copy</button>
             <button className="btn-ghost" onClick={() => download('text-from-pictures.txt', ocrText)}><Icon name="download" size={14} /> .txt</button>
-            <button className="btn-primary" onClick={() => { setSource(ocrText); setSourceVideo(''); setTool('summary'); }}><Icon name="sparkles" size={14} /> Use this text</button>
+            <button className="btn-primary" onClick={makeReadingNotes}><Icon name="book" size={14} /> Make reading notes</button>
+            <button className="btn-ghost" onClick={() => { setSource(ocrText); setSourceVideo(''); setTool('summary'); }}><Icon name="sparkles" size={14} /> Use this text</button>
           </>}
           {ocrFiles.length > 0 && <button className="btn-ghost" onClick={() => setOcrFiles([])}><Icon name="trash" size={14} /> Clear</button>}
         </div>

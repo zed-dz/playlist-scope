@@ -39,7 +39,9 @@ export default function VideoModal({ video, data, onClose, isBookmarked, onToggl
 
   // Player
   const playerRef = useRef(null);
-  const [showPlayer, setShowPlayer] = useState(true);
+  // Notes made from pictures have nothing to play.
+  const noMedia = video?.source === 'notes';
+  const [showPlayer, setShowPlayer] = useState(!noMedia);
   const [currentTime, setCurrentTime] = useState(0);
   const seek = useCallback((sec) => {
     setShowPlayer(true);
@@ -276,9 +278,9 @@ ${ts}
           <h2 className="vm-title display text-2xl md:text-3xl" dir="auto" style={{ color: 'var(--text-0)' }}>{video.title}</h2>
         </div>
         <div className="flex items-center gap-2 self-end sm:self-auto sm:ml-4 flex-shrink-0">
-          <button onClick={() => setShowPlayer(s => !s)} className={`btn-icon ${showPlayer ? 'active' : ''}`} title={showPlayer ? 'Hide player' : 'Show player'}>
+          {!noMedia && <button onClick={() => setShowPlayer(s => !s)} className={`btn-icon ${showPlayer ? 'active' : ''}`} title={showPlayer ? 'Hide player' : 'Show player'}>
             <Icon name="play" size={14} />
-          </button>
+          </button>}
           <button onClick={() => onToggleBookmark(video.id)} className={`btn-icon ${isBookmarked ? 'active' : ''}`}
                   title={isBookmarked ? 'Remove bookmark' : 'Bookmark this video'}>
             <Icon name="bookmark" size={16} className={isBookmarked ? 'bookmark-active' : ''} />

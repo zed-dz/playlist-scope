@@ -107,6 +107,7 @@ Rules:
 - Arabic: keep every letter and any harakat (diacritics) that are printed. Keep Arabic punctuation (، ؛ ؟). Keep the right-to-left reading order. Write Arabic numbers the way they are printed.
 - Keep the layout: headings on their own line, one line per printed line where it matters (poetry, lists, verses), a blank line between paragraphs. For two columns, write the right column first if the page is Arabic, else the left column first.
 - Tables: write each row on one line, cells separated by " | ".
+- Handwriting: read slowly and use the sentence around a word to read it right. Keep the writer's own words, abbreviations and arrows (write → for an arrow).
 - Text you cannot read: write [؟] (Arabic) or [?].
 - If there is no text at all, answer exactly: NO_TEXT
 

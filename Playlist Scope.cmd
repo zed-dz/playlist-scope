@@ -11,6 +11,8 @@ if %errorlevel%==0 goto open
 set "PY=python"
 if exist "%LOCALAPPDATA%\Programs\Python\Python314\python.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Python314\python.exe"
 
+rem Phone mode: phones on the same Wi-Fi can open the app with the secret link (Settings shows a QR code).
+set "PS_LAN=1"
 echo Starting the Playlist Scope engine...
 start "Playlist Scope engine" /min "%PY%" -u engine\server.py
 

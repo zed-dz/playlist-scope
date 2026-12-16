@@ -27,7 +27,10 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 for _d in (DATA_DIR, AUDIO_CACHE, TRANSCRIPT_CACHE, CLIPS_TMP):
     _d.mkdir(parents=True, exist_ok=True)
 
-HOST = os.environ.get("PS_HOST", "127.0.0.1")
+# Phone mode (PS_LAN=1): share the app on the home Wi-Fi. Other devices must
+# open the secret link (it carries PHONE_TOKEN); this PC itself needs nothing.
+LAN = os.environ.get("PS_LAN") == "1"
+HOST = os.environ.get("PS_HOST") or ("0.0.0.0" if LAN else "127.0.0.1")
 PORT = int(os.environ.get("PS_PORT") or os.environ.get("PORT") or "8775")
 # Cloud mode: the engine answers to these host names (comma list, or "*"),
 # and every API call must carry PS_ACCESS_TOKEN.
@@ -44,9 +47,28 @@ DEFAULT_SETTINGS = {
     "auto_whisper": False,  # run Whisper automatically when YouTube only has auto-captions
     "auto_transcribe_downloads": False,  # transcribe every finished download
     "whisper_backend": "auto",  # auto | local (this PC's GPU/CPU) | cloud (Groq/Gemini speech APIs)
+    "ai_backend": "auto",  # auto (free cloud keys, local last) | local (this PC's model first) | local_only
 }
 
 _settings_lock = threading.Lock()
+
+
+def phone_token() -> str:
+    """Secret for phone mode, made once and kept in the data folder."""
+    import secrets
+    f = DATA_DIR / "phone-token.txt"
+    try:
+        t = f.read_text(encoding="utf-8").strip()
+        if len(t) >= 24:
+            return t
+    except OSError:
+        pass
+    t = secrets.token_urlsafe(24)
+    f.write_text(t, encoding="utf-8")
+    return t
+
+
+PHONE_TOKEN = phone_token() if LAN else ""
 
 
 def load_settings() -> dict:
@@ -67,6 +89,8 @@ def save_settings(patch: dict) -> dict:
             current[k] = v
     current["max_parallel_downloads"] = max(1, min(8, int(current["max_parallel_downloads"])))
     current["fragments_per_download"] = max(1, min(32, int(current["fragments_per_download"])))
+    if current.get("ai_backend") not in ("auto", "local", "local_only"):
+        current["ai_backend"] = "auto"
     if current.get("whisper_backend") not in ("auto", "local", "cloud"):
         current["whisper_backend"] = "auto"
     with _settings_lock:

@@ -316,7 +316,8 @@ function AppShell() {
     const id = await library.addToLibrary(meta, payload);
     if (!id) return;
     setActiveData(payload); setActiveId(id); setTab('videos'); Storage.set('library:last', id);
-    setOpenVideo(payload.videos?.find(v => v.id === video.id) || video);
+    const v = payload.videos?.find(x => x.id === video.id) || video;
+    setOpenVideo(video._tab ? { ...v, _tab: video._tab } : v);
   }, [library]);
 
   const toggleBookmark = useCallback(async (videoId) => {
@@ -502,7 +503,8 @@ function AppShell() {
       {openVideo && (
         <VideoModal video={openVideo} data={data} onClose={() => setOpenVideo(null)}
           isBookmarked={!!bookmarks[openVideo.id]} onToggleBookmark={toggleBookmark}
-          notes={notes[openVideo.id] || ''} onSaveNotes={saveNotes} onTranscriptUpdate={onTranscriptUpdate} />
+          notes={notes[openVideo.id] || ''} onSaveNotes={saveNotes} onTranscriptUpdate={onTranscriptUpdate}
+          initialTab={openVideo._tab} />
       )}
 
       {paletteOpen && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}

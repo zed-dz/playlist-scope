@@ -34,7 +34,9 @@ function proxyHeaders() {
 // there is no web-function time limit). Otherwise use the cloud proxy.
 async function dispatch(body, signal) {
   countUse('ai');
-  const viaEngine = engineState.online && !body.mcp_servers;
+  // ENGINE_BASE '' = this page is served by the engine (PC or phone on Wi-Fi):
+  // every call goes to it, with the phone secret, even before the first health check.
+  const viaEngine = (ENGINE_BASE === '' || engineState.online) && !body.mcp_servers;
   const headers = viaEngine ? { ...proxyHeaders(), ...engineHeaders() } : proxyHeaders();
   return fetch(viaEngine ? `${ENGINE_BASE}/api/claude` : PROXY_URL, {
     method: 'POST',

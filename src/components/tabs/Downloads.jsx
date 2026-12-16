@@ -165,6 +165,16 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
                 <option value="cloud">Cloud (Gemini, then Groq Whisper)</option>
               </select>
             </label>
+            <label className="text-xs" style={{ color: 'var(--text-2)' }}>AI (summaries, Tafrigh, Ask)
+              <select className="input-base mt-1" value={settings.ai_backend || 'auto'} onChange={e => updateSetting({ ai_backend: e.target.value })}>
+                <option value="auto">Free cloud keys first, this PC last</option>
+                <option value="local">This PC's model first (no keys, no limits)</option>
+                <option value="local_only">This PC only (nothing leaves the PC)</option>
+              </select>
+              <span className="block mt-1" style={{ color: 'var(--text-3)' }}>
+                {engine.health?.local_ai ? `Local model: ${engine.health.local_ai.model}` : 'Local model: LM Studio starts when needed'}
+              </span>
+            </label>
             <div className="text-xs md:col-span-2 flex items-end gap-2" style={{ color: 'var(--text-2)' }}>
               <span>Engine: <span className="font-mono">{ENGINE_BASE || window.location.origin}</span> · speech now: <b>{engine.health?.stt_backend || '…'}</b></span>
               {ENGINE_BASE && <button className="btn-ghost text-xs" onClick={disconnectEngine}>Disconnect</button>}

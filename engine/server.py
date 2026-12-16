@@ -63,8 +63,16 @@ ingest_jobs: dict[str, dict] = {}
 async def guard(request: Request, call_next):
     # 1) DNS-rebinding guard: only answer to our own host names.
     host = (request.headers.get("host") or "").split(":")[0].lower()
-    if host not in LOCAL_HOSTS and host not in config.PUBLIC_HOSTS and "*" not in config.PUBLIC_HOSTS:
+    lan_host = config.LAN and _private_ip(host)
+    if host not in LOCAL_HOSTS and not lan_host and host not in config.PUBLIC_HOSTS and "*" not in config.PUBLIC_HOSTS:
         return JSONResponse({"error": {"type": "forbidden", "message": "bad host"}}, status_code=403)
+    # Phone mode: a request from another device must carry the phone token.
+    if config.LAN and not _from_this_pc(request) and request.url.path.startswith("/api/") and request.method != "OPTIONS":
+        sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or request.query_params.get("token", "")
+        ok = sent and (hmac.compare_digest(sent, config.PHONE_TOKEN) or (ACCESS_TOKEN and hmac.compare_digest(sent, ACCESS_TOKEN)))
+        if not ok:
+            return JSONResponse({"error": {"type": "auth", "message": "open the phone link shown on the PC"}, "auth_required": True},
+                                status_code=401)
     # Cloud mode: every API call needs the access token (header, or ?token= for
     # <video src> links that cannot send headers).
     if ACCESS_TOKEN and request.url.path.startswith("/api/") and request.method != "OPTIONS":
@@ -78,6 +86,38 @@ async def guard(request: Request, call_next):
         if request.headers.get("x-ps-client") != "1":
             return JSONResponse({"error": {"type": "forbidden", "message": "missing client header"}}, status_code=403)
     return await call_next(request)
+
+
+def _private_ip(host: str) -> bool:
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip in ipaddress.ip_network("100.64.0.0/10")  # home Wi-Fi or Tailscale
+
+
+def _from_this_pc(request: Request) -> bool:
+    return (request.client.host if request.client else "") in ("127.0.0.1", "::1")
+
+
+def lan_ips() -> list[str]:
+    """This PC's address on the home network: the one its internet traffic
+    leaves from (virtual adapters such as WSL or Hyper-V are left out)."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))  # no packet is sent; this only picks the route
+            ip = s.getsockname()[0]
+        if _private_ip(ip):
+            return [ip]
+    except OSError:
+        pass
+    try:
+        return sorted(i for i in socket.gethostbyname_ex(socket.gethostname())[2]
+                      if _private_ip(i) and not i.startswith(("169.254.", "127.")))
+    except OSError:
+        return []
 
 
 def body_or_400(data: dict, *keys):
@@ -104,8 +144,36 @@ def health():
         "whisper_models_cached": cached, "whisper": transcriber.status(), "llm_providers": providers,
         "settings": config.load_settings(), "models": list(MODELS),
         "cloud_stt": cloud_stt.available(), "stt_backend": transcriber._backend(),
-        "cloud_mode": bool(ACCESS_TOKEN), "is_local": config.HOST in LOCAL_HOSTS,
+        "cloud_mode": bool(ACCESS_TOKEN), "is_local": config.HOST in LOCAL_HOSTS or config.LAN,
+        "phone_mode": config.LAN, "local_ai": llm.find_local(start=False),
     }
+
+
+@app.get("/api/engine/phone-link")
+def phone_link(request: Request):
+    """The secret link for phones on the same Wi-Fi. Only shown on this PC."""
+    if not config.LAN:
+        return {"on": False}
+    if not _from_this_pc(request):
+        raise HTTPException(403, "only on the PC")
+    return {"on": True, "links": [f"http://{ip}:{config.PORT}/?k={config.PHONE_TOKEN}" for ip in lan_ips()]}
+
+
+@app.get("/api/engine/phone-qr")
+def phone_qr(request: Request, url: str):
+    """QR code (SVG) for one phone link, so the phone camera can open it."""
+    from fastapi.responses import Response
+    if not config.LAN or not _from_this_pc(request) or config.PHONE_TOKEN not in url:
+        raise HTTPException(403, "only on the PC")
+    try:
+        import io
+        import qrcode
+        import qrcode.image.svg
+    except ImportError:
+        raise HTTPException(501, "python -m pip install qrcode")
+    buf = io.BytesIO()
+    qrcode.make(url, image_factory=qrcode.image.svg.SvgPathFillImage, box_size=8, border=2).save(buf)
+    return Response(buf.getvalue(), media_type="image/svg+xml")
 
 
 @app.get("/api/engine/settings")
@@ -236,8 +304,8 @@ def _reveal(path: Path):
 async def open_path(request: Request):
     """Open the downloads folder, or show one finished file in Explorer.
     Only paths the engine itself produced can be opened."""
-    if config.HOST not in LOCAL_HOSTS:
-        raise HTTPException(400, "Show in folder only works when the engine runs on your own PC.")
+    if config.HOST not in LOCAL_HOSTS and not (config.LAN and _from_this_pc(request)):
+        raise HTTPException(400, "Show in folder only works on the PC itself.")
     d = await request.json()
     if d.get("job_id"):
         raw = (downloads.get(d["job_id"]) or {}).get("filepath")
@@ -303,7 +371,7 @@ async def start_transcribe(request: Request):
                               language=d.get("language") or "auto", model=d.get("model"), title=d.get("title") or "")
 
 
-UPLOAD_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".webm", ".mp4", ".mkv", ".mov", ".avi"}
+UPLOAD_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".webm", ".mp4", ".mkv", ".mov", ".avi"}
 UPLOAD_MAX = 4 * 1024 ** 3  # 4 GB
 
 
@@ -344,7 +412,7 @@ async def upload_file(request: Request):
         raise
     video_id = "file-" + h.hexdigest()[:12]
     title = Path(name).stem[:200]
-    kind = "audio" if ext in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac"} else "video"
+    kind = "audio" if ext in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac"} else "video"
     downloads.register_file(video_id, str(dest), title, kind)
     job = transcriber.submit(video_id, file=str(dest), language=request.query_params.get("language") or "auto",
                              title=title)
@@ -504,7 +572,7 @@ def main():
     # Windows lets two programs share a port when one binds 0.0.0.0 and the other
     # 127.0.0.1, so a clash would fail silently. Refuse to start instead.
     import socket
-    if config.HOST not in LOCAL_HOSTS and not ACCESS_TOKEN:
+    if config.HOST not in LOCAL_HOSTS and not ACCESS_TOKEN and not config.LAN:
         raise SystemExit("Refusing to listen on a public address without PS_ACCESS_TOKEN.")
     with socket.socket() as s:
         s.settimeout(0.5)
@@ -512,6 +580,9 @@ def main():
             raise SystemExit(f"Port {config.PORT} is already in use by another program. "
                              f"Close it or set PS_PORT to a free port.")
     print(f"Playlist Scope engine {VERSION} on http://{config.HOST}:{config.PORT}  (app: {DIST or 'not built'})", flush=True)
+    if config.LAN:
+        for ip in lan_ips():
+            print(f"  Phone (same Wi-Fi): http://{ip}:{config.PORT}/?k={config.PHONE_TOKEN}", flush=True)
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")
 
 

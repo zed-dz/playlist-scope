@@ -44,6 +44,7 @@ export default function LibraryView({ library, activeId, onSwitch, onAddClick, o
                 {entry.source === 'bundle' && 'From Python pipeline'}
                 {entry.source === 'batch' && 'Many links'}
                 {entry.source === 'upload' && 'Your file'}
+                {entry.source === 'notes' && 'Your notes'}
                 {entry.source === 'playlist' && 'YouTube playlist'}
               </span>
               {(

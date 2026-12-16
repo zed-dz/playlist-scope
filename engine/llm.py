@@ -6,12 +6,13 @@ Keys come from config.load_secrets(); they never reach the browser.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 
 import httpx
 
-from config import load_secrets
+from config import load_secrets, load_settings
 
 TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
@@ -77,7 +78,7 @@ def to_openai_messages(req: dict) -> list:
 
 
 def call_openai_like(name: str, url: str, key: str, model: str, req: dict, extra: dict | None = None,
-                     headers: dict | None = None) -> str:
+                     headers: dict | None = None, timeout=None) -> str:
     body = {"model": model, "messages": to_openai_messages(req),
             "max_tokens": int(req.get("max_tokens") or 2000), "temperature": req.get("temperature", 0.3)}
     if extra:
@@ -85,7 +86,7 @@ def call_openai_like(name: str, url: str, key: str, model: str, req: dict, extra
     h = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     if headers:
         h.update(headers)
-    r = httpx.post(url, json=body, headers=h, timeout=TIMEOUT)
+    r = httpx.post(url, json=body, headers=h, timeout=timeout or TIMEOUT)
     if r.status_code != 200:
         raise ProviderError(name, classify(r.status_code, r.text), r.status_code, r.text[:300])
     data = r.json()
@@ -152,6 +153,68 @@ def local_llm_up(url: str) -> bool:
         return False
 
 
+# Local AI on this PC: LM Studio (1234, or 1235 when 1234 is taken), Ollama
+# (11434) or llama.cpp-style servers (8080). The first one that answers wins.
+LOCAL_CANDIDATES = ["http://127.0.0.1:1234/v1", "http://127.0.0.1:1235/v1", "http://127.0.0.1:11434/v1", "http://127.0.0.1:8080/v1"]
+_local_cache = {"at": 0.0, "value": None}
+
+
+def find_local(start: bool = True) -> dict | None:
+    """{'url', 'model'} of a running local model server, or None. Cached 20 s.
+    start=True also starts LM Studio's server when it is installed but off."""
+    now = time.time()
+    if now - _local_cache["at"] < 20:
+        return _local_cache["value"]
+    urls = [load_secrets().get("LOCAL_LLM_URL")] + LOCAL_CANDIDATES
+    found = None
+    for url in [u for u in urls if u]:
+        try:
+            r = httpx.get(url.rstrip("/") + "/models", timeout=1.5)
+            if r.status_code >= 500:
+                continue
+            ids = [m.get("id", "") for m in (r.json().get("data") or [])]
+            chat = [i for i in ids if i and "embed" not in i.lower()]
+            if chat:
+                found = {"url": url.rstrip("/"), "model": chat[0]}
+                break
+        except (httpx.HTTPError, ValueError):
+            continue
+    if not found and start:
+        found = start_lmstudio()
+    if found or start:
+        _local_cache.update(at=now, value=found)
+    return found
+
+
+def start_lmstudio() -> dict | None:
+    """LM Studio is installed but its server is off: start it (models load on first use)."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+    lms = shutil.which("lms") or str(Path.home() / ".lmstudio" / "bin" / ("lms.exe" if os.name == "nt" else "lms"))
+    if not Path(lms).exists():
+        return None
+    try:
+        subprocess.run([lms, "server", "start"], capture_output=True, timeout=40)
+        st = json.loads(subprocess.run([lms, "server", "status", "--json"], capture_output=True, timeout=20, text=True).stdout or "{}")
+        out = subprocess.run([lms, "ls", "--json"], capture_output=True, timeout=20, text=True).stdout
+        models = [m.get("modelKey") or m.get("path") for m in json.loads(out or "[]") if m.get("type") == "llm"]
+        if models and st.get("running"):
+            return {"url": f"http://127.0.0.1:{int(st.get('port') or 1234)}/v1", "model": models[0]}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return None
+
+
+def call_local(req: dict) -> str:
+    loc = find_local()
+    if not loc:
+        raise ProviderError("local", "server_error", 0, "no local model running")
+    # No "thinking" pass: it doubles the wait and adds nothing to formatting jobs.
+    return call_openai_like("local", loc["url"] + "/chat/completions", "local", loc["model"], req,
+                            {"chat_template_kwargs": {"enable_thinking": False}}, timeout=900)
+
+
 # ------------------------------------------------------------ cascade
 # Every free provider we have a key for, best first. A provider that answers
 # "bad key" or "no credit" is skipped for a while, so one dead key never slows
@@ -214,10 +277,19 @@ def build_chain(req: dict, user_key: str | None = None) -> list[tuple[str, int, 
                           call_openai_like(label, url, key, model, r, extra, hdr)))
     for i, key in enumerate(keys_for(k, "ANTHROPIC_API_KEY")):
         chain.append(("anthropic" if i == 0 else f"anthropic#{i + 1}", 190_000, lambda r, key=key: call_anthropic(key, r)))
-    local = k.get("LOCAL_LLM_URL") or "http://127.0.0.1:8080/v1"
-    chain.append(("local", 30_000, lambda r: call_openai_like("local", local.rstrip("/") + "/chat/completions", "local", "local", r)))
+    local = ("local", 30_000, call_local)
+    # Setting "ai_backend": local = this PC's model first (no keys, no limits);
+    # local_only = never send text to a cloud provider.
+    mode = load_settings().get("ai_backend", "auto")
+    if mode == "local_only":
+        chain = [local]
+    elif mode == "local":
+        chain.insert(0, local)
+    else:
+        chain.append(local)
     if has_image(req):
-        chain = [c for c in chain if c[0].startswith(("gemini", "anthropic"))]
+        # Pictures: Gemini, Claude, or a local model that can see (it errors if it cannot, then the next is tried).
+        chain = [c for c in chain if c[0].startswith(("gemini", "anthropic")) or (c[0] == "local" and mode != "auto")]
     return chain
 
 
@@ -244,7 +316,7 @@ def complete(req: dict, user_key: str | None = None) -> dict:
         if COOLDOWN.get(label, 0) > now:
             tried.append({"provider": label, "kind": "cooling_down"})
             continue
-        if label == "local" and not local_llm_up((load_secrets().get("LOCAL_LLM_URL") or "http://127.0.0.1:8080/v1")):
+        if label == "local" and not find_local():
             tried.append({"provider": label, "kind": "offline"})
             continue
         t0 = time.time()
