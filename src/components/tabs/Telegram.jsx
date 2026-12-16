@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
-import { useEngine, telegramApi } from '../../lib/engine.js';
-import { buildPayloadFromVideos } from '../../lib/ingest.js';
+import { useEngine, telegramApi, withToken, ENGINE_BASE } from '../../lib/engine.js';
 import { fmtTime } from '../../lib/transcript.js';
 
 // Telegram: read a channel (or one voice note link) as you, keep Telegram's
@@ -10,23 +9,20 @@ import { fmtTime } from '../../lib/transcript.js';
 
 const OTHER = 'Other audio';
 const STATE = {
-  new: { label: 'Not done', cls: 'chip-muted' },
-  queued: { label: 'Waiting', cls: 'chip-info' },
-  downloading: { label: 'Downloading', cls: 'chip-info' },
-  transcribing: { label: 'Writing out', cls: 'chip-warn' },
-  ready: { label: 'Ready', cls: 'chip-success' },
-  error: { label: 'Failed', cls: 'chip-danger' },
+  new: { label: 'Not started', cls: '' },
+  queued: { label: 'Waiting', cls: 'wait' },
+  downloading: { label: 'Downloading', cls: 'run' },
+  transcribing: { label: 'Listening', cls: 'run' },
+  notes: { label: 'Writing notes', cls: 'run' },
+  ready: { label: 'Text only', cls: '' },
+  done: { label: 'Read', cls: 'done' },
+  error: { label: 'Failed', cls: 'err' },
 };
-const BUSY = new Set(['queued', 'downloading', 'transcribing']);
+const BUSY = new Set(['queued', 'downloading', 'transcribing', 'notes']);
 
-function hash(s) {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-  return (h >>> 0).toString(36);
-}
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-export default function TelegramTab({ toast, onAdded }) {
+export default function TelegramTab({ toast }) {
   const engine = useEngine();
   const [st, setSt] = useState(null);       // login status
   const [err, setErr] = useState('');
@@ -50,7 +46,7 @@ export default function TelegramTab({ toast, onAdded }) {
     {err && <div className="tg-err">{err}</div>}
     {!st.app && <AppSetup onSaved={refreshStatus} setErr={setErr} busy={busy} setBusy={setBusy} />}
     {st.app && !st.authorized && <Login st={st} onDone={refreshStatus} setErr={setErr} busy={busy} setBusy={setBusy} />}
-    {st.app && st.authorized && <Channels me={st.name} toast={toast} onAdded={onAdded} setErr={setErr}
+    {st.app && st.authorized && <Channels me={st.name} toast={toast} setErr={setErr}
       onLogout={async () => { await telegramApi.logout(); refreshStatus(); }} />}
   </div>;
 }
@@ -142,33 +138,38 @@ function Login({ st, onDone, setErr, busy, setBusy }) {
   </section>;
 }
 
-// ------------------------------------------------------------ step 3: channels
-function Channels({ me, toast, onAdded, setErr, onLogout }) {
+// ------------------------------------------------------------ step 3: channels → series → lessons
+// One button per series does everything on the PC: download, write out
+// (Whisper), then the study notes. Each finished lesson opens as a document.
+function studyUrl(videoId) { return withToken(`${ENGINE_BASE}/api/study/${encodeURIComponent(videoId)}.html`); }
+function seriesUrl(chId, name) { return withToken(`${ENGINE_BASE}/api/telegram/channels/${encodeURIComponent(chId)}/series.html?series=${encodeURIComponent(name)}`); }
+const arNum = (n) => String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
+
+function Channels({ me, toast, setErr, onLogout }) {
   const [link, setLink] = useState(() => { try { const l = localStorage.getItem('ps_tg_link') || ''; localStorage.removeItem('ps_tg_link'); return l; } catch { return ''; } });
   const [list, setList] = useState([]);
-  const [data, setData] = useState(null);       // scan result with item states
-  const [scanning, setScanning] = useState(null); // {scanned}
-  const [sel, setSel] = useState(new Set());
-  const [lang, setLang] = useState('ar');
-  const [open, setOpen] = useState({});
+  const [data, setData] = useState(null);
+  const [scanning, setScanning] = useState(null);
+  const [openS, setOpenS] = useState(null);
+  const [adding, setAdding] = useState(false);
   const aliveRef = useRef(true);
   useEffect(() => () => { aliveRef.current = false; }, []);
 
   useEffect(() => {
-    const onLink = (e) => { try { localStorage.removeItem('ps_tg_link'); } catch {} setLink(String(e.detail || '')); };
+    const onLink = (e) => { try { localStorage.removeItem('ps_tg_link'); } catch {} setLink(String(e.detail || '')); setAdding(true); };
     window.addEventListener('ps-tg-link', onLink);
     return () => window.removeEventListener('ps-tg-link', onLink);
   }, []);
   useEffect(() => { telegramApi.channels().then(r => setList(r.channels || [])).catch(() => {}); }, [data?.channel?.id]);
-  // Coming back to the tab: open the channel you had open.
   useEffect(() => {
     let last = null; try { last = localStorage.getItem('ps_tg_last'); } catch {}
-    if (last && !link) telegramApi.channel(last).then(d => aliveRef.current && setData(cur => cur || d)).catch(() => {});
+    if (link) { setAdding(true); return; }
+    if (last) telegramApi.channel(last).then(d => aliveRef.current && setData(cur => cur || d)).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (data?.channel?.id && !(data.items.length === 1 && data.scan_id)) { try { localStorage.setItem('ps_tg_last', String(data.channel.id)); } catch {} } }, [data?.channel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const scan = async (l = link) => {
-    setErr(''); setData(null); setSel(new Set()); setScanning({ scanned: 0 });
+    setErr(''); setScanning({ scanned: 0 });
     try {
       const { id } = await telegramApi.scan(l);
       for (;;) {
@@ -176,34 +177,25 @@ function Channels({ me, toast, onAdded, setErr, onLogout }) {
         if (!aliveRef.current) return;
         const j = await telegramApi.scanJob(id);
         if (j.status === 'error') throw new Error(j.error || 'Could not read the channel.');
-        if (j.status === 'done') { setData({ ...j.data, scan_id: id }); break; }
+        if (j.status === 'done') { setData({ ...j.data, scan_id: id }); setAdding(false); setLink(''); break; }
         setScanning({ scanned: j.scanned || 0 });
       }
     } catch (e) { setErr(e.message); }
     setScanning(null);
   };
-  const openSaved = async (c) => {
-    setErr('');
-    try { setData(await telegramApi.channel(c.id)); setSel(new Set()); }
-    catch (e) { setErr(e.message); }
-  };
 
-  // Keep states fresh while something runs.
-  const running = data?.items?.some(it => BUSY.has(it.state));
+  const busyCount = data?.items?.filter(it => BUSY.has(it.state)).length || 0;
   useEffect(() => {
-    if (!running || !data?.channel) return;
+    if (!busyCount || !data?.channel) return;
     const t = setInterval(async () => {
       try {
-        const fresh = data.scan_id && data.items.length === 1
-          ? (await telegramApi.scanJob(data.scan_id)).data
-          : await telegramApi.channel(data.channel.id);
-        if (fresh) setData(d => ({ ...fresh, scan_id: d?.scan_id }));
+        const fresh = data.scan_id && data.items.length === 1 ? (await telegramApi.scanJob(data.scan_id)).data : await telegramApi.channel(data.channel.id);
+        if (fresh && aliveRef.current) setData(d => ({ ...fresh, scan_id: d?.scan_id }));
       } catch {}
     }, 4000);
     return () => clearInterval(t);
-  }, [running, data?.channel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [busyCount > 0, data?.channel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Group by series, in the index order; items stay in Telegram order.
   const groups = useMemo(() => {
     if (!data) return [];
     const order = (data.series || []).map(s => s.name);
@@ -213,123 +205,105 @@ function Channels({ me, toast, onAdded, setErr, onLogout }) {
       if (!by.has(k)) by.set(k, []);
       by.get(k).push(it);
     }
-    return [...by.entries()].filter(([, items]) => items.length).map(([name, items]) => ({
-      name, items,
+    const out = [...by.entries()].filter(([, items]) => items.length).map(([name, items]) => ({
+      name, items, other: name === OTHER,
       subject: (data.series || []).find(s => s.name === name)?.subject || '',
-      ready: items.filter(i => i.state === 'ready').length,
+      done: items.filter(i => i.state === 'done').length,
       busy: items.filter(i => BUSY.has(i.state)).length,
+      failed: items.filter(i => i.state === 'error').length,
+      minutes: Math.round(items.reduce((a, i) => a + (i.duration || 0), 0) / 60),
     }));
+    return [...out.filter(g => !g.other), ...out.filter(g => g.other)];
   }, [data]);
 
-  const process = async (items) => {
-    const ids = items.filter(i => i.state === 'new' || i.state === 'error').map(i => i.msg_id);
-    if (!ids.length) { toast?.push('These are already done or running.', { type: 'info' }); return; }
+  const make = async (items, label) => {
+    const ids = items.filter(i => i.state !== 'done' && !BUSY.has(i.state)).map(i => i.msg_id);
+    if (!ids.length) return;
     setErr('');
     try {
-      await telegramApi.process({ channel_id: data.channel.id, scan_id: data.scan_id, msg_ids: ids, language: lang });
-      toast?.push(`Started ${ids.length} lesson${ids.length === 1 ? '' : 's'}. The PC downloads them, then writes them out.`, { type: 'success' });
-      setSel(new Set());
-      setData(d => ({ ...d, items: d.items.map(i => ids.includes(i.msg_id) ? { ...i, state: 'queued' } : i) }));
+      await telegramApi.process({ channel_id: data.channel.id, scan_id: data.scan_id, msg_ids: ids, language: 'ar' });
+      toast?.push(`${label}: started ${ids.length} lesson${ids.length === 1 ? '' : 's'}. You can close the app; the PC keeps going.`, { type: 'success' });
+      setData(d => ({ ...d, items: d.items.map(i => ids.includes(i.msg_id) ? { ...i, state: i.state === 'ready' ? 'notes' : 'queued', progress: 0, error: null } : i) }));
     } catch (e) { setErr(e.message); }
   };
 
-  // A series becomes one library item, lessons in Telegram order.
-  const toLibrary = async (g) => {
-    const ready = g.items.filter(i => i.state === 'ready');
-    if (!ready.length) { toast?.push('No lesson in this series is ready yet.', { type: 'info' }); return; }
-    setErr('');
-    try {
-      const videos = [];
-      for (const it of ready) {
-        const r = await telegramApi.transcript(it.video_id);
-        videos.push({
-          id: it.video_id, title: it.title, uploader: data.channel.title, url: it.link, thumbnail: null,
-          duration: r.duration || it.duration || 0, duration_hms: (r.duration || it.duration) ? fmtTime(r.duration || it.duration) : '',
-          upload_date: (it.date || '').slice(0, 10).replace(/-/g, ''),
-          content_lang: r.lang, transcript: r.text, transcript_lang: r.lang, transcript_source: 'whisper',
-          segments: r.segments, bullets: [], tools_mentioned: [], description_links: [], source: 'telegram',
-        });
-      }
-      const title = g.name === OTHER ? `${data.channel.title}` : g.name;
-      const id = `tg-${Math.abs(data.channel.id)}-${hash(g.name)}`;
-      const payload = buildPayloadFromVideos(videos, title, { id, url: data.channel.username ? `https://t.me/${data.channel.username}` : '' });
-      payload.meta.playlist_uploader = data.channel.title;
-      payload.synthesis_md = `# ${title}\n\n_${ready.length} of ${g.items.length} lessons from ${data.channel.title} on Telegram, in the channel's order._`;
-      await onAdded?.({ id, title, source: 'telegram', videoCount: videos.length, language: videos[0]?.content_lang || 'ar' }, payload, null);
-      toast?.push('Opened. Use تفريغ or Reports → درس on any lesson.', { type: 'success' });
-    } catch (e) { setErr(e.message); }
-  };
-
-  const toggle = (id) => setSel(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const selItems = data ? data.items.filter(i => sel.has(i.msg_id)) : [];
-
-  return <>
-    <section className="card p-4">
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <h3 className="ws-h" style={{ margin: 0 }}>Telegram lessons</h3>
-        <button className="btn-ghost text-xs" onClick={onLogout} title="Log out of Telegram on this PC">{me ? `${me} · ` : ''}Log out</button>
+  // ---- no channel open: the channel list
+  if (!data || adding) {
+    return <section className="tgx-panel">
+      <div className="tgx-head">
+        <div><div className="tgx-eyebrow">Telegram</div><h2 className="tgx-h">Your lesson channels</h2></div>
+        <button className="tgx-link" onClick={onLogout} title="Log out of Telegram on this PC">{me || 'Log out'}</button>
       </div>
-      <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>Paste a channel link, or the link of one voice note. The app keeps the channel's order and groups lessons by its pinned list.</p>
-      <div className="tg-form">
-        <input className="input-base" placeholder="https://t.me/channel" value={link} onChange={e => setLink(e.target.value)}
+      {list.length > 0 && !adding && <ul className="tgx-channels">
+        {list.map(c => <li key={c.id}><button onClick={async () => { try { setData(await telegramApi.channel(c.id)); } catch (e) { setErr(e.message); } }}>
+          <span className="tgx-ch-title" dir="auto">{c.title}</span><span className="tgx-ch-meta">{c.items} recordings</span><Icon name="skip" size={14} />
+        </button></li>)}
+      </ul>}
+      <label className="tgx-label" htmlFor="tg-link">Add a channel or one voice note</label>
+      <div className="tgx-add">
+        <input id="tg-link" className="input-base" inputMode="url" placeholder="t.me/channel" value={link} onChange={e => setLink(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && link.trim()) scan(); }} />
-        <button className="btn-primary" disabled={!link.trim() || !!scanning} onClick={() => scan()}><Icon name="search" size={14} /> Read</button>
+        <button className="btn-primary" disabled={!link.trim() || !!scanning} onClick={() => scan()}>{scanning ? 'Reading…' : 'Read'}</button>
       </div>
-      {scanning && <p className="text-sm mt-2" style={{ color: 'var(--text-2)' }}>Reading the channel… {scanning.scanned ? `${scanning.scanned} posts so far` : ''}</p>}
-      {!data && !scanning && list.length > 0 && <div className="flex flex-wrap gap-2 mt-3">
-        {list.map(c => <button key={c.id} className="chip chip-clickable" onClick={() => openSaved(c)}>{c.title} · {c.items}</button>)}
-      </div>}
-    </section>
+      {scanning && <p className="tgx-hint">Reading the channel{scanning.scanned ? ` · ${scanning.scanned} posts` : ''}…</p>}
+      {data && adding && <button className="tgx-link mt-3" onClick={() => setAdding(false)}>Back to {data.channel.title}</button>}
+    </section>;
+  }
 
-    {data && <section className="card p-4 mt-3">
-      <div className="tg-head">
-        <div>
-          <div className="ws-h" style={{ margin: 0 }}>{data.channel.title}</div>
-          <div className="text-xs" style={{ color: 'var(--text-3)' }}>{data.items.length} audio · {data.items.filter(i => i.state === 'ready').length} ready{data.index ? ' · grouped by the pinned list' : ''}</div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select className="input-base" value={lang} onChange={e => setLang(e.target.value)} style={{ width: 'auto' }}>
-            <option value="ar">العربية</option><option value="auto">Auto</option><option value="en">English</option><option value="fr">Français</option>
-          </select>
-          {data.scan_id && <button className="btn-ghost" onClick={() => scan(data.channel.username ? `https://t.me/${data.channel.username}` : link)} title="Read the channel again for new posts"><Icon name="refresh" size={14} /></button>}
-        </div>
+  const total = data.items.length;
+  const doneAll = data.items.filter(i => i.state === 'done').length;
+
+  return <section className="tgx-panel">
+    <div className="tgx-head">
+      <div className="min-w-0">
+        <button className="tgx-eyebrow tgx-back" onClick={() => setAdding(true)}><Icon name="list" size={12} /> Channels</button>
+        <h2 className="tgx-h" dir="auto">{data.channel.title}</h2>
+        <div className="tgx-sub">{total} recordings · {groups.filter(g => !g.other).length} series · {doneAll} with notes{busyCount ? ` · ${busyCount} in progress` : ''}</div>
       </div>
-      {sel.size > 0 && <div className="tg-selbar">
-        <span>{sel.size} chosen</span>
-        <button className="btn-primary" onClick={() => process(selItems)}><Icon name="mic" size={14} /> Write out</button>
-        <button className="btn-ghost" onClick={() => setSel(new Set())}>Clear</button>
-      </div>}
+      {data.channel.username && <button className="btn-icon" onClick={() => scan(`https://t.me/${data.channel.username}`)} disabled={!!scanning} title="Look for new posts"><Icon name="refresh" size={15} /></button>}
+    </div>
+    {scanning && <p className="tgx-hint">Looking for new posts…</p>}
+
+    <ul className="tgx-series">
       {groups.map(g => {
-        const isOpen = open[g.name] ?? groups.length <= 2;
-        return <div key={g.name} className="tg-group">
-          <button className="tg-group-head" onClick={() => setOpen(o => ({ ...o, [g.name]: !isOpen }))} aria-expanded={isOpen}>
-            <span className="tg-group-name" dir="auto">{g.name}</span>
-            <span className="tg-count">{g.ready}/{g.items.length}{g.busy ? ` · ${g.busy} running` : ''}</span>
+        const open = openS === g.name;
+        const left = g.items.length - g.done;
+        const pct = g.items.length ? (g.done / g.items.length) * 100 : 0;
+        const run = g.items.length ? (g.busy / g.items.length) * 100 : 0;
+        return <li key={g.name} className={`tgx-s ${open ? 'open' : ''} ${g.other ? 'other' : ''}`}>
+          <button className="tgx-s-top" onClick={() => setOpenS(open ? null : g.name)} aria-expanded={open}>
+            <span className="tgx-s-name" dir="auto">{g.other ? 'Other recordings' : g.name}</span>
+            <span className="tgx-s-meta" dir="ltr">{g.items.length} lessons · {g.minutes >= 60 ? `${Math.floor(g.minutes / 60)} h ${g.minutes % 60} min` : `${g.minutes} min`}{g.subject ? <> · <bdi dir="rtl">{g.subject}</bdi></> : null}</span>
+            <span className="tgx-meter" aria-hidden="true"><i style={{ width: `${pct}%` }} /><b style={{ width: `${run}%` }} /></span>
+            <span className="tgx-s-state">{g.done === g.items.length ? 'All notes ready' : g.busy ? `Working · ${g.done} of ${g.items.length} ready` : g.done ? `${g.done} of ${g.items.length} ready` : 'Not started'}</span>
           </button>
-          <div className="tg-group-actions">
-            {g.ready < g.items.length && <button className="btn-ghost text-xs" onClick={() => process(g.items)}><Icon name="mic" size={12} /> Write out all</button>}
-            {g.ready > 0 && <button className="btn-primary text-xs" onClick={() => toLibrary(g)}><Icon name="book" size={12} /> Open {g.ready} as reading</button>}
+          <div className="tgx-s-actions">
+            {left > g.busy && <button className="btn-primary" onClick={() => make(g.items, g.other ? 'Other recordings' : g.name)}>
+              <Icon name="sparkles" size={14} /> {g.done || g.busy ? `Make the other ${left - g.busy}` : `Make study notes · ${g.items.length}`}</button>}
+            {g.done > 0 && !g.other && <a className="btn-ghost" href={seriesUrl(data.channel.id, g.name)} target="_blank" rel="noreferrer"><Icon name="book" size={14} /> Open the series</a>}
           </div>
-          {isOpen && <ul className="tg-items">
-            {g.items.map(it => {
+          {open && <ol className="tgx-lessons">
+            {g.items.map((it, i) => {
               const s = STATE[it.state] || STATE.new;
-              return <li key={it.msg_id} className="tg-item">
-                <input type="checkbox" checked={sel.has(it.msg_id)} disabled={it.state === 'ready' || BUSY.has(it.state)}
-                  onChange={() => toggle(it.msg_id)} aria-label={`Choose ${it.title}`} />
-                <div className="tg-item-main">
-                  <div className="tg-item-title" dir="auto">{it.lesson ? <span className="tg-n">{it.lesson}</span> : null}{it.title}</div>
-                  <div className="tg-item-meta">
-                    {it.duration ? fmtTime(it.duration) : ''}{it.date ? ` · ${it.date.slice(0, 10)}` : ''}
-                    {it.error ? <span className="tg-item-err"> · {it.error}</span> : null}
-                  </div>
-                </div>
-                <span className={`chip ${s.cls}`}>{s.label}{BUSY.has(it.state) && it.progress ? ` ${Math.round(it.progress * 100)}%` : ''}</span>
+              const isDone = it.state === 'done';
+              const Row = isDone ? 'a' : 'div';
+              return <li key={it.msg_id}>
+                <Row className={`tgx-l ${isDone ? 'done' : ''}`} {...(isDone ? { href: studyUrl(it.video_id), target: '_blank', rel: 'noreferrer' } : {})}>
+                  <span className="tgx-l-n">{arNum(it.lesson || i + 1)}</span>
+                  <span className="tgx-l-main">
+                    <span className="tgx-l-title" dir="auto">{it.title}</span>
+                    <span className="tgx-l-meta">{it.duration ? fmtTime(it.duration) : ''}{it.error ? <em> · {it.error}</em> : null}</span>
+                  </span>
+                  {isDone ? <span className="tgx-pill done">Read <Icon name="skip" size={11} /></span>
+                    : BUSY.has(it.state) ? <span className={`tgx-pill ${s.cls}`}>{s.label}{it.progress && it.state !== 'notes' ? ` ${Math.round(it.progress * 100)}%` : ''}</span>
+                    : <button className="tgx-pill make" onClick={() => make([it], it.title)}>{it.state === 'error' ? 'Try again' : 'Make'}</button>}
+                </Row>
               </li>;
             })}
-          </ul>}
-        </div>;
+          </ol>}
+        </li>;
       })}
-      {!data.items.length && <p className="text-sm" style={{ color: 'var(--text-2)' }}>No voice notes or audio files found here.</p>}
-    </section>}
-  </>;
+    </ul>
+    {!total && <p className="tgx-hint">This channel has no voice notes or audio files.</p>}
+  </section>;
 }

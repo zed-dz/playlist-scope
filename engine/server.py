@@ -30,6 +30,7 @@ import llm  # noqa: E402
 import media  # noqa: E402
 from transcribe import MODELS, Transcriber, load_cached  # noqa: E402
 import cloud_stt  # noqa: E402
+import study  # noqa: E402
 
 VERSION = "4.0.0"
 ALLOWED_ORIGINS = [
@@ -682,7 +683,14 @@ def _tg_item_state(t, ch_id, items: list[dict]) -> list[dict]:
     for it in items:
         vid = t.video_id(ch_id, it["msg_id"])
         st, prog, err = "new", 0.0, None
-        if load_cached(vid):
+        sq = study.queue.state(vid)
+        if study.load(vid):
+            st, prog = "done", 1.0
+        elif load_cached(vid) and sq and sq["status"] in ("waiting", "working"):
+            st, prog = "notes", 0.5
+        elif load_cached(vid) and sq and sq["status"] == "error":
+            st, err = "error", sq.get("error")
+        elif load_cached(vid):
             st, prog = "ready", 1.0
         elif vid in tx and tx[vid]["status"] in ("queued", "running"):
             st, prog = "transcribing", tx[vid].get("progress") or 0.0
@@ -734,10 +742,15 @@ async def tg_process(request: Request):
     if not data:
         raise HTTPException(400, "Read the channel first.")
     want = {int(x) for x in (d.get("msg_ids") or [])}
-    items = [it for it in data["items"] if it["msg_id"] in want and not load_cached(t.video_id(data["channel"]["id"], it["msg_id"]))]
-    if not items:
-        return {"jobs": [], "note": "Nothing new to do. These are already written out."}
-    return {"jobs": t.submit(data["channel"], items, d.get("language") or "ar", transcriber, downloads)}
+    chosen = [it for it in data["items"] if it["msg_id"] in want]
+    ch = data["channel"]
+    for it in chosen:  # study notes are made as soon as each transcript is ready
+        study.queue.add(t.video_id(ch["id"], it["msg_id"]), {
+            "title": it.get("title"), "series": it.get("series"), "lesson": it.get("lesson"),
+            "channel": ch.get("title"), "link": it.get("link"), "date": it.get("date")}, force=bool(d.get("remake")))
+    items = [it for it in chosen if not load_cached(t.video_id(ch["id"], it["msg_id"]))]
+    jobs = t.submit(ch, items, d.get("language") or "ar", transcriber, downloads) if items else []
+    return {"jobs": jobs, "queued_notes": len(chosen)}
 
 
 @app.get("/api/telegram/jobs")
@@ -749,6 +762,55 @@ def tg_jobs():
 def tg_cancel(jid: str):
     _tg().cancel(jid)
     return {"ok": True}
+
+
+# ------------------------------------------------------------ study notes (one lesson -> a reading document)
+@app.get("/api/study/{video_id}.html")
+def study_html(video_id: str, request: Request):
+    from fastapi.responses import HTMLResponse
+    import study_page
+    doc = study.load(video_id)
+    if not doc:
+        raise HTTPException(404, "These notes are not made yet.")
+    token = request.query_params.get("token", "")
+    media = ""
+    if downloads.find_file(video_id):
+        media = f"/api/media/video/{video_id}" + (f"?token={token}" if token else "")
+    return HTMLResponse(study_page.render(doc, token=token, media_url=media))
+
+
+@app.get("/api/study/{video_id}")
+def study_json(video_id: str):
+    doc = study.load(video_id)
+    if not doc:
+        st = study.queue.state(video_id)
+        raise HTTPException(404, (st or {}).get("error") or "These notes are not made yet.")
+    return doc
+
+
+@app.post("/api/study/{video_id}/remake")
+def study_remake(video_id: str):
+    old = study.load(video_id) or {}
+    study.queue.add(video_id, {k: old.get(k) for k in ("title", "series", "lesson", "channel", "link", "date")}, force=True)
+    return {"ok": True}
+
+
+@app.get("/api/telegram/channels/{channel_id}/series.html")
+def tg_series_page(channel_id: str, series: str, request: Request):
+    from fastapi.responses import HTMLResponse
+    import study_page
+    t = _tg()
+    data = t.cached(channel_id)
+    if not data:
+        raise HTTPException(404, "Read this channel first.")
+    rows = []
+    for it in data["items"]:
+        if (it.get("series") or "") != series:
+            continue
+        vid = t.video_id(data["channel"]["id"], it["msg_id"])
+        rows.append({"video_id": vid, "title": it.get("title"), "lesson": it.get("lesson"), "doc": study.load(vid)})
+    return HTMLResponse(study_page.render_series(series or data["channel"]["title"], data["channel"]["title"], rows,
+                                                 token=request.query_params.get("token", "")))
 
 
 def find_dist() -> Path | None:

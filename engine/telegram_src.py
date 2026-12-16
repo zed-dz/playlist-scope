@@ -159,6 +159,56 @@ def assign_by_likeness(items: list[dict], series: list[dict]):
             it["series"] = best
 
 
+LESSON_WORDS = re.compile(r"(?:الدرس|الدّرس|درس|المجلس|مجلس|الحلقة|حلقة|المحاضرة|الشريط|رقم|lesson|part|ep)\b", re.I)
+
+
+def caption_stem(label: str) -> str:
+    """'الدرس (٣) من شرح الأربعين.mp3' -> 'شرح الأربعين'."""
+    t = (label or "").splitlines()[0] if label else ""
+    t = re.sub(r"\.(mp3|m4a|ogg|oga|opus|wav|aac|flac|mp4)$", "", t, flags=re.I).replace("_", " ")
+    t = HARAKAT.sub("", t).translate(AR_DIGITS)
+    t = re.sub(r"^[^\w؀-ۿ]+", "", t)  # emoji, bullets
+    left = re.split(r"\s*/\s*", t)[0]
+    if len(tokens(re.sub(r"[\(\[]?\s*\d+\s*[\)\]]?", " ", left))) >= 2:  # 'الفقه الميسر (5)/ كتاب ...' -> the series part
+        t = left
+    t = re.sub(r"[\(\[]?\s*\d+\s*[\)\]]?", " ", t)
+    t = LESSON_WORDS.sub(" ", t)
+    for w in sorted(ORDINALS, key=len, reverse=True):
+        t = t.replace(w, " ")
+    t = re.sub(r"^[\s\-–:/|،.من في]+", "", t)
+    t = re.sub(r"[\s\-–:/|،.]+$", "", t)
+    t = re.sub(r"^(?:من|في)\s+", "", t.strip())
+    return re.sub(r"\s+", " ", t).strip(" -–/|:،.")
+
+
+def group_by_caption(items: list[dict]) -> list[dict]:
+    """Channels with no index: lessons whose captions share most words form a series."""
+    groups: list[dict] = []
+    for it in items:
+        label = it["caption"] or it["audio_title"] or it["file_name"] or ""
+        stem = caption_stem(label)
+        tk = tokens(stem)
+        if not tk:
+            continue
+        best, score = None, 0.0
+        for g in groups:
+            j = len(tk & g["tokens"]) / max(1, len(tk | g["tokens"]))
+            if j > score:
+                best, score = g, j
+        if best and score >= 0.6:
+            best["items"].append(it)
+        else:
+            groups.append({"name": stem, "tokens": tk, "items": [it]})
+    out = []
+    for g in groups:
+        if len(g["items"]) < 2:
+            continue
+        for it in g["items"]:
+            it["series"] = g["name"]
+        out.append({"name": g["name"], "subject": "", "tokens": sorted(g["tokens"]), "need": []})
+    return out
+
+
 def safe(s: str, n: int = 90) -> str:
     s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", s or "")
     s = re.sub(r"\s+", " ", s).strip(" .")
@@ -394,6 +444,8 @@ class TG:
             label = it["caption"] or it["audio_title"] or it["file_name"]
             it["series"] = match_series(label, series) if series else ""
         assign_by_likeness(data["items"], series)
+        if not series:  # no pinned list: group lessons by how their captions look
+            series = group_by_caption(data["items"])
         for it in data["items"]:
             label = it["caption"] or it["audio_title"] or it["file_name"]
             it["lesson"] = lesson_number(label)

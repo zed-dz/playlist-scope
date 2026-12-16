@@ -1006,3 +1006,54 @@
 .tg-item-meta { font-size: .72rem; color: var(--text-3); }
 .tg-item-err { color: var(--danger); }
 .tg-item .chip { flex: none; font-size: .7rem; }
+
+/* ---------------- Telegram, phone first (tgx) */
+.tgx-panel { max-width: 760px; margin: 0 auto; }
+.tgx-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.tgx-eyebrow { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.tgx-back { background: none; border: 0; padding: 6px 0; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; min-height: 32px; }
+.tgx-h { font-family: 'Noto Naskh Arabic', 'Amiri', serif; font-weight: 700; font-size: 1.55rem; line-height: 1.45; color: var(--text-0); margin: 2px 0 2px; overflow-wrap: anywhere; }
+.tgx-sub, .tgx-hint { font-size: .8rem; color: var(--text-2); }
+.tgx-hint { margin: 10px 2px; }
+.tgx-link { background: none; border: 0; color: var(--text-2); font-size: .8rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 8px 0; min-height: 36px; }
+.tgx-label { display: block; font-size: .8rem; color: var(--text-1); margin: 18px 0 6px; }
+.tgx-add { display: flex; gap: 8px; }
+.tgx-add .input-base { flex: 1; min-width: 0; }
+.tgx-channels { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.tgx-channels button { width: 100%; display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; text-align: start; background: var(--bg-1); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; color: var(--text-0); cursor: pointer; min-height: 60px; }
+.tgx-channels button:hover { border-color: var(--accent-deep); }
+.tgx-ch-title { font-family: 'Noto Naskh Arabic', serif; font-weight: 600; font-size: 1.05rem; }
+.tgx-ch-meta { font-size: .75rem; color: var(--text-2); }
+.tgx-series { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.tgx-s { background: var(--bg-1); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+.tgx-s.open { border-color: var(--border-strong); }
+.tgx-s.other { background: transparent; border-style: dashed; }
+.tgx-s-top { width: 100%; display: grid; gap: 4px; text-align: start; background: none; border: 0; color: inherit; padding: 16px 16px 10px; cursor: pointer; }
+.tgx-s-name { font-family: 'Noto Naskh Arabic', 'Amiri', serif; font-weight: 700; font-size: 1.2rem; line-height: 1.5; color: var(--text-0); }
+.tgx-s.other .tgx-s-name { font-family: inherit; font-size: 1rem; font-weight: 600; color: var(--text-1); }
+.tgx-s-meta { font-size: .75rem; color: var(--text-2); }
+.tgx-meter { position: relative; display: block; height: 4px; border-radius: 4px; background: var(--bg-3); margin-top: 8px; overflow: hidden; }
+.tgx-meter i, .tgx-meter b { position: absolute; top: 0; bottom: 0; inset-inline-start: 0; border-radius: 4px; }
+.tgx-meter i { background: var(--success); z-index: 1; }
+.tgx-meter b { background: var(--accent); opacity: .55; inset-inline-start: auto; inset-inline-end: 0; }
+.tgx-s-state { font-size: .75rem; color: var(--text-1); }
+.tgx-s-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 14px; }
+.tgx-s-actions .btn-primary, .tgx-s-actions .btn-ghost { min-height: 40px; text-decoration: none; }
+.tgx-lessons { list-style: none; margin: 0; padding: 0 8px 8px; border-top: 1px solid var(--border); }
+.tgx-l { display: flex; align-items: center; gap: 12px; padding: 12px 8px; border-radius: 12px; color: inherit; text-decoration: none; min-height: 56px; }
+.tgx-l.done:hover, .tgx-l.done:focus-visible { background: var(--bg-2); }
+.tgx-l + .tgx-l, li + li > .tgx-l { border-top: 1px solid var(--border); }
+.tgx-l-n { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--bg-3); color: var(--text-1); font-family: 'Noto Naskh Arabic', serif; font-size: .9rem; }
+.tgx-l.done .tgx-l-n { background: rgba(132, 204, 138, .14); color: var(--success); }
+.tgx-l-main { flex: 1; min-width: 0; display: grid; }
+.tgx-l-title { font-family: 'Noto Naskh Arabic', serif; font-size: .98rem; line-height: 1.6; color: var(--text-0); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tgx-l-meta { font-size: .7rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.tgx-l-meta em { color: var(--danger); font-style: normal; }
+.tgx-pill { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: .72rem; padding: 6px 10px; border-radius: 99px; border: 1px solid var(--border-strong); color: var(--text-2); background: transparent; white-space: nowrap; }
+.tgx-pill.run { color: var(--accent-bright); border-color: var(--accent-deep); background: var(--accent-soft); }
+.tgx-pill.wait { color: var(--info); border-color: rgba(126,182,212,.35); }
+.tgx-pill.done { color: var(--success); border-color: rgba(132,204,138,.35); }
+.tgx-pill.err { color: var(--danger); border-color: rgba(224,123,106,.35); }
+.tgx-pill.make { color: var(--text-0); cursor: pointer; min-height: 32px; }
+.tgx-pill.make:hover { border-color: var(--accent); color: var(--accent-bright); }
+@media (max-width: 480px) { .tgx-h { font-size: 1.35rem; } .tgx-s-actions > * { flex: 1 1 auto; justify-content: center; } }
