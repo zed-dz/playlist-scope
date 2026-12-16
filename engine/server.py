@@ -583,9 +583,24 @@ def _tg_err(e: Exception):
     raise HTTPException(400, friendly or f"{name}: {msg[:200]}")
 
 
+def _qr_svg(url: str) -> str | None:
+    try:
+        import io
+        import qrcode
+        import qrcode.image.svg
+    except ImportError:
+        return None
+    buf = io.BytesIO()
+    qrcode.make(url, image_factory=qrcode.image.svg.SvgPathFillImage, box_size=8, border=2).save(buf)
+    return buf.getvalue().decode("utf-8")
+
+
 @app.get("/api/telegram/status")
 def tg_status():
-    return _tg().status()
+    st = _tg().status()
+    if st.get("qr_url"):
+        st["qr_svg"] = _qr_svg(st.pop("qr_url"))
+    return st
 
 
 @app.post("/api/telegram/app")
@@ -606,15 +621,7 @@ async def tg_login(request: Request):
     try:
         if d.get("qr"):
             r = await anyio.to_thread.run_sync(t.qr_start)
-            try:
-                import io
-                import qrcode
-                import qrcode.image.svg
-                buf = io.BytesIO()
-                qrcode.make(r["url"], image_factory=qrcode.image.svg.SvgPathFillImage, box_size=8, border=2).save(buf)
-                r["svg"] = buf.getvalue().decode("utf-8")
-            except ImportError:
-                pass
+            r["svg"] = _qr_svg(r.pop("url"))
             return r
         if d.get("phone"):
             return await anyio.to_thread.run_sync(t.send_code, str(d["phone"]).strip())

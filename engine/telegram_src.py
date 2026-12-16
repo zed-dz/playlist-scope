@@ -37,20 +37,35 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 HARAKAT = re.compile(r"[ؐ-ًؚ-ٰٟۖ-ۭـ]")
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 STOP = set("""شرح الشرح كتاب التعليق تعليق على علي من في عن الى إلى و ال ب ل درس الدرس دروس الدروس المجلس مجلس
-باب فصل رسالة المنظومة منظومة الطلابية لاخوة لإخوة العربية مع اول الاول الأول ثاني الثاني""".split())
+باب فصل رسالة مع اول الاول الأول ثاني الثاني mp3 m4a ogg تابع""".split())
 
 
 def norm(s: str) -> str:
     s = HARAKAT.sub("", s or "").translate(AR_DIGITS)
     s = re.sub("[إأآٱا]", "ا", s).replace("ى", "ي").replace("ة", "ه").replace("ؤ", "و").replace("ئ", "ي")
-    s = re.sub(r"[^\w\s]", " ", s)
+    s = re.sub(r"[^\w\s]|_", " ", s)
     return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def stem(w: str) -> str:
+    """Light Arabic stem so 'وآدابه', 'آداب' and 'لأحكام' meet: drop a leading و/ل/ب, 'ال', and a trailing ه/ها."""
+    if len(w) > 4 and w[0] in "ولب" and w[1:3] != "ال" and not w.startswith("ال"):
+        w = w[1:] if len(w) > 5 or w[1] == "ا" else w
+    if w.startswith("ال") and len(w) > 4:
+        w = w[2:]
+    elif w.startswith(("وال", "لل", "بال")) and len(w) > 5:
+        w = w[3:] if not w.startswith("لل") else w[2:]
+    if w.endswith("ها") and len(w) > 4:
+        w = w[:-2]
+    elif w.endswith("ه") and len(w) > 4:
+        w = w[:-1]
+    return w
 
 
 def tokens(s: str) -> set[str]:
     out = set()
     for w in norm(s).split():
-        w2 = w[2:] if w.startswith("ال") and len(w) > 4 else w
+        w2 = stem(w)
         if w not in STOP and w2 not in STOP and len(w2) > 1 and not w2.isdigit():
             out.add(w2)
     return out
@@ -64,7 +79,10 @@ ORDINALS = {"الأول": 1, "الاول": 1, "الثاني": 2, "الثالث":
 
 def lesson_number(text: str) -> int | None:
     t = HARAKAT.sub("", text or "").translate(AR_DIGITS)
-    m = re.search(r"(?:الدرس|الدّرس|درس|المجلس|مجلس|الحلقة|حلقة|المحاضرة|lesson|part)\s*[\(\[]?\s*(\d{1,4})", t, re.I)
+    m = re.search(r"(?:الدرس|الدّرس|درس|المجلس|مجلس|الحلقة|حلقة|المحاضرة|lesson|part)\s*(?:رقم)?\s*[\(\[]?\s*(\d{1,4})", t, re.I)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"[\(\[]\s*(\d{1,4})\s*[\)\]]", t)  # 'الفقه الميسر (5)/ ...'
     if m:
         return int(m.group(1))
     for word, n in sorted(ORDINALS.items(), key=lambda kv: -len(kv[0])):
@@ -96,10 +114,11 @@ def parse_index(text: str) -> list[dict]:
             parent = clean
             continue
         name, tk = clean, tokens(clean)
+        need = []
         if is_dash and parent:
-            name, tk = f"{parent} — {clean}", tokens(parent) | tokens(clean)
+            name, tk, need = f"{parent} — {clean}", tokens(parent) | tokens(clean), sorted(tokens(clean))
         if tk and not name.startswith(("فهرس", "فهرسة")):
-            series.append({"name": name, "subject": subject, "tokens": sorted(tk)})
+            series.append({"name": name, "subject": subject, "tokens": sorted(tk), "need": need})
     return series
 
 
@@ -109,12 +128,35 @@ def match_series(caption: str, series: list[dict]) -> str:
     best, score = "", 0.0
     for s in series:
         st = set(s["tokens"])
-        if not st:
+        if not st or (s.get("need") and not set(s["need"]) & ct):
             continue
         hit = len(st & ct) / len(st)
         if hit > score or (hit == score and best and len(s["name"]) > len(best)):
             best, score = s["name"], hit
     return best if score >= 0.5 else ""
+
+
+def assign_by_likeness(items: list[dict], series: list[dict]):
+    """Second pass: an unmatched caption joins the series whose OTHER captions
+    share most of its words (e.g. 'تيسير العلام ... المجلس 1' joins عمدة الأحكام
+    because later posts say 'شرح عمدة الأحكام (التعليق على تيسير العلام)')."""
+    words: dict[str, set[str]] = {}
+    for it in items:
+        if it["series"]:
+            words.setdefault(it["series"], set()).update(tokens((it["caption"] or it["audio_title"] or it["file_name"] or "").splitlines()[0]))
+    for it in items:
+        if it["series"]:
+            continue
+        ct = tokens((it["caption"] or it["audio_title"] or it["file_name"] or "").splitlines()[0] if (it["caption"] or it["audio_title"] or it["file_name"]) else "")
+        if len(ct) < 2:
+            continue
+        best, score = "", 0.0
+        for name, ws in words.items():
+            hit = len(ct & ws) / len(ct)
+            if hit > score:
+                best, score = name, hit
+        if score >= 0.75:
+            it["series"] = best
 
 
 def safe(s: str, n: int = 90) -> str:
@@ -184,7 +226,8 @@ class TG:
                 me = await c.get_me()
                 return {"app": True, "authorized": True, "name": " ".join(filter(None, [me.first_name, me.last_name])) or me.username or ""}
             return {"app": True, "authorized": False, "code_sent": bool(self.phone_hash),
-                    "need_password": self.need_password, "qr": self.qr_state}
+                    "need_password": self.need_password, "qr": self.qr_state,
+                    "qr_url": self.qr.url if self.qr is not None and self.qr_state == "waiting" else None}
         try:
             return self.run(go(), 30)
         except Exception as e:  # noqa: BLE001
@@ -226,15 +269,24 @@ class TG:
             self.qr_state = "waiting"
 
             async def wait():
-                try:
-                    await self.qr.wait(timeout=120)
-                    self.qr_state = "done"
-                except SessionPasswordNeededError:
-                    self.need_password = True
-                    self.qr_state = "need_password"
-                except Exception:  # noqa: BLE001  timeout or a new code was asked for
-                    if self.qr_state == "waiting":
-                        self.qr_state = "expired"
+                # A login code lives ~30 s, so make a fresh one until it is scanned (up to 5 minutes).
+                for _ in range(12):
+                    try:
+                        await self.qr.wait(timeout=25)
+                        self.qr_state = "done"
+                        return
+                    except SessionPasswordNeededError:
+                        self.need_password = True
+                        self.qr_state = "need_password"
+                        return
+                    except asyncio.TimeoutError:
+                        if self.qr_state != "waiting":
+                            return
+                        await self.qr.recreate()
+                    except Exception:  # noqa: BLE001
+                        break
+                if self.qr_state == "waiting":
+                    self.qr_state = "expired"
             asyncio.ensure_future(wait())
             return {"url": self.qr.url, "expires": self.qr.expires.timestamp()}
         return self.run(go(), 60)
@@ -334,11 +386,16 @@ class TG:
                     "scanned": n, "at": time.time()}
         data = self.run(go(), 900)
         # Series from the pinned index (the longest pinned post that looks like a list).
-        idx = max((p for p in data["pinned"] if p["text"].count("\n") >= 4), key=lambda p: len(p["text"]), default=None)
+        lists = [p for p in data["pinned"] if p["text"].count("\n") >= 4]
+        named = [p for p in lists if "فهرس" in norm(p["text"][:200])]  # the post called 'index' wins
+        idx = max(named or lists, key=lambda p: len(p["text"]), default=None)
         series = parse_index(idx["text"]) if idx else []
         for it in data["items"]:
             label = it["caption"] or it["audio_title"] or it["file_name"]
             it["series"] = match_series(label, series) if series else ""
+        assign_by_likeness(data["items"], series)
+        for it in data["items"]:
+            label = it["caption"] or it["audio_title"] or it["file_name"]
             it["lesson"] = lesson_number(label)
             it["title"] = (label.splitlines()[0] if label else f"Audio {it['msg_id']}")[:200]
         data["index"] = {"msg_id": idx["id"], "text": idx["text"]} if idx else None

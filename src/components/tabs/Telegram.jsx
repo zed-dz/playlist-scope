@@ -86,7 +86,7 @@ function Login({ st, onDone, setErr, busy, setBusy }) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [pw, setPw] = useState('');
-  const [qr, setQr] = useState(null);
+  const [qr, setQr] = useState(st.qr_svg ? { svg: st.qr_svg } : null);
   const onPc = typeof window !== 'undefined' && /^(127\.0\.0\.1|localhost)$/.test(window.location.hostname);
   const call = async (key, body) => {
     setBusy(key); setErr('');
@@ -104,6 +104,7 @@ function Login({ st, onDone, setErr, busy, setBusy }) {
         const s = await telegramApi.status().catch(() => null);
         if (!alive || !s) continue;
         if (s.authorized || s.qr === 'need_password') { setQr(null); onDone(); return; }
+        if (s.qr_svg) setQr(q => (q && q.svg === s.qr_svg ? q : { ...q, svg: s.qr_svg }));
         if (s.qr === 'expired') { setQr(null); setErr('The code expired. Press "Show a code" again.'); return; }
       }
     })();
@@ -123,7 +124,7 @@ function Login({ st, onDone, setErr, busy, setBusy }) {
   return <section className="card p-4">
     <h3 className="ws-h">Log in to Telegram</h3>
     {onPc && <>
-      <p className="text-sm mb-2" style={{ color: 'var(--text-2)' }}>Fastest: on your phone open Telegram → Settings → Devices → <b>Link Desktop Device</b>, then scan this code.</p>
+      <p className="text-sm mb-2" style={{ color: 'var(--text-2)' }}>Press Show a code. Then on your phone open Telegram → Settings → Devices → <b>Link Desktop Device</b>, and point the camera at the code. The code changes every 25 seconds; that is normal.</p>
       {qr ? <img className="tg-qr" alt="Telegram login code" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr.svg || '')}`} />
         : <button className="btn-primary mb-3" disabled={busy === 'qr'} onClick={async () => { const r = await call('qr', { qr: true }); if (r) setQr(r); }}><Icon name="grid" size={14} /> Show a code</button>}
       <div className="tg-or">or use your phone number</div>

@@ -99,6 +99,7 @@ function AppShell() {
     if (shared) { setAddUrl(shared); setAutoAdd(true); setAddOpen(true); }
     if (q.get('open') === 'watch') setWatchOpen(true);
     if (q.get('open') === 'library') setTab('library');
+    if (q.get('open') === 'telegram') setTab('telegram');
     if (shared || q.get('open') || q.get('source')) history.replaceState(null, '', window.location.pathname);
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
