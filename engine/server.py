@@ -545,6 +545,205 @@ def clip_status(jid: str):
 
 
 # ------------------------------------------------------------ web app
+# ------------------------------------------------------------ Telegram channels and voice notes
+_tg_mod = None
+_tg_scans: dict[str, dict] = {}
+
+
+def _tg():
+    """Load Telethon only when the Telegram tab is used (it is a big import)."""
+    global _tg_mod
+    if _tg_mod is None:
+        try:
+            import telegram_src
+        except ImportError as e:
+            raise HTTPException(503, "Telegram support is not installed on this PC (pip install telethon cryptg).") from e
+        _tg_mod = telegram_src
+    return _tg_mod.tg
+
+
+def _tg_err(e: Exception):
+    msg = str(e)
+    if msg == "no_app":
+        raise HTTPException(400, "Add the Telegram app id first.")
+    if msg == "not_logged_in":
+        raise HTTPException(401, "Log in to Telegram first.")
+    name = type(e).__name__
+    friendly = {
+        "PhoneNumberInvalidError": "That phone number is not valid. Use the full number with the country code, like +213...",
+        "PhoneCodeInvalidError": "That code is wrong. Check the code Telegram sent you.",
+        "PhoneCodeExpiredError": "That code expired. Ask for a new code.",
+        "PasswordHashInvalidError": "That two-step password is wrong.",
+        "UsernameNotOccupiedError": "No channel has that name.",
+        "UsernameInvalidError": "That channel link is not valid.",
+        "ChannelPrivateError": "That channel is private and you are not a member.",
+        "FloodWaitError": "Telegram asks us to wait a bit. Try again in a few minutes.",
+        "ApiIdInvalidError": "The app id or app hash is wrong. Copy them again from my.telegram.org.",
+    }.get(name)
+    raise HTTPException(400, friendly or f"{name}: {msg[:200]}")
+
+
+@app.get("/api/telegram/status")
+def tg_status():
+    return _tg().status()
+
+
+@app.post("/api/telegram/app")
+async def tg_app(request: Request):
+    d = await request.json()
+    try:
+        _tg().save_app(d.get("api_id", ""), d.get("api_hash", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return _tg().status()
+
+
+@app.post("/api/telegram/login")
+async def tg_login(request: Request):
+    import anyio
+    d = await request.json()
+    t = _tg()
+    try:
+        if d.get("qr"):
+            r = await anyio.to_thread.run_sync(t.qr_start)
+            try:
+                import io
+                import qrcode
+                import qrcode.image.svg
+                buf = io.BytesIO()
+                qrcode.make(r["url"], image_factory=qrcode.image.svg.SvgPathFillImage, box_size=8, border=2).save(buf)
+                r["svg"] = buf.getvalue().decode("utf-8")
+            except ImportError:
+                pass
+            return r
+        if d.get("phone"):
+            return await anyio.to_thread.run_sync(t.send_code, str(d["phone"]).strip())
+        if d.get("code") or d.get("password"):
+            return await anyio.to_thread.run_sync(lambda: t.sign_in(code=d.get("code"), password=d.get("password")))
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        _tg_err(e)
+    raise HTTPException(400, "Send a phone number, a code, a password or qr.")
+
+
+@app.post("/api/telegram/logout")
+def tg_logout():
+    _tg().logout()
+    return {"ok": True}
+
+
+def _tg_run_scan(jid: str, link: str):
+    job = _tg_scans[jid]
+    try:
+        job["data"] = _tg().scan(link, on_progress=lambda n: job.update(scanned=n))
+        job["status"] = "done"
+    except HTTPException as e:
+        job.update(status="error", error=e.detail)
+    except Exception as e:  # noqa: BLE001
+        try:
+            _tg_err(e)
+        except HTTPException as he:
+            job.update(status="error", error=he.detail)
+
+
+@app.post("/api/telegram/scan")
+async def tg_scan(request: Request):
+    """Read a channel (or one message link) in the background. Big channels
+    take a while, so the app polls GET /api/telegram/scan/{jid}."""
+    d = await request.json()
+    link = str(d.get("link") or "").strip()
+    if not link:
+        raise HTTPException(400, "Paste a channel link, like https://t.me/name")
+    try:
+        _tg().parse_link(link)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, "That is not a Telegram link.") from e
+    jid = uuid.uuid4().hex[:12]
+    _tg_scans[jid] = {"id": jid, "status": "running", "scanned": 0, "error": None, "data": None}
+    threading.Thread(target=_tg_run_scan, args=(jid, link), daemon=True).start()
+    return {"id": jid}
+
+
+def _tg_item_state(t, ch_id, items: list[dict]) -> list[dict]:
+    """Add what the PC has done for each item: ready / transcribing / downloading / error."""
+    tx = {j["video_id"]: j for j in transcriber.list()}
+    tgj = {}
+    for j in t.list_jobs():
+        tgj[j["video_id"]] = j
+    out = []
+    for it in items:
+        vid = t.video_id(ch_id, it["msg_id"])
+        st, prog, err = "new", 0.0, None
+        if load_cached(vid):
+            st, prog = "ready", 1.0
+        elif vid in tx and tx[vid]["status"] in ("queued", "running"):
+            st, prog = "transcribing", tx[vid].get("progress") or 0.0
+        elif vid in tx and tx[vid]["status"] == "error":
+            st, err = "error", tx[vid].get("error")
+        elif vid in tgj and tgj[vid]["status"] in ("queued", "running"):
+            st, prog = ("downloading" if tgj[vid]["stage"] == "downloading" else "queued"), tgj[vid].get("progress") or 0.0
+        elif vid in tgj and tgj[vid]["status"] == "error":
+            st, err = "error", tgj[vid].get("error")
+        out.append({**it, "video_id": vid, "state": st, "progress": prog, "error": err})
+    return out
+
+
+@app.get("/api/telegram/scan/{jid}")
+def tg_scan_get(jid: str):
+    job = _tg_scans.get(jid)
+    if not job:
+        raise HTTPException(404, "unknown scan")
+    if job["status"] != "done":
+        return {k: v for k, v in job.items() if k != "data"}
+    data = dict(job["data"])
+    data["items"] = _tg_item_state(_tg(), data["channel"]["id"], data["items"])
+    return {"id": jid, "status": "done", "data": data}
+
+
+@app.get("/api/telegram/channels")
+def tg_channels():
+    return {"channels": _tg().channels()}
+
+
+@app.get("/api/telegram/channels/{channel_id}")
+def tg_channel(channel_id: str):
+    t = _tg()
+    data = t.cached(channel_id)
+    if not data:
+        raise HTTPException(404, "Read this channel first.")
+    data["items"] = _tg_item_state(t, data["channel"]["id"], data["items"])
+    return data
+
+
+@app.post("/api/telegram/process")
+async def tg_process(request: Request):
+    """Download the chosen voice notes (in Telegram order) and send each to Whisper."""
+    d = await request.json()
+    t = _tg()
+    data = t.cached(d.get("channel_id")) if d.get("channel_id") is not None else None
+    if not data and d.get("scan_id") in _tg_scans and _tg_scans[d["scan_id"]].get("data"):
+        data = _tg_scans[d["scan_id"]]["data"]
+    if not data:
+        raise HTTPException(400, "Read the channel first.")
+    want = {int(x) for x in (d.get("msg_ids") or [])}
+    items = [it for it in data["items"] if it["msg_id"] in want and not load_cached(t.video_id(data["channel"]["id"], it["msg_id"]))]
+    if not items:
+        return {"jobs": [], "note": "Nothing new to do. These are already written out."}
+    return {"jobs": t.submit(data["channel"], items, d.get("language") or "ar", transcriber, downloads)}
+
+
+@app.get("/api/telegram/jobs")
+def tg_jobs():
+    return {"jobs": _tg().list_jobs()}
+
+
+@app.post("/api/telegram/jobs/{jid}/cancel")
+def tg_cancel(jid: str):
+    _tg().cancel(jid)
+    return {"ok": True}
+
+
 def find_dist() -> Path | None:
     for cand in (os.environ.get("PS_DIST_DIR"), config.DATA_DIR / "app", config.PROJECT_DIR / "dist"):
         if cand and (Path(cand) / "index.html").exists():

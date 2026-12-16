@@ -252,3 +252,17 @@ export async function phoneLinks() {
   if (!r.ok) return { on: false };
   return r.json();
 }
+
+// ---------------------------------------------------------------- Telegram (engine/telegram_src.py)
+export const telegramApi = {
+  status: () => eFetch('/api/telegram/status'),
+  saveApp: (api_id, api_hash) => eFetch('/api/telegram/app', { method: 'POST', body: { api_id, api_hash } }),
+  login: (body) => eFetch('/api/telegram/login', { method: 'POST', body }),
+  logout: () => eFetch('/api/telegram/logout', { method: 'POST' }),
+  scan: (link) => eFetch('/api/telegram/scan', { method: 'POST', body: { link } }),
+  scanJob: (id) => eFetch(`/api/telegram/scan/${id}`),
+  channels: () => eFetch('/api/telegram/channels'),
+  channel: (id) => eFetch(`/api/telegram/channels/${encodeURIComponent(id)}`),
+  process: (body) => eFetch('/api/telegram/process', { method: 'POST', body }),
+  transcript: (videoId) => eFetch(`/api/transcript/${encodeURIComponent(videoId)}`),
+};

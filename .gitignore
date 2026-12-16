@@ -34,3 +34,8 @@ engine/.env
 
 # Local reference repos (not part of the app)
 Fetch Youtube/
+android/PlaylistScope.apk
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties

@@ -45,6 +45,7 @@ export default function LibraryView({ library, activeId, onSwitch, onAddClick, o
                 {entry.source === 'batch' && 'Many links'}
                 {entry.source === 'upload' && 'Your file'}
                 {entry.source === 'notes' && 'Your notes'}
+                {entry.source === 'telegram' && 'Telegram lessons'}
                 {entry.source === 'playlist' && 'YouTube playlist'}
               </span>
               {(

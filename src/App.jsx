@@ -17,6 +17,7 @@ import CompareTab from './components/tabs/Compare.jsx';
 import LibraryView from './components/tabs/Library.jsx';
 import DownloadsTab from './components/tabs/Downloads.jsx';
 import WorkshopTab from './components/tabs/Workshop.jsx';
+import TelegramTab from './components/tabs/Telegram.jsx';
 import StartView from './components/tabs/Start.jsx';
 import { probeEngine, useEngine } from './lib/engine.js';
 
@@ -311,11 +312,26 @@ function AppShell() {
     if (newId) switchTo(newId);
   }, [switchTo]);
 
+  // Phone app: a link shared to the app (Share → Playlist Scope).
+  useEffect(() => {
+    const onShared = (e) => {
+      const url = String(e.detail || '');
+      if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(url)) {
+        try { localStorage.setItem('ps_tg_link', url); } catch {}
+        setTab('telegram');
+        window.dispatchEvent(new CustomEvent('ps-tg-link', { detail: url }));
+      } else if (url) startFromUrl(url);
+    };
+    window.addEventListener('ps-shared', onShared);
+    return () => window.removeEventListener('ps-shared', onShared);
+  }, [startFromUrl]);
+
   // Workshop: a transcribed file becomes its own library item, then opens.
   const handleWorkshopAdded = useCallback(async (meta, payload, video) => {
     const id = await library.addToLibrary(meta, payload);
     if (!id) return;
     setActiveData(payload); setActiveId(id); setTab('videos'); Storage.set('library:last', id);
+    if (!video) return; // a whole series (Telegram): open the list, not one item
     const v = payload.videos?.find(x => x.id === video.id) || video;
     setOpenVideo(video._tab ? { ...v, _tab: video._tab } : v);
   }, [library]);
@@ -362,6 +378,7 @@ function AppShell() {
     { id: 'briefing', label: 'Briefing' },
     { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
     { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
+    { id: 'telegram', label: <span className="flex items-center gap-1"><Icon name="mic" size={11} /> Telegram</span> },
     { id: 'videos', label: `Videos · ${data.meta.video_count}` },
     { id: 'search', label: 'Search' },
     { id: 'tools', label: `Tools · ${Object.keys(data.tool_index || {}).length}` },
@@ -372,6 +389,7 @@ function AppShell() {
     { id: 'library', label: <span className="flex items-center gap-1"><Icon name="library" size={11} /> Library</span> },
   ] : [
     { id: 'start', label: 'Start' },
+    { id: 'telegram', label: <span className="flex items-center gap-1"><Icon name="mic" size={11} /> Telegram</span> },
     { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
     { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
     { id: 'library', label: <span className="flex items-center gap-1"><Icon name="library" size={11} /> Library{library.index.length ? ` · ${library.index.length}` : ''}</span> },
@@ -480,6 +498,7 @@ function AppShell() {
         {!loadingActive && hasData && tab === 'videos' && <VideosTab data={data} onOpenVideo={setOpenVideo}
           initialFilter={videosFilter} bookmarks={bookmarks}
           selectMode={selectMode} selectedIds={selectedIds} onToggleSelect={toggleSelect} />}
+        {!loadingActive && tab === 'telegram' && <TelegramTab toast={toast} onAdded={handleWorkshopAdded} />}
         {!loadingActive && tab === 'workshop' && <WorkshopTab data={data} toast={toast} onAdded={handleWorkshopAdded} />}
         {!loadingActive && hasData && tab === 'search' && <SearchTab data={data} onOpenVideo={setOpenVideo} />}
         {!loadingActive && hasData && tab === 'tools' && <ToolsTab data={data} onJumpToVideos={handleJumpToVideos} onOpenVideo={setOpenVideo} />}

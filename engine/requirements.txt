@@ -8,3 +8,4 @@ nvidia-cublas-cu12; sys_platform == "win32"
 nvidia-cudnn-cu12==9.*; sys_platform == "win32"
 pytest>=8
 qrcode>=7.4  # phone-mode QR code
+telethon>=1.36

@@ -139,7 +139,7 @@ def add_cuda_dll_dirs() -> None:
 import re as _re
 
 # Any KEY_NAME that looks like a provider key or engine setting is accepted.
-SECRET_RE = _re.compile(r"^(?:[A-Z0-9]+_API_KEY(?:_[A-Z0-9]+)?|GOOGLE_AI_KEY_\d+|LOCAL_LLM_URL|PS_ACCESS_TOKEN|YTDLP_PROXY|YTDLP_COOKIES_FILE)$")
+SECRET_RE = _re.compile(r"^(?:[A-Z0-9]+_API_KEY(?:_[A-Z0-9]+)?|GOOGLE_AI_KEY_\d+|LOCAL_LLM_URL|PS_ACCESS_TOKEN|YTDLP_PROXY|YTDLP_COOKIES_FILE|TELEGRAM_API_ID|TELEGRAM_API_HASH)$")
 
 
 def _parse_env_file(path: Path) -> dict:
