@@ -29,7 +29,7 @@ export default function StartView({ library, onStart, onOpen, onGoTab, onWatch, 
           Paste a link. <span className="display-italic">Get the whole video in words.</span>
         </h2>
         <p className="start-sub">
-          Any video or playlist. Playlist Scope reads the real captions with timestamps.
+          Any video or playlist. Fahm reads the real captions with timestamps.
           Then you can search them, ask questions, get a summary, make a تفريغ, or download the video.
         </p>
         <form className="start-form" onSubmit={go}>

@@ -206,10 +206,40 @@ def start_lmstudio() -> dict | None:
     return None
 
 
+LOCAL_CONTEXT = 32768
+
+
+def ensure_loaded(loc: dict) -> None:
+    """LM Studio loads a model on first use with a small default context (often 4k), which cuts
+    a lesson in half. Load it ourselves with a 32k context and all layers on the GPU."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+    lms = shutil.which("lms") or str(Path.home() / ".lmstudio" / "bin" / ("lms.exe" if os.name == "nt" else "lms"))
+    if not Path(lms).exists():
+        return
+    try:
+        ps = json.loads(subprocess.run([lms, "ps", "--json"], capture_output=True, timeout=20, text=True).stdout or "[]")
+        llms = [m for m in ps if isinstance(m, dict) and m.get("type", "llm") == "llm"]
+        for m in llms:
+            ctx = m.get("contextLength") or m.get("context_length") or m.get("ctx")
+            if not ctx or ctx >= LOCAL_CONTEXT:
+                return  # big enough, or we cannot tell: never load a second copy
+        for m in llms:  # loaded with a small context: swap it for a 32k one
+            ident = m.get("identifier") or m.get("modelKey")
+            if ident:
+                subprocess.run([lms, "unload", ident], capture_output=True, timeout=60)
+        subprocess.run([lms, "load", loc["model"], "--context-length", str(LOCAL_CONTEXT), "--gpu", "max", "-y"],
+                       capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+
+
 def call_local(req: dict) -> str:
     loc = find_local()
     if not loc:
         raise ProviderError("local", "server_error", 0, "no local model running")
+    ensure_loaded(loc)
     # No "thinking" pass: it doubles the wait and adds nothing to formatting jobs.
     return call_openai_like("local", loc["url"] + "/chat/completions", "local", loc["model"], req,
                             {"chat_template_kwargs": {"enable_thinking": False}}, timeout=900)
@@ -281,16 +311,36 @@ def build_chain(req: dict, user_key: str | None = None) -> list[tuple[str, int, 
     # Setting "ai_backend": local = this PC's model first (no keys, no limits);
     # local_only = never send text to a cloud provider.
     mode = load_settings().get("ai_backend", "auto")
-    if mode == "local_only":
+    if mode == "local_only" or (mode == "auto" and not internet_up()):
+        # No internet: go straight to this PC's model instead of waiting on every cloud provider.
         chain = [local]
     elif mode == "local":
         chain.insert(0, local)
     else:
         chain.append(local)
     if has_image(req):
-        # Pictures: Gemini, Claude, or a local model that can see (it errors if it cannot, then the next is tried).
-        chain = [c for c in chain if c[0].startswith(("gemini", "anthropic")) or (c[0] == "local" and mode != "auto")]
+        # Pictures: Gemini, Claude, or the local model (Qwen 3.5 can see), which is tried last.
+        chain = [c for c in chain if c[0].startswith(("gemini", "anthropic")) or c[0] == "local"]
     return chain
+
+
+_net = {"at": 0.0, "up": True}
+
+
+def internet_up() -> bool:
+    """Is the internet reachable? Cached 30 s. A 204 page answers in ~50 ms when online."""
+    if time.time() - _net["at"] < 30:
+        return _net["up"]
+    up = False
+    for url in ("https://www.gstatic.com/generate_204", "https://1.1.1.1/cdn-cgi/trace"):
+        try:
+            if httpx.get(url, timeout=2.5).status_code < 500:
+                up = True
+                break
+        except httpx.HTTPError:
+            continue
+    _net.update(at=time.time(), up=up)
+    return up
 
 
 def providers_summary() -> list[str]:

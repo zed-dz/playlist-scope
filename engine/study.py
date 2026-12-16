@@ -345,15 +345,43 @@ def _lines(tr: dict) -> list[dict]:
     return [{"n": i + 1, "start": None, "text": p.strip()} for i, p in enumerate(parts) if p.strip()]
 
 
-def _ask(lines: list[dict], title: str) -> dict:
+SCHEMA_LITE = """أعد كائن JSON مختصرًا بهذا الشكل تمامًا (لا تزد على ذلك):
+{
+ "title": "عنوان قصير",
+ "summary": "ملخص في 60-120 كلمة",
+ "key_points": ["5-8 نقاط، كل نقطة جملة"],
+ "sections": [{"title": "عنوان القسم", "from": 1}],
+ "evidence": [{"type": "quran|hadith", "line_from": 12, "line_to": 12, "said": "النص كما قيل", "surah": 2, "ayah_from": 255, "ayah_to": 255}],
+ "questions": ["4-6 أسئلة مراجعة"]
+}
+- sections: من 3 إلى 8 أقسام بالترتيب، "from" رقم أول سطر، الأول يبدأ من 1.
+- evidence: الآيات والأحاديث فقط."""
+
+SCHEMA_LITE_EN = """Return one SHORT JSON object exactly in this shape (nothing more):
+{
+ "title": "a short title",
+ "summary": "a summary of 60-120 words",
+ "key_points": ["5-8 points, each a sentence"],
+ "sections": [{"title": "section title", "from": 1}],
+ "evidence": [{"type": "quran|hadith|other", "line_from": 12, "line_to": 12, "said": "the quote as in the text", "surah": 2, "ayah_from": 255, "ayah_to": 255}],
+ "questions": ["4-6 review questions"]
+}
+- sections: 3 to 8 sections in order; "from" is the first line; the first starts at 1.
+- evidence: verses, hadith and key quotes only."""
+
+
+def prompt_for(lines: list[dict], title: str, lite: bool = False) -> tuple[str, str, bool]:
+    """(system, user prompt, is_arabic). lite = the short version a phone's small AI can write in minutes."""
     body = "\n".join(f"[{l['n']}] {l['text']}" for l in lines)
     ar = _arabic(lines)
-    prompt = (f"عنوان المنشور: {title}\n\nأسطر الدرس:\n{body}\n\n{SCHEMA}" if ar
-              else f"Title: {title}\n\nNumbered lines:\n{body}\n\n{SCHEMA_EN}")
-    req = {"system": SYSTEM if ar else SYSTEM_EN, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.2}
-    res = llm.complete(req)
-    text = res["content"][0]["text"]
-    m = re.search(r"\{.*\}", text, re.S)
+    schema = (SCHEMA_LITE if lite else SCHEMA) if ar else (SCHEMA_LITE_EN if lite else SCHEMA_EN)
+    prompt = (f"عنوان المنشور: {title}\n\nأسطر الدرس:\n{body}\n\n{schema}" if ar
+              else f"Title: {title}\n\nNumbered lines:\n{body}\n\n{schema}")
+    return (SYSTEM if ar else SYSTEM_EN), prompt, ar
+
+
+def parse_ai(text: str, provider: str | None, ar: bool) -> dict:
+    m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
         raise ValueError("the AI did not return JSON")
     raw = m.group(0)
@@ -361,9 +389,16 @@ def _ask(lines: list[dict], title: str) -> dict:
         data = json.loads(raw)
     except ValueError:
         data = json.loads(re.sub(r",\s*([}\]])", r"\1", raw))  # trailing commas
-    data["_provider"] = res.get("provider")
+    data["_provider"] = provider
     data["_ui"] = "ar" if ar else "en"
     return data
+
+
+def _ask(lines: list[dict], title: str) -> dict:
+    system, prompt, ar = prompt_for(lines, title)
+    req = {"system": system, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.2}
+    res = llm.complete(req)
+    return parse_ai(res["content"][0]["text"], res.get("provider"), ar)
 
 
 def build(video_id: str, meta: dict | None = None, tr: dict | None = None, save: bool = True) -> dict:
@@ -376,7 +411,12 @@ def build(video_id: str, meta: dict | None = None, tr: dict | None = None, save:
     lines = _lines(tr)
     if not lines:
         raise RuntimeError("the transcript is empty")
-    ai = _ask(lines, meta.get("title") or "")
+    return assemble(video_id, meta, tr, lines, _ask(lines, meta.get("title") or ""), save=save)
+
+
+def assemble(video_id: str, meta: dict, tr: dict, lines: list[dict], ai: dict, save: bool = False) -> dict:
+    """Turn the AI's answer into the study document (sections over the speaker's own words,
+    Quran checked against the mushaf). Also run on the phone, in the browser, for offline notes."""
     n = len(lines)
 
     # sections -> ranges over the speaker's own lines (word for word)

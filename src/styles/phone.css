@@ -1,0 +1,46 @@
+/* ---------------- Study without the PC (phone) */
+.ph-pick { grid-template-columns: 1fr 1fr; }
+.ph-pick .stx-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.ph-rec { border-style: solid; border-color: var(--danger); background: rgba(224,123,106,.08); }
+.ph-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--danger); flex: none; animation: ph-pulse 1.2s ease-in-out infinite; }
+@keyframes ph-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .ph-dot { animation: none; } }
+
+.ph-mode { margin-top: 14px; border-radius: 14px; border: 1px solid var(--border-strong); background: var(--bg-1); padding: 12px 14px; }
+.ph-mode.off { border-color: rgba(212,163,115,.45); }
+.ph-mode-h { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; }
+.ph-mode-h svg { color: var(--accent); }
+.ph-mode-h small { grid-column: 2; color: var(--text-2); font-size: .75rem; }
+.ph-mode ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.ph-mode li { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; font-size: .82rem; }
+.ph-mode li small { color: var(--text-2); font-size: .72rem; text-align: end; }
+.ph-mode li.ok svg { color: var(--success, #7fb685); }
+.ph-mode li.no { color: var(--text-2); }
+.ph-mode li.no svg { color: var(--text-3); }
+
+.ph-jobs li { grid-template-columns: auto 1fr auto; }
+.ph-jobs li > small { grid-column: 2 / 4; }
+.ph-jobs li .tgx-meter { grid-column: 2 / 4; margin-top: 6px; }
+.ph-jobs li.ok { background: rgba(127,182,133,.08); border-color: rgba(127,182,133,.35); }
+.ph-jobs .tgx-pill, .ph-jobs .btn-icon { grid-row: 1; grid-column: 3; min-height: 36px; }
+
+.ph-q { font-style: normal; font-size: .7rem; padding: 1px 6px; border-radius: 999px; border: 1px solid rgba(212,163,115,.45); color: var(--accent-bright); }
+.ph-q.full { border-color: rgba(127,182,133,.45); color: var(--success, #7fb685); }
+
+.ph-pack { margin-top: 18px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg-1); }
+.ph-pack > summary { cursor: pointer; padding: 14px; min-height: 44px; display: flex; gap: 8px; align-items: center; font-weight: 600; flex-wrap: wrap; }
+.ph-pack > summary small { font-weight: 400; color: var(--text-2); font-size: .74rem; }
+.ph-pack-l { list-style: none; margin: 0; padding: 0 14px; display: grid; gap: 14px; }
+.ph-pack-l > li > div:first-child { display: grid; gap: 2px; }
+.ph-pack-l small { color: var(--text-2); font-size: .74rem; line-height: 1.4; }
+.ph-m { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; padding: 8px 14px; font-size: .82rem; }
+.ph-pack-l .ph-m { padding: 6px 0; }
+.ph-m .tgx-meter { flex: 1 1 80px; }
+.ph-m button { min-height: 40px; }
+.ph-pack > .tgx-hint { padding: 0 14px 14px; }
+
+/* ---------------- Fahm brand */
+.topbar-logo { font-family: 'Amiri', 'Noto Naskh Arabic', 'Traditional Arabic', serif; font-size: 1.25rem; font-weight: 700; line-height: 1; padding-bottom: 4px; border-radius: 9px; }
+.topbar-name { display: flex; flex-direction: column; gap: 1px; }
+.topbar-tag { font-family: inherit; font-family: system-ui, sans-serif; font-size: .62rem; letter-spacing: .04em; color: var(--text-2); text-transform: lowercase; }
+@media (max-width: 420px) { .topbar-tag { display: none; } }

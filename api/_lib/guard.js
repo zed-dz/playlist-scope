@@ -10,6 +10,7 @@ const ALLOWED = [
   /^https:\/\/playlist-scope-[a-z0-9-]+\.vercel\.app$/,
   /^http:\/\/localhost(:\d+)?$/,
   /^http:\/\/127\.0\.0\.1(:\d+)?$/,
+  /^https:\/\/appassets\.androidplatform\.net$/, // the phone app's bundled offline shell
 ];
 const hits = new Map();
 

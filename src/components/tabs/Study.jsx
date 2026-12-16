@@ -2,9 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 import { friendly } from '../Toast.jsx';
 import { useEngine, studyApi, uploadForTranscription } from '../../lib/engine.js';
-import { Storage } from '../../lib/storage.js';
-import { fetchSingleVideo } from '../../lib/ingest.js';
-import { ocrImage } from '../../lib/textTools.js';
+import PhoneStudy from '../PhoneStudy.jsx';
 
 // Study: one place to learn from anything. Paste a link (YouTube, Telegram,
 // a web page, a PDF) or add files (book, pictures of pages, audio, video).
@@ -163,7 +161,7 @@ export default function StudyTab({ toast, onGoTab }) {
 
   if (!engine.online) {
     if (!engine.checkedAt) return <section className="tgx-panel stx"><Hero /><p className="stx-busy"><span className="stx-spin" /> Looking for your PC…</p></section>;
-    return <CloudStudy toast={toast} />;
+    return <PhoneStudy toast={toast} />;
   }
 
   const activeJobs = jobs.filter(j => j.status === 'running' || (j.status === 'error' && Date.now() / 1000 - j.created < 1800));
@@ -272,174 +270,5 @@ function Row({ it, onRemake, inSeries }) {
     {it.status === 'error'
       ? <button className="tgx-pill make" onClick={() => onRemake(it)}>Try again</button>
       : <span className={`tgx-pill ${st.cls}`}>{st.label}</span>}
-  </div>;
-}
-
-
-// ------------------------------------------------------------ without the PC (phone only)
-// The cloud makes the notes from a YouTube video that has captions, a web
-// page, or pictures of pages. Audio without captions, Telegram and books need
-// the PC. The finished notes are kept on this phone, so they open offline.
-const CLOUD_INDEX = 'ps:study:cloud';
-const cloudKey = (id) => `ps:study:doc:${id}`;
-
-async function cloudMake(body) {
-  const r = await fetch('/api/study', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  let data = null;
-  try { data = await r.json(); } catch { /* not JSON */ }
-  if (!r.ok) throw new Error(data?.error?.message || `The cloud answered ${r.status}. Check the internet and try again.`);
-  return data;
-}
-
-function CloudStudy({ toast }) {
-  const [list, setList] = useState(null);
-  const [link, setLink] = useState(() => { try { const l = localStorage.getItem('ps_study_link') || ''; localStorage.removeItem('ps_study_link'); return l; } catch { return ''; } });
-  const [busy, setBusy] = useState('');
-  const [err, setErr] = useState('');
-  const [open, setOpen] = useState(null);
-  const [online, setOnline] = useState(() => navigator.onLine !== false);
-  const camRef = useRef(null), picRef = useRef(null);
-  useEffect(() => { Storage.get(CLOUD_INDEX).then(v => setList(Array.isArray(v) ? v : [])); }, []);
-  useEffect(() => {
-    const on = () => setOnline(true), off = () => setOnline(false);
-    window.addEventListener('online', on); window.addEventListener('offline', off);
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
-  }, []);
-
-  const keep = async (res, extra) => {
-    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const d = res.doc || {};
-    await Storage.set(cloudKey(id), res.html);
-    const row = { id, title: d.title || d.ai_title || extra.title || 'Notes', source: extra.source, made: Date.now(),
-                  sections: (d.sections || []).length, evidence: (d.evidence || []).length, summary: (d.summary || '').slice(0, 200) };
-    const next = [row, ...(list || [])];
-    await Storage.set(CLOUD_INDEX, next);
-    setList(next);
-    toast?.push('Your notes are ready. They are kept on this phone.', { type: 'success' });
-    setOpen(row);
-  };
-
-  const fromLink = async () => {
-    const url = link.trim();
-    if (!url) return;
-    setErr('');
-    if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(url)) { setErr('Telegram channels need the PC (it downloads and listens to the audio).'); return; }
-    try {
-      if (/(youtube\.com|youtu\.be)\//i.test(url)) {
-        setBusy('Getting the captions…');
-        const v = await fetchSingleVideo(url);
-        const segs = (v.segments || []).filter(x => x.text?.trim());
-        const lines = segs.length ? segs.map(x => ({ start: x.start, text: x.text })) : String(v.transcript || '').split(/(?<=[.!?؟])\s+/).map(t => ({ start: null, text: t }));
-        if (lines.length < 3) throw new Error('This video has no captions. Its audio needs the PC to be written out.');
-        setBusy('Writing the notes… (about 30 s)');
-        const res = await cloudMake({ lines, title: v.title, duration: v.duration_sec, id: v.id,
-          meta: { title: v.title, channel: v.uploader, link: v.url || url, source: 'youtube' } });
-        await keep(res, { title: v.title, source: 'youtube' });
-      } else {
-        setBusy('Reading the page and writing the notes… (about 30 s)');
-        await keep(await cloudMake({ url }), { title: url, source: 'web' });
-      }
-      setLink('');
-    } catch (e) { setErr(friendly(e.message)); }
-    finally { setBusy(''); }
-  };
-
-  const fromPictures = async (files) => {
-    const pics = [...(files || [])].filter(f => f.type.startsWith('image/'));
-    if (!pics.length) return;
-    setErr('');
-    try {
-      const texts = [];
-      for (let i = 0; i < pics.length; i++) {
-        setBusy(`Reading picture ${i + 1} of ${pics.length}…`);
-        texts.push(await ocrImage(pics[i]));
-      }
-      const text = texts.filter(Boolean).join('\n\n');
-      if (text.length < 80) throw new Error('No readable text was found in the pictures. Take them closer, in good light.');
-      setBusy('Writing the notes… (about 30 s)');
-      await keep(await cloudMake({ text, title: '' }), { title: 'Pictures', source: 'pictures' });
-    } catch (e) { setErr(friendly(e.message)); }
-    finally { setBusy(''); }
-  };
-
-  const remove = async (row) => {
-    const next = (list || []).filter(r => r.id !== row.id);
-    await Storage.set(CLOUD_INDEX, next); await Storage.delete(cloudKey(row.id));
-    setList(next);
-  };
-
-  return <section className="tgx-panel stx">
-    <Hero cloud />
-    <div className="stx-off">
-      <Icon name="globe" size={18} />
-      <div><b>{online ? 'Your PC is off: using the cloud' : 'You are offline'}</b>
-        <p>{online
-          ? 'Without the PC you can make notes from a YouTube video with captions, a web page, or photos of pages. Telegram, books (PDF) and audio need the PC.'
-          : 'Notes you already made on this phone still open below. To make new ones, connect to the internet or turn the PC on.'}</p></div>
-    </div>
-    {err && <div className="tg-err" role="alert">{err}</div>}
-    {online && <>
-      <form className="stx-add" onSubmit={e => { e.preventDefault(); fromLink(); }}>
-        <label className="sr-only" htmlFor="stx-clink">Link</label>
-        <input id="stx-clink" className="input-base" type="url" inputMode="url" autoComplete="off" value={link}
-               onChange={e => setLink(e.target.value)} placeholder="Paste a YouTube or web page link…" />
-        <button className="btn-primary" type="submit" disabled={!link.trim() || !!busy}><Icon name="sparkles" size={14} /> Make notes</button>
-      </form>
-      <div className="stx-pick">
-        <input ref={picRef} type="file" accept="image/*" multiple hidden onChange={e => { fromPictures(e.target.files); e.target.value = ''; }} />
-        <input ref={camRef} type="file" accept="image/*" capture="environment" multiple hidden onChange={e => { fromPictures(e.target.files); e.target.value = ''; }} />
-        <button className="stx-tile" type="button" onClick={() => picRef.current?.click()} disabled={!!busy}>
-          <Icon name="upload" size={18} /><span><b>Add pictures</b><small>Pages in reading order</small></span>
-        </button>
-        <button className="stx-tile" type="button" onClick={() => camRef.current?.click()} disabled={!!busy}>
-          <Icon name="camera" size={18} /><span><b>Photograph pages</b><small>Book pages or class notes</small></span>
-        </button>
-      </div>
-    </>}
-    {busy && <p className="stx-busy" aria-live="polite"><span className="stx-spin" /> {busy}</p>}
-    {list && list.length > 0 && <>
-      <h3 className="stx-sub">On this phone</h3>
-      <ul className="tgx-series">
-        {list.map(r => <li key={r.id} className="tgx-s stx-one">
-          <div className="tgx-l done stx-row">
-            <button className="stx-open" onClick={() => setOpen(r)}>
-              <span className="tgx-l-n" aria-hidden><Icon name={ICON[r.source] || 'file'} size={13} /></span>
-              <span className="tgx-l-main">
-                <span className="tgx-l-title" dir="auto">{r.title}</span>
-                <span className="tgx-l-meta">{r.sections ? `${r.sections} sections` : ''}{r.evidence ? ` · ${r.evidence} quotes` : ''} · {new Date(r.made).toLocaleDateString()}</span>
-              </span>
-              <span className="tgx-pill done">Read</span>
-            </button>
-            <button className="btn-icon" aria-label={`Remove ${r.title}`} onClick={() => remove(r)}><Icon name="trash" size={14} /></button>
-          </div>
-        </li>)}
-      </ul>
-    </>}
-    {list && list.length === 0 && !busy && <p className="tgx-hint">Notes you make here are kept on this phone and open without internet.</p>}
-    {open && <Viewer row={open} onClose={() => setOpen(null)} />}
-  </section>;
-}
-
-function Viewer({ row, onClose }) {
-  const [html, setHtml] = useState(null);
-  const frame = useRef(null);
-  useEffect(() => { Storage.get(cloudKey(row.id)).then(h => setHtml(h || '<p style="font:16px sans-serif;padding:20px">These notes were not found on this phone.</p>')); }, [row.id]);
-  useEffect(() => {
-    const k = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', k);
-    document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', k); document.body.style.overflow = ''; };
-  }, [onClose]);
-  const print = () => {
-    if (window.PSNative?.printHtml && html) window.PSNative.printHtml(html);
-    else frame.current?.contentWindow?.print();
-  };
-  return <div className="stx-viewer" role="dialog" aria-modal="true" aria-label={row.title}>
-    <div className="stx-viewer-bar">
-      <button className="btn-ghost" onClick={onClose}><Icon name="x" size={14} /> Close</button>
-      <span className="stx-viewer-t" dir="auto">{row.title}</span>
-      <button className="btn-ghost" onClick={print} disabled={!html}><Icon name="download" size={14} /> PDF</button>
-    </div>
-    {html && <iframe ref={frame} title={row.title} srcDoc={html} sandbox="allow-scripts allow-modals allow-same-origin allow-popups" />}
   </div>;
 }

@@ -258,7 +258,7 @@ function JobRow({ j, act, onOpenUrl }) {
         {['paused', 'error', 'canceled'].includes(j.status) && <button className="btn-icon" title={j.status === 'paused' ? 'Resume' : 'Retry'} onClick={() => act(j.id, 'resume')}><Icon name={j.status === 'paused' ? 'play' : 'refresh'} size={13} /></button>}
         {j.status === 'done' && <a className="btn-icon" title="Save to this device" href={jobFileUrl(j.id)} download><Icon name="download" size={13} /></a>}
         {j.status === 'done' && !isRemoteEngine && <button className="btn-icon" title="Show in folder" onClick={() => downloadsApi.open({ job_id: j.id })}><Icon name="folder" size={13} /></button>}
-        {j.status === 'done' && onOpenUrl && <button className="btn-icon" title="Open in Playlist Scope (transcript, Ask, Studio)" onClick={() => onOpenUrl(j.url)}><Icon name="sparkles" size={13} /></button>}
+        {j.status === 'done' && onOpenUrl && <button className="btn-icon" title="Open in Fahm (transcript, Ask, Studio)" onClick={() => onOpenUrl(j.url)}><Icon name="sparkles" size={13} /></button>}
         {running && <button className="btn-icon" title="Cancel" onClick={() => act(j.id, 'cancel')}><Icon name="x" size={13} /></button>}
         {!running && <button className="btn-icon" title="Remove from list (file stays)" onClick={() => act(j.id, 'remove')}><Icon name="trash" size={13} /></button>}
       </div>
@@ -270,7 +270,7 @@ function BookmarkletLink() {
   const origin = typeof window !== 'undefined' && window.location.port === '8775' ? window.location.origin : 'http://127.0.0.1:8775';
   const code = `javascript:(()=>{window.open('${origin}/#download='+encodeURIComponent(location.href),'playlistscope')})()`;
   // React blocks javascript: hrefs in JSX, so set it on the DOM node.
-  return <a className="chip chip-clickable" ref={el => el && el.setAttribute('href', code)} onClick={e => e.preventDefault()}>⬇ Send to Playlist Scope</a>;
+  return <a className="chip chip-clickable" ref={el => el && el.setAttribute('href', code)} onClick={e => e.preventDefault()}>⬇ Send to Fahm</a>;
 }
 
 export function EngineOffline() {

@@ -1,7 +1,7 @@
 {
-  "name": "Playlist Scope",
-  "short_name": "Playlist Scope",
-  "description": "Paste a YouTube link. Get the whole video in words: transcript, notes, translations, study cards.",
+  "name": "Fahm — learn from anything",
+  "short_name": "Fahm",
+  "description": "Turn any lesson into study notes: a video, a PDF, photos of the board, a Telegram class or your own recording. Works on your phone, even offline.",
   "id": "/",
   "start_url": "/?source=app",
   "scope": "/",

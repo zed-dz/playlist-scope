@@ -1,0 +1,82 @@
+# PSNative bridge (phone app <-> web app)
+
+The Android app exposes `window.PSNative` (Kotlin `@JavascriptInterface`). Existing calls stay as they are:
+`saveBase64`, `printPage`, `printHtml`, `openExternal`, `isApp`.
+
+All new calls are synchronous and return quickly. Long work runs in a foreground service and reports
+through one global callback the web app installs:
+
+```js
+window.PSNativeEvent = (ev) => { /* ev = { job, type: 'progress'|'done'|'error', ...fields } */ };
+```
+
+Kotlin calls it with `web.evaluateJavascript("window.PSNativeEvent&&window.PSNativeEvent(" + json + ")")`
+on the UI thread. `job` is the id the web app passed in.
+
+## Version
+- `PSNative.bridgeVersion(): Int` -> 2 for this contract.
+
+## On-device models
+- `PSNative.models(): String` -> JSON array:
+  `[{ "id": "llm-gemma4-e2b", "kind": "llm"|"stt"|"ocr", "name": "...", "sizeMb": 2580,
+      "installed": true, "downloading": false, "progress": 0.0, "note": "..." }]`
+- `PSNative.downloadModel(id: String)` -> starts or resumes a download (foreground service, resumable,
+  Wi-Fi or any network). Events: `{job: "dl:"+id, type:"progress", progress:0..1, mb}`, then `done` or `error`.
+- `PSNative.cancelDownload(id)`, `PSNative.deleteModel(id)`.
+- `PSNative.freeSpaceMb(): Int`.
+
+Model set (ids are fixed):
+| id | kind | what |
+| --- | --- | --- |
+| `llm-gemma4-e2b` | llm | LiteRT-LM Gemma 4 E2B (`gemma-4-E2B-it.litertlm`, ~2.6 GB) |
+| `stt-whisper-small` | stt | sherpa-onnx Whisper small int8 + Silero VAD (~380 MB) |
+| `stt-whisper-base` | stt | sherpa-onnx Whisper base int8 (~160 MB), the fast option |
+| `ocr-ara` | ocr | Tesseract `ara` + `eng` traineddata (~30 MB) |
+
+## Jobs
+- `PSNative.llm(job, system, prompt, maxTokens: Int)` -> events `progress {tokens}`, `done {text}`, `error {message}`.
+- `PSNative.ocr(job, base64Image, lang: "ar"|"en"|"auto")` -> `done {text}`.
+- `PSNative.stt(job, path, lang: "ar"|"en"|"auto")` -> `progress {progress}`, `done {segments:[{start,end,text}], text, duration}`.
+- `PSNative.cancelJob(job)`.
+- Added: `PSNative.sttWithModel(job, path, lang, modelId)` -> like `stt`, but with a chosen model
+  (`stt-whisper-small` | `stt-whisper-base`). `stt` uses small if installed, else base.
+- Extra fields the native side adds (safe to ignore): llm `done` also has `tokens, loadMs, ms, decodeTps`;
+  stt `progress` has `segments` (count so far), `done` has `model, ms, loadMs`; ocr `done` has `confidence, ms`.
+- Errors always look like `{job, type:"error", message}`. A cancelled job ends with `message: "cancelled"`.
+- Model jobs run one at a time (6 GB phone): a second `llm`/`stt`/`ocr` call waits in a queue.
+
+## Files (large media without base64 blobs in JS memory)
+- `PSNative.fileOpen(name): String` -> handle. `PSNative.fileAppend(handle, base64Chunk)`.
+  `PSNative.fileClose(handle): String` -> absolute path inside app storage.
+- `PSNative.pickMedia(job)` -> system picker for audio/video; `done {path, name, size}`.
+- `PSNative.recordStart(job)` / `PSNative.recordStop(job)` -> records the microphone to m4a;
+  `done {path, duration}` after stop. Recording continues with the screen off (foreground service).
+- `PSNative.deleteFile(path): Boolean`.
+- Added: `PSNative.readFileBase64(path, offset, length): String` -> base64 of up to `length` bytes
+  (max 8 MB per call) starting at `offset`; `""` at end of file. For chunked uploads.
+- Added: `PSNative.fileInfo(path): String` -> JSON `{size, name, mime, path}`, or `{}` if not found.
+- `pickMedia` `done` also has `mime`. `recordStart` sends `progress {recording:true, path}` once it records;
+  `recordStop(job)` sends `done {path, duration, size, name}` to the stop job (and to the start job if different).
+  The first `recordStart` asks for the microphone permission; if refused: `error {message:"microphone permission denied"}`.
+- All file calls only touch the app's own storage (paths outside it are ignored), and never the models folder.
+
+## Share sheet (files)
+Audio, video, pictures and PDFs shared to the app (one or many) are copied into app storage, then, once the
+page has loaded, the page gets
+`window.PSNativeEvent({job:"share", type:"files", files:[{path, name, mime, size}]})`
+(the native side waits up to 10 s for `window.PSNativeEvent` to exist). Text/link shares still arrive as the
+`ps-shared` window event, as before.
+
+## Printing
+- `PSNative.printToPdf(html, name)` -> Android print dialog with "Save as PDF" (Arabic renders right).
+
+## Offline app shell
+The built web app (`dist/`) is copied into the APK assets and served at
+`https://appassets.androidplatform.net/` with `WebViewAssetLoader`. Load order:
+PC on Wi-Fi -> PC; else the bundled shell (works with no internet). The page is
+`https://appassets.androidplatform.net/index.html`; unknown paths without a file extension get index.html,
+missing files get 404. `.wasm` is served as `application/wasm`, `.js/.mjs` as `text/javascript`.
+The service worker (`/sw.js`) may register; its fetches are answered from the bundled files too.
+Debug: `adb shell am start -n com.zeddz.playlistscope/.MainActivity --ez shell true` forces the bundled
+shell (`--ez shell false` goes back to normal). If an APK was built without `dist/`, it opens the cloud app instead. The web app calls the cloud API at
+`https://playlist-scope.vercel.app/api/...` when it runs from the bundled shell (absolute base URL).

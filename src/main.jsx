@@ -1,8 +1,11 @@
+import './lib/apiBase.js';
+import './lib/native.js';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import { ToastProvider } from './components/Toast.jsx';
 import './styles/global.css';
+import './styles/phone.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -13,6 +16,6 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 );
 
 // Installable app (phone + PC): register the service worker in production.
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+if ('serviceWorker' in navigator && import.meta.env.PROD && window.location.hostname !== 'appassets.androidplatform.net') {
   window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
 }

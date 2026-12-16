@@ -25,7 +25,7 @@ os.environ["PS_NO_QUEUE"] = "1"
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "engine"))
 
-ALLOWED = re.compile(r"^https://playlist-scope[a-z0-9-]*\.vercel\.app$|^http://(localhost|127\.0\.0\.1)(:\d+)?$")
+ALLOWED = re.compile(r"^https://playlist-scope[a-z0-9-]*\.vercel\.app$|^http://(localhost|127\.0\.0\.1)(:\d+)?$|^https://appassets\.androidplatform\.net$")
 MAX_BODY = 4_000_000
 
 

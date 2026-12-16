@@ -44,13 +44,13 @@ export default function InstallButton({ block = false }) {
       <div className="usage-panel">
         <div className="text-xs uppercase tracking-wider mb-2" style={{ color: 'var(--text-3)' }}>App</div>
         <p className="text-sm mb-2" style={{ color: 'var(--text-2)' }}>
-          Install Playlist Scope on this phone or computer. It opens in its own window, from your home screen or Start menu, and you can share YouTube links straight to it.
+          Install Fahm on this phone or computer. It opens in its own window, from your home screen or Start menu, and you can share YouTube links straight to it.
         </p>
         {(canPrompt || ios) && <button className="btn-primary text-sm" onClick={click}><Icon name="download" size={13} /> Install app</button>}
         {(hint || (!canPrompt && !ios)) && (
           <p className="text-xs mt-2" style={{ color: 'var(--text-2)' }}>
             {ios ? 'On iPhone or iPad: tap the Share button in Safari, then "Add to Home Screen".'
-              : 'Use the install icon at the right end of the address bar (Chrome or Edge), or the browser menu: "Install Playlist Scope".'}
+              : 'Use the install icon at the right end of the address bar (Chrome or Edge), or the browser menu: "Install Fahm".'}
           </p>
         )}
       </div>

@@ -21,6 +21,7 @@ import TelegramTab from './components/tabs/Telegram.jsx';
 import StudyTab from './components/tabs/Study.jsx';
 import StartView from './components/tabs/Start.jsx';
 import { probeEngine, useEngine, ENGINE_BASE } from './lib/engine.js';
+import './lib/phoneJobs.js'; // registers window.psStudyFromMedia and the share-sheet handler
 
 import VideoModal from './components/modal/VideoModal.jsx';
 import AddModal from './components/modal/AddModal.jsx';
@@ -110,7 +111,10 @@ function AppShell() {
     }
     if (shared || otherLink || q.get('open') || q.get('source')) history.replaceState(null, '', window.location.pathname);
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    // Other parts (Telegram on the phone, the share sheet) can switch tabs.
+    const onGo = (e) => { if (typeof e.detail === 'string') setTab(e.detail); };
+    window.addEventListener('ps-go-tab', onGo);
+    return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('ps-go-tab', onGo); };
   }, []);
 
   // Transcript changed inside the video window (Whisper, AI polish, translation).
@@ -302,7 +306,7 @@ function AppShell() {
         if (!alive) return;
         setWatchlist(r.list);
         if (r.added && 'Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
-          new Notification('Playlist Scope', { body: `${r.added} new video${r.added > 1 ? 's' : ''} in your watchlist` });
+          new Notification('Fahm', { body: `${r.added} new video${r.added > 1 ? 's' : ''} in your watchlist` });
         }
       } catch { /* offline: try again next time */ }
     };
@@ -418,9 +422,9 @@ function AppShell() {
       <header className="sticky top-0 z-40 glass" style={{ borderBottom: '1px solid var(--border)' }}>
         <div className="max-w-[1400px] mx-auto px-4 md:px-6 pt-3 md:pt-4">
           <div className="topbar">
-            <button className="topbar-brand" onClick={() => setTab(hasData ? 'briefing' : 'start')} title="Playlist Scope">
-              <span className="topbar-logo">PS</span>
-              <span className="topbar-name">Playlist <span className="display-italic">Scope</span></span>
+            <button className="topbar-brand" onClick={() => setTab(hasData ? 'briefing' : 'start')} title="Fahm — learn from anything">
+              <span className="topbar-logo" aria-hidden="true">ف</span>
+              <span className="topbar-name">Fahm<span className="topbar-tag">learn from anything</span></span>
             </button>
             <div className="topbar-actions">
               <span className={`engine-dot ${engine.online ? 'on' : ''}`}
@@ -434,7 +438,7 @@ function AppShell() {
                   {newCount > 0 && <span className="bell-badge num">{newCount > 99 ? '99+' : newCount}</span>}
                 </button>
               )}
-              <button className="btn-icon" onClick={() => setPaletteOpen(true)} title="Search everything (⌘K)" aria-label="Search">
+              <button className="btn-icon" onClick={() => setPaletteOpen(true)} title="Search everything" aria-label="Search">
                 <Icon name="search" size={15} />
               </button>
               <button className="btn-icon" onClick={() => setSettingsOpen(true)} title="Settings" aria-label="Settings">
@@ -458,7 +462,7 @@ function AppShell() {
       </header>
 
       <main className="max-w-[1400px] mx-auto px-4 md:px-6 py-6 md:py-8">
-        {hasData && tab !== 'start' && (
+        {hasData && !['start','study','telegram','downloads','library','workshop'].includes(tab) && (
           <section className="page-title">
             <div className="min-w-0">
               <span className="chip">
@@ -532,7 +536,7 @@ function AppShell() {
 
       <footer className="max-w-[1400px] mx-auto px-4 md:px-6 py-10 text-xs flex flex-wrap justify-between gap-4"
               style={{ color: 'var(--text-3)', borderTop: '1px solid var(--border)' }}>
-        <div><span className="display-italic">Playlist Scope v4</span> · Download · Transcribe · Understand · ⌘K to search · ⌘N to add</div>
+        <div><span className="display-italic">Fahm</span> · learn from any video, book, photo or class</div>
         <div className="num">Storage: {Storage.backend} · Engine: {engine.online ? `on${engine.health?.gpu ? ' (GPU)' : ''} · ${engine.health?.llm_providers?.length || 0} AI providers` : 'off'}</div>
       </footer>
 

@@ -107,6 +107,20 @@ def _evidence(e: dict, link_lines=True, L=None, en=False) -> str:
     return (f'<article class="ev ev-{cls}"><header><b>{label}</b>{ref}{ok}</header>{body}{point}{jump}</article>')
 
 
+def _quality(doc: dict, en: bool) -> str:
+    """Notes made without internet come from a smaller AI: say so, so the reader knows to remake them."""
+    p = str(doc.get("provider") or "")
+    if p not in ("local", "phone"):
+        return ""
+    if en:
+        who = "this PC's own AI" if p == "local" else "this phone's own AI"
+        txt = f"Made offline by {who}. Make the notes again when you are online for fuller results."
+    else:
+        who = "الذكاء الاصطناعي على الحاسوب" if p == "local" else "الذكاء الاصطناعي على الهاتف"
+        txt = f"كُتبت هذه المذكرة دون إنترنت بواسطة {who}. أعد إنشاءها عند الاتصال لنتيجة أوفى."
+    return f'<p class="aiq">{E(txt)}</p>'
+
+
 def render(doc: dict, token: str = "", media_url: str = "") -> str:
     lines = doc.get("lines") or []
     secs = doc.get("sections") or []
@@ -190,6 +204,7 @@ def render(doc: dict, token: str = "", media_url: str = "") -> str:
   <h1>{E(title)}</h1>
   <div class="meta">{E(meta)}</div>
   <div class="counts"><span>{num(len(secs))} {L["sections"]}</span>{f'<span>{num(n_q)} {L["verses"]}</span>' if n_q else ""}{f'<span>{num(n_h)} {L["hadith"]}</span>' if n_h else ""}</div>
+  {_quality(doc, en)}
   <div class="tools"><button onclick="window.print()">{L["print"]}</button>{f'<a href="{E(doc["link"])}" target="_blank" rel="noopener">{src_label}</a>' if doc.get("link") else ""}</div>
 </header>
 <nav class="tabs">{"".join(f'<a href="#{k}">{v}</a>' for k, v in nav)}</nav>
@@ -323,6 +338,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--verd);outline-offse
 html.en body{font:400 17.5px/1.75 "Source Serif 4",Georgia,serif}
 html.en h1,html.en h2{font-family:"Source Serif 4",Georgia,serif;letter-spacing:-.01em}
 html.en .matn p{text-align:left;line-height:1.8}
+.aiq{margin:12px 0 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(201,162,92,.45);background:rgba(201,162,92,.10);font-size:.85rem;line-height:1.6}
 """
 
 
