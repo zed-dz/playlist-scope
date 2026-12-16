@@ -55,6 +55,8 @@ class MainActivity : Activity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var onPc = false
     private var lastCheck = 0L
+    private var failed = false
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private var printView: WebView? = null
     private val prefs by lazy { getSharedPreferences("ps", Context.MODE_PRIVATE) }
 
@@ -100,6 +102,7 @@ class MainActivity : Activity() {
         super.onResume()
         web.onResume()
         // Came home? Move from the cloud app to the PC (checked at most once a minute).
+        if (failed) { recover(); return }
         if (!onPc && pcBase() != null && System.currentTimeMillis() - lastCheck > 60_000) {
             lastCheck = System.currentTimeMillis()
             io.execute { findPc()?.let { base -> runOnUiThread { if (!onPc) loadPc(base) } } }
@@ -159,6 +162,24 @@ class MainActivity : Activity() {
         }
     }
 
+    /** The page failed (PC restarting, phone asleep, no network): show the waiting
+     *  page and try again every 8 s until the PC or the cloud app answers. */
+    private fun recover() {
+        ui.removeCallbacksAndMessages(null)
+        web.loadDataWithBaseURL(null, waitingPage(), "text/html", "utf-8", null)
+        io.execute {
+            val base = findPc()
+            val cloud = base == null && reachable(CLOUD)
+            runOnUiThread {
+                when {
+                    base != null -> { failed = false; loadPc(base) }
+                    cloud -> { failed = false; loadCloud() }
+                    else -> ui.postDelayed({ if (failed) recover() }, 8000)
+                }
+            }
+        }
+    }
+
     private fun loadPc(base: String) {
         onPc = true
         web.loadUrl("$base/?k=${Uri.encode(pcKey())}")
@@ -188,6 +209,13 @@ class MainActivity : Activity() {
         found.get()?.let { prefs.edit().putString("pc", it).apply() }
         return found.get()
     }
+
+    private fun reachable(url: String): Boolean = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 4000; c.readTimeout = 4000
+        val ok = c.responseCode in 200..399
+        c.disconnect(); ok
+    } catch (_: Exception) { false }
 
     private fun alive(base: String, timeout: Int): Boolean = try {
         val c = URL("$base/api/engine/health").openConnection() as HttpURLConnection
@@ -255,8 +283,8 @@ class MainActivity : Activity() {
         }
 
         override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
-            // The PC went away while the app was open: fall back to the cloud app.
-            if (req.isForMainFrame && onPc) loadCloud()
+            // The PC went away (or the network) while the app was open: wait, then retry.
+            if (req.isForMainFrame) { failed = true; onPc = false; recover() }
         }
     }
 
