@@ -160,6 +160,12 @@ function Channels({ me, toast, onAdded, setErr, onLogout }) {
     return () => window.removeEventListener('ps-tg-link', onLink);
   }, []);
   useEffect(() => { telegramApi.channels().then(r => setList(r.channels || [])).catch(() => {}); }, [data?.channel?.id]);
+  // Coming back to the tab: open the channel you had open.
+  useEffect(() => {
+    let last = null; try { last = localStorage.getItem('ps_tg_last'); } catch {}
+    if (last && !link) telegramApi.channel(last).then(d => aliveRef.current && setData(cur => cur || d)).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (data?.channel?.id && !(data.items.length === 1 && data.scan_id)) { try { localStorage.setItem('ps_tg_last', String(data.channel.id)); } catch {} } }, [data?.channel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const scan = async (l = link) => {
     setErr(''); setData(null); setSel(new Set()); setScanning({ scanned: 0 });
