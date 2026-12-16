@@ -16,6 +16,46 @@ TYPE = {
     "quran": ("آية", "q"), "hadith": ("حديث", "h"), "athar": ("أثر", "a"),
     "poem": ("شعر", "p"), "scholar": ("قول عالم", "s"),
 }
+TYPE_EN = {"quran": "Verse", "hadith": "Hadith", "athar": "Report", "poem": "Poem", "scholar": "Scholar",
+           "other": "Quote"}
+
+# every word the page prints, in Arabic and English (a page follows its source's language)
+LABELS = {
+    "ar": dict(lesson="الدرس", duration="المدة", sections="أبواب", verses="آيات", hadith="أحاديث وآثار",
+               print="حفظ PDF / طباعة", source="المصدر", summary="الملخص", map="الخريطة", ev="الأدلة",
+               rul="الأحكام", matn="التفريغ", rev="المراجعة", key="أهم المسائل", mapt="خريطة الدرس",
+               bars="بنية الدرس ومدة كل باب", bars_text="بنية النص وحجم كل باب", rult="الأحكام المقرَّرة",
+               issue="المسألة", ruling="الحكم", dalil="الدليل", evt="الأدلة والشواهد",
+               evnote="كل ما استشهد به المتكلم، بالترتيب. الآيات المعلَّمة ✓ مأخوذة من المصحف بعد مطابقتها لما تلاه.",
+               noev="لم يُستشهد بنصوص في هذا الدرس.", matnt="التفريغ الكامل", matns="بلفظ الشيخ",
+               textt="النص الكامل", texts="كما ورد في المصدر",
+               matnnote="النص كما قيل كلمةً كلمة (تفريغ آلي). المظلَّل:", tapnote="اضغط الوقت للاستماع.",
+               terms="المصطلحات", benefits="الفوائد", questions="أسئلة المراجعة", side="حواشي هذا الباب",
+               footer="أُعدَّ آليًّا من المصدر · المتن بلفظه، والملخص والخريطة والأسئلة من إعداد الذكاء الاصطناعي فلتُراجَع.",
+               inlesson="في الدرس", goto="موضعه في النص", said="بلفظ الشيخ", unverified="لم يُطابَق بنص المصحف آليًّا؛ راجعه.",
+               ok="✓ مطابق للمصحف", fixed="رقم الآية مصحَّح", ayah="آية", surah="سورة", default="درس", intro="مقدمة"),
+    "en": dict(lesson="Lesson", duration="Length", sections="sections", verses="verses", hadith="hadith & reports",
+               print="Save PDF / Print", source="Source", summary="Summary", map="Map", ev="Evidence",
+               rul="Rulings", matn="Full text", rev="Review", key="Key points", mapt="Mind map",
+               bars="Structure and length of each part", bars_text="Structure and size of each part",
+               rult="Rulings", issue="Issue", ruling="Ruling", dalil="Evidence", evt="Evidence and quotes",
+               evnote="Everything quoted, in order. Verses marked ✓ are copied from the mushaf after matching the recitation.",
+               noev="No quotes in this source.", matnt="Full transcript", matns="word for word",
+               textt="Full text", texts="as in the source",
+               matnnote="Exactly as spoken (automatic transcript). Highlighted:", tapnote="Tap a time to listen.",
+               terms="Terms", benefits="Takeaways", questions="Review questions", side="Notes for this part",
+               footer="Made automatically from the source. The full text is word for word; the summary, map and questions are AI-written, so check them.",
+               inlesson="At", goto="Find in text", said="As said", unverified="Not matched to the mushaf automatically; check it.",
+               ok="✓ Matches the mushaf", fixed="Verse number corrected", ayah="verse", surah="Surah", default="Lesson", intro="Introduction"),
+}
+SOURCE_LABEL = {"ar": {"telegram": "المنشور في تيليجرام", "youtube": "الفيديو على يوتيوب", "web": "الصفحة الأصلية",
+                       "book": "الكتاب", "link": "الرابط الأصلي"},
+                "en": {"telegram": "Telegram post", "youtube": "YouTube video", "web": "Original page", "book": "The book",
+                       "link": "Original link"}}
+
+
+def ui_lang(doc: dict) -> str:
+    return "ar" if (doc.get("ui") or ("ar" if (doc.get("lang") or "ar").startswith("ar") else "en")) == "ar" else "en"
 
 
 def _t(sec) -> str:
@@ -38,27 +78,32 @@ def _mind(node, depth=0) -> str:
             + (f"<ul>{kids}</ul>" if kids else "") + "</li>")
 
 
-def _evidence(e: dict, link_lines=True) -> str:
+def _evidence(e: dict, link_lines=True, L=None, en=False) -> str:
+    L = L or LABELS["ar"]
     label, cls = TYPE.get(e.get("type"), ("شاهد", "o"))
+    if en:
+        label = TYPE_EN.get(e.get("type"), "Quote")
+    num = (lambda n: str(n)) if en else _ar
     ref = ""
     if e.get("type") == "quran" and e.get("surah"):
-        a = _ar(e["ayah_from"]) + (f"–{_ar(e['ayah_to'])}" if e.get("ayah_to") and e["ayah_to"] != e["ayah_from"] else "")
-        sn = (e.get("surah_name") or "").strip() or f"سورة {_ar(e['surah'])}"
-        ref = f'<span class="ref">{E(sn)} · آية {a}</span>'
+        a = num(e["ayah_from"]) + (f"–{num(e['ayah_to'])}" if e.get("ayah_to") and e["ayah_to"] != e["ayah_from"] else "")
+        sn = (e.get("surah_name") or "").strip() or f"{L['surah']} {num(e['surah'])}"
+        ref = f'<span class="ref">{E(sn)} · {L["ayah"]} {a}</span>'
     elif e.get("source"):
         ref = f'<span class="ref">{E(e["source"])}</span>'
     body = ""
     if e.get("exact"):
-        body = f'<p class="mushaf">{E(e["exact"])}</p><p class="said-small">بلفظ الشيخ: «{E(e.get("said") or "")}»</p>'
+        body = f'<p class="mushaf">{E(e["exact"])}</p><p class="said-small">{L["said"]}: «{E(e.get("said") or "")}»</p>'
     else:
         body = f'<p class="said">«{E(e.get("said") or "")}»</p>'
         if e.get("type") == "quran":
-            body += '<p class="warn">لم يُطابَق بنص المصحف آليًّا؛ راجعه.</p>'
-    jump = f'<a class="jump" href="#l{e["line_from"]}">في الدرس {_t(e.get("start"))}</a>' if link_lines else ""
+            body += f'<p class="warn">{L["unverified"]}</p>'
+    where = f'{L["inlesson"]} {_t(e.get("start"))}' if e.get("start") is not None else L["goto"]
+    jump = f'<a class="jump" href="#l{e["line_from"]}">{where}</a>' if link_lines else ""
     point = f'<p class="point">{E(e["point"])}</p>' if e.get("point") else ""
-    ok = '<span class="ok" title="مطابق للمصحف">✓ مطابق للمصحف</span>' if e.get("verified") else ""
+    ok = f'<span class="ok">{L["ok"]}</span>' if e.get("verified") else ""
     if e.get("ref_fixed"):
-        ok += '<span class="ok fix" title="رقم الآية صُحّح بالبحث في المصحف">رقم الآية مصحَّح</span>'
+        ok += f'<span class="ok fix">{L["fixed"]}</span>'
     return (f'<article class="ev ev-{cls}"><header><b>{label}</b>{ref}{ok}</header>{body}{point}{jump}</article>')
 
 
@@ -67,6 +112,11 @@ def render(doc: dict, token: str = "", media_url: str = "") -> str:
     secs = doc.get("sections") or []
     ev = doc.get("evidence") or []
     total = max(1, len(lines))
+    ui = ui_lang(doc)
+    L, en = LABELS[ui], ui == "en"
+    num = (lambda n: str(n)) if en else _ar
+    timed = any(ln.get("start") is not None for ln in lines)
+    tm = (lambda v: _t(v)) if timed else (lambda v: "")
     ev_lines = {}
     for i, e in enumerate(ev):
         for n in range(e["line_from"], e["line_to"] + 1):
@@ -77,7 +127,7 @@ def render(doc: dict, token: str = "", media_url: str = "") -> str:
     for i, s in enumerate(secs):
         share = (s["to"] - s["from"] + 1) / total * 100
         bars.append(f'<a href="#s{i + 1}" class="bar b{i % 6}" style="flex-basis:{share:.2f}%" title="{E(s["title"])}"></a>')
-        legend.append(f'<li><a href="#s{i + 1}"><i class="b{i % 6}"></i>{E(s["title"])}<small>{_t(s.get("start"))}</small></a></li>')
+        legend.append(f'<li><a href="#s{i + 1}"><i class="b{i % 6}"></i>{E(s["title"])}<small>{tm(s.get("start"))}</small></a></li>')
 
     # ---- the matn: the speaker's words, section by section
     matn = []
@@ -88,17 +138,17 @@ def render(doc: dict, token: str = "", media_url: str = "") -> str:
             kind = ev_lines.get(n)
             cls = f' class="m-{TYPE.get(kind, ("", "o"))[1]}"' if kind else ""
             cur.append(f'<span id="l{n}"{cls} data-t="{ln.get("start") or ""}">{E(ln["text"])}</span>')
-            if len(cur) >= 6 and ln["text"].rstrip().endswith((".", "؟", "!", "،")):
+            if not timed or (len(cur) >= 6 and ln["text"].rstrip().endswith((".", "؟", "!", "،"))):
                 paras.append(" ".join(cur)); cur = []
         if cur:
             paras.append(" ".join(cur))
         here = [e for e in ev if s["from"] <= e["line_from"] <= s["to"]]
-        side = "".join(_evidence(e, link_lines=False) for e in here)
+        side = "".join(_evidence(e, link_lines=False, L=L, en=en) for e in here)
         matn.append(
-            f'<section class="bab" id="s{i + 1}"><h3><span class="n">{_ar(i + 1)}</span>{E(s["title"])}'
-            f'<button class="ts" data-t="{s.get("start") or 0}">{_t(s.get("start"))}</button></h3>'
+            f'<section class="bab" id="s{i + 1}"><h3><span class="n">{num(i + 1)}</span>{E(s["title"])}'
+            + (f'<button class="ts" data-t="{s.get("start") or 0}">{_t(s.get("start"))}</button>' if timed else "") + '</h3>'
             f'<div class="bab-grid"><div class="matn">' + "".join(f"<p>{p}</p>" for p in paras) + "</div>"
-            + (f'<aside class="hawashi"><div class="hw-label">حواشي هذا الباب</div>{side}</aside>' if side else "")
+            + (f'<aside class="hawashi"><div class="hw-label">{L["side"]}</div>{side}</aside>' if side else "")
             + "</div></section>")
 
     kp = "".join(f"<li>{E(str(x))}</li>" for x in doc.get("key_points") or [])
@@ -108,65 +158,70 @@ def render(doc: dict, token: str = "", media_url: str = "") -> str:
                     for t in doc.get("terms") or [] if isinstance(t, dict))
     ben = "".join(f"<li>{E(str(x))}</li>" for x in doc.get("benefits") or [])
     qs = "".join(f"<li>{E(str(x))}</li>" for x in doc.get("questions") or [])
-    evs = "".join(_evidence(e) for e in ev)
+    evs = "".join(_evidence(e, L=L, en=en) for e in ev)
     n_q = sum(1 for e in ev if e.get("type") == "quran")
     n_h = sum(1 for e in ev if e.get("type") in ("hadith", "athar"))
 
     meta = " · ".join(x for x in [
-        f'الدرس {_ar(doc["lesson"])}' if doc.get("lesson") else "",
-        f'المدة {_t(doc.get("duration"))}' if doc.get("duration") else "",
+        f'{L["lesson"]} {num(doc["lesson"])}' if doc.get("lesson") else "",
+        f'{L["duration"]} {_t(doc.get("duration"))}' if doc.get("duration") else "",
         (doc.get("date") or "")[:10], doc.get("channel") or ""] if x)
-    title = doc.get("title") or doc.get("ai_title") or "الدرس"
+    title = doc.get("title") or doc.get("ai_title") or L["default"]
+    src = doc.get("source") or ("telegram" if str(doc.get("video_id", "")).startswith("tg-") else "link")
+    src_label = SOURCE_LABEL[ui].get(src, SOURCE_LABEL[ui]["link"])
     tq = f"?token={quote(token)}" if token else ""
     audio = (f'<div class="player"><audio id="au" preload="none" controls src="{E(media_url)}"></audio></div>' if media_url else "")
-    nav = [("sum", "الملخص"), ("map", "الخريطة"), ("ev", "الأدلة"), ("matn", "التفريغ"), ("rev", "المراجعة")]
+    nav = [("sum", L["summary"]), ("map", L["map"]), ("ev", L["ev"]), ("matn", L["matn"]), ("rev", L["rev"])]
     if rul:
-        nav.insert(3, ("rul", "الأحكام"))
+        nav.insert(3, ("rul", L["rul"]))
+    has_rev = bool(terms or ben or qs)
+    if not has_rev:
+        nav = [x for x in nav if x[0] != "rev"]
 
-    return f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+    return f"""<!doctype html><html lang="{ui}" dir="{"ltr" if en else "rtl"}" class="{"en" if en else "ar"}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1C2421">
 <title>{E(title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;600;700&family=Reem+Kufi:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;600;700&family=Reem+Kufi:wght@500;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet">
 <style>{CSS}</style></head><body>
 <header class="top">
-  <div class="kicker">{E(doc.get("series") or "درس")}</div>
+  <div class="kicker">{E(doc.get("series") or doc.get("channel") or L["default"])}</div>
   <h1>{E(title)}</h1>
   <div class="meta">{E(meta)}</div>
-  <div class="counts"><span>{_ar(len(secs))} أبواب</span><span>{_ar(n_q)} آيات</span><span>{_ar(n_h)} أحاديث وآثار</span></div>
-  <div class="tools"><button onclick="window.print()">حفظ PDF / طباعة</button>{f'<a href="{E(doc["link"])}">المنشور في تيليجرام</a>' if doc.get("link") else ""}</div>
+  <div class="counts"><span>{num(len(secs))} {L["sections"]}</span>{f'<span>{num(n_q)} {L["verses"]}</span>' if n_q else ""}{f'<span>{num(n_h)} {L["hadith"]}</span>' if n_h else ""}</div>
+  <div class="tools"><button onclick="window.print()">{L["print"]}</button>{f'<a href="{E(doc["link"])}" target="_blank" rel="noopener">{src_label}</a>' if doc.get("link") else ""}</div>
 </header>
 <nav class="tabs">{"".join(f'<a href="#{k}">{v}</a>' for k, v in nav)}</nav>
 <main>
-<section id="sum" class="card lead"><h2>الملخص</h2><p>{E(doc.get("summary") or "")}</p>
-{f'<h4>أهم المسائل</h4><ol class="kp">{kp}</ol>' if kp else ""}</section>
+<section id="sum" class="card lead"><h2>{L["summary"]}</h2><p>{E(doc.get("summary") or "")}</p>
+{f'<h4>{L["key"]}</h4><ol class="kp">{kp}</ol>' if kp else ""}</section>
 
-<section id="map" class="card"><h2>خريطة الدرس</h2>
+<section id="map" class="card"><h2>{L["mapt"]}</h2>
 <ul class="mm">{_mind(doc.get("mindmap") or {})}</ul>
-<h4>بنية الدرس ومدة كل باب</h4><div class="bars">{"".join(bars)}</div><ol class="legend">{"".join(legend)}</ol></section>
+<h4>{L["bars"] if timed else L["bars_text"]}</h4><div class="bars">{"".join(bars)}</div><ol class="legend">{"".join(legend)}</ol></section>
 
-{f'<section id="rul" class="card"><h2>الأحكام المقرَّرة</h2><div class="tbl"><table><thead><tr><th>المسألة</th><th>الحكم</th><th>الدليل</th></tr></thead><tbody>{rul}</tbody></table></div></section>' if rul else ""}
+{f'<section id="rul" class="card"><h2>{L["rult"]}</h2><div class="tbl"><table><thead><tr><th>{L["issue"]}</th><th>{L["ruling"]}</th><th>{L["dalil"]}</th></tr></thead><tbody>{rul}</tbody></table></div></section>' if rul else ""}
 
-<section id="ev" class="card"><h2>الأدلة والشواهد</h2><p class="note">كل ما استشهد به الشيخ، بالترتيب. الآيات المعلَّمة ✓ مأخوذة من المصحف بعد مطابقتها لما تلاه الشيخ.</p>
-<div class="evs">{evs or '<p class="note">لم يُستشهد بنصوص في هذا الدرس.</p>'}</div></section>
+<section id="ev" class="card"><h2>{L["evt"]}</h2><p class="note">{L["evnote"]}</p>
+<div class="evs">{evs or f'<p class="note">{L["noev"]}</p>'}</div></section>
 
-<section id="matn" class="matn-wrap"><h2>التفريغ الكامل <small>بلفظ الشيخ</small></h2>
-<p class="note">النص كما قيل كلمةً كلمة (تفريغ آلي). المظلَّل: <mark class="m-q">آية</mark> <mark class="m-h">حديث</mark> <mark class="m-s">قول عالم</mark>. اضغط الوقت للاستماع.</p>
+<section id="matn" class="matn-wrap"><h2>{L["matnt"] if timed else L["textt"]} <small>{L["matns"] if timed else L["texts"]}</small></h2>
+<p class="note">{L["matnnote"] if timed else ""} <mark class="m-q">{TYPE_EN["quran"] if en else "آية"}</mark> <mark class="m-h">{TYPE_EN["hadith"] if en else "حديث"}</mark> <mark class="m-s">{TYPE_EN["scholar"] if en else "قول عالم"}</mark>{(" " + L["tapnote"]) if timed and media_url else ""}</p>
 {"".join(matn)}</section>
 
-<section id="rev" class="card">
-{f'<h2>المصطلحات</h2><dl class="terms">{terms}</dl>' if terms else ""}
-{f'<h2>الفوائد</h2><ul class="ben">{ben}</ul>' if ben else ""}
-{f'<h2>أسئلة المراجعة</h2><ol class="qs">{qs}</ol>' if qs else ""}
-</section>
-<footer>أُعدَّ آليًّا من تسجيل الدرس · المتن بلفظ الشيخ، والملخص والخريطة والأسئلة من إعداد الذكاء الاصطناعي فلتُراجَع.</footer>
+{'<section id="rev" class="card">' if has_rev else ""}
+{f'<h2>{L["terms"]}</h2><dl class="terms">{terms}</dl>' if terms else ""}
+{f'<h2>{L["benefits"]}</h2><ul class="ben">{ben}</ul>' if ben else ""}
+{f'<h2>{L["questions"]}</h2><ol class="qs">{qs}</ol>' if qs else ""}
+{'</section>' if has_rev else ""}
+<footer>{L["footer"]}</footer>
 </main>
 {audio}
 <script>
 var au=document.getElementById('au');
 document.addEventListener('click',function(e){{var b=e.target.closest('.ts,.matn span[data-t]');if(!b||!au||!b.dataset.t)return;
-if(b.tagName==='SPAN'&&String(getSelection()).length)return;au.currentTime=+b.dataset.t||0;au.play();}});
+if(b.tagName==='SPAN'&&String(getSelection()).length)return;au.currentTime=+b.dataset.t||0;var p=au.play();if(p&&p.catch)p.catch(function(){{}});}});
 </script>
 </body></html>"""
 
@@ -265,6 +320,9 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--verd);outline-offse
   main{padding:0}.hawashi{display:none}
 }
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+html.en body{font:400 17.5px/1.75 "Source Serif 4",Georgia,serif}
+html.en h1,html.en h2{font-family:"Source Serif 4",Georgia,serif;letter-spacing:-.01em}
+html.en .matn p{text-align:left;line-height:1.8}
 """
 
 
@@ -290,4 +348,5 @@ def render_series(title: str, channel: str, rows: list[dict], token: str = "") -
 .row.off{{opacity:.55}}</style></head><body>
 <header class="top"><div class="kicker">{E(channel)}</div><h1>{E(title)}</h1>
 <div class="meta">{_ar(sum(1 for r in rows if r.get("doc")))} من {_ar(len(rows))} دروس جاهزة</div></header>
-<main><ol class="list">{"".join(items)}</ol></main></body></html>"""
+<main><ol class="list">{"".join(items)}</ol></main></body></html>
+"""

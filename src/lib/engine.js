@@ -78,7 +78,10 @@ export const engineOpenUrl = `http://127.0.0.1:${DEFAULT_PORT}`;
 export const engineState = { online: false, health: null, checkedAt: 0 };
 const listeners = new Set();
 
-export async function probeEngine(timeoutMs = 1500) {
+// A busy PC (Whisper on the GPU, a big download) can answer slowly. Only show
+// "Engine off" after two misses in a row, so the dot does not flap.
+let misses = 0;
+export async function probeEngine(timeoutMs = 6000) {
   if (!engineAllowed()) {
     engineState.online = false;
     engineState.checkedAt = Date.now();
@@ -92,9 +95,13 @@ export async function probeEngine(timeoutMs = 1500) {
     engineState.online = !!(h && h.ok);
     engineState.authFailed = r.status === 401;
     engineState.health = h;
+    misses = 0;
   } catch {
-    engineState.online = false;
-    engineState.health = null;
+    misses += 1;
+    if (!engineState.online || misses >= 2) {
+      engineState.online = false;
+      engineState.health = null;
+    }
   } finally {
     clearTimeout(t);
     engineState.checkedAt = Date.now();
@@ -248,12 +255,27 @@ export function uploadForTranscription(file, { language = 'auto', onProgress, si
 
 // Phone mode: links that open this app on a phone on the same Wi-Fi (PC only).
 export async function phoneLinks() {
+  // Only the PC itself may show the secret link; skip the call everywhere else
+  // (the cloud site, the phone) so no failed request shows up.
+  const h = typeof window !== 'undefined' ? window.location.hostname : '';
+  if (!(h === '127.0.0.1' || h === 'localhost') || !engineState.online) return { on: false };
   const r = await fetch(`${ENGINE_BASE}/api/engine/phone-link`, { headers: engineHeaders() });
   if (!r.ok) return { on: false };
   return r.json();
 }
 
 // ---------------------------------------------------------------- Telegram (engine/telegram_src.py)
+export const studyApi = {
+  list: () => eFetch('/api/study'),
+  source: (url, language = 'auto') => eFetch('/api/study/source', { method: 'POST', body: { url, language } }),
+  files: (files, title = '') => eFetch('/api/study/files', { method: 'POST', body: { files, title } }),
+  job: (id) => eFetch(`/api/study/jobs/${encodeURIComponent(id)}`),
+  add: (body) => eFetch('/api/study/add', { method: 'POST', body }),
+  remake: (videoId) => eFetch(`/api/study/${encodeURIComponent(videoId)}/remake`, { method: 'POST' }),
+  pageUrl: (videoId) => withToken(`${ENGINE_BASE}/api/study/${encodeURIComponent(videoId)}.html`),
+  seriesUrl: (name) => withToken(`${ENGINE_BASE}/api/study/series.html?series=${encodeURIComponent(name)}`),
+};
+
 export const telegramApi = {
   status: () => eFetch('/api/telegram/status'),
   saveApp: (api_id, api_hash) => eFetch('/api/telegram/app', { method: 'POST', body: { api_id, api_hash } }),

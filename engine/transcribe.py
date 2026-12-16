@@ -244,6 +244,10 @@ class Transcriber:
                 result = self._transcribe(jid, audio, job)
                 if self.get(jid)["status"] == "canceled":
                     continue
+                if not (result.get("text") or "").strip():
+                    # Silence or music only: say so instead of saving an empty
+                    # transcript with a random language guess.
+                    raise ValueError("No speech was found in this file.")
                 cache_path(job["video_id"]).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
                 self._update(jid, status="done", stage="done", progress=1.0, result=result, finished=time.time())
                 if self.on_done:

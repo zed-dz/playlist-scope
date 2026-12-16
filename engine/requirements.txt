@@ -9,3 +9,4 @@ nvidia-cudnn-cu12==9.*; sys_platform == "win32"
 pytest>=8
 qrcode>=7.4  # phone-mode QR code
 telethon>=1.36
+trafilatura>=2.0  # web pages -> clean text (study notes from any link)

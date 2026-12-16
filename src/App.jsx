@@ -18,8 +18,9 @@ import LibraryView from './components/tabs/Library.jsx';
 import DownloadsTab from './components/tabs/Downloads.jsx';
 import WorkshopTab from './components/tabs/Workshop.jsx';
 import TelegramTab from './components/tabs/Telegram.jsx';
+import StudyTab from './components/tabs/Study.jsx';
 import StartView from './components/tabs/Start.jsx';
-import { probeEngine, useEngine } from './lib/engine.js';
+import { probeEngine, useEngine, ENGINE_BASE } from './lib/engine.js';
 
 import VideoModal from './components/modal/VideoModal.jsx';
 import AddModal from './components/modal/AddModal.jsx';
@@ -44,7 +45,8 @@ export default function App() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     // Know whether the local engine runs before the first AI/ingest call.
-    probeEngine(1200).finally(() => setReady(true));
+    // Served by the engine itself: it is surely there, so wait longer for it.
+    probeEngine(ENGINE_BASE === '' ? 5000 : 1500).finally(() => setReady(true));
   }, []);
   if (!ready) return <LoadingScreen message="Starting…" />;
   return <AppShell />;
@@ -100,7 +102,13 @@ function AppShell() {
     if (q.get('open') === 'watch') setWatchOpen(true);
     if (q.get('open') === 'library') setTab('library');
     if (q.get('open') === 'telegram') setTab('telegram');
-    if (shared || q.get('open') || q.get('source')) history.replaceState(null, '', window.location.pathname);
+    if (q.get('open') === 'study') setTab('study');
+    const otherLink = !shared && [q.get('url'), q.get('text')].join(' ').match(/https?:\/\/\S+/i)?.[0];
+    if (otherLink) {
+      if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(otherLink)) { try { localStorage.setItem('ps_tg_link', otherLink); } catch {} setTab('telegram'); }
+      else { try { localStorage.setItem('ps_study_link', otherLink); } catch {} setTab('study'); }
+    }
+    if (shared || otherLink || q.get('open') || q.get('source')) history.replaceState(null, '', window.location.pathname);
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -321,6 +329,11 @@ function AppShell() {
         try { localStorage.setItem('ps_tg_link', url); } catch {}
         setTab('telegram');
         window.dispatchEvent(new CustomEvent('ps-tg-link', { detail: url }));
+      } else if (url && !/(youtube\.com|youtu\.be)\//i.test(url)) {
+        // a web page, a PDF or any other link: make study notes from it
+        try { localStorage.setItem('ps_study_link', url); } catch {}
+        setTab('study');
+        window.dispatchEvent(new CustomEvent('ps-study-link', { detail: url }));
       } else if (url) startFromUrl(url);
     };
     window.addEventListener('ps-shared', onShared);
@@ -376,6 +389,7 @@ function AppShell() {
 
   const tabs = hasData ? [
     { id: 'start', label: <span className="flex items-center gap-1"><Icon name="plus" size={11} /> New</span> },
+    { id: 'study', label: <span className="flex items-center gap-1"><Icon name="book" size={11} /> Study</span> },
     { id: 'briefing', label: 'Briefing' },
     { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
     { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
@@ -390,6 +404,7 @@ function AppShell() {
     { id: 'library', label: <span className="flex items-center gap-1"><Icon name="library" size={11} /> Library</span> },
   ] : [
     { id: 'start', label: 'Start' },
+    { id: 'study', label: <span className="flex items-center gap-1"><Icon name="book" size={11} /> Study</span> },
     { id: 'telegram', label: <span className="flex items-center gap-1"><Icon name="mic" size={11} /> Telegram</span> },
     { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
     { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
@@ -499,7 +514,8 @@ function AppShell() {
         {!loadingActive && hasData && tab === 'videos' && <VideosTab data={data} onOpenVideo={setOpenVideo}
           initialFilter={videosFilter} bookmarks={bookmarks}
           selectMode={selectMode} selectedIds={selectedIds} onToggleSelect={toggleSelect} />}
-        {!loadingActive && tab === 'telegram' && <TelegramTab toast={toast} onAdded={handleWorkshopAdded} />}
+        {!loadingActive && tab === 'telegram' && <TelegramTab toast={toast} />}
+        {!loadingActive && tab === 'study' && <StudyTab toast={toast} onGoTab={setTab} />}
         {!loadingActive && tab === 'workshop' && <WorkshopTab data={data} toast={toast} onAdded={handleWorkshopAdded} />}
         {!loadingActive && hasData && tab === 'search' && <SearchTab data={data} onOpenVideo={setOpenVideo} />}
         {!loadingActive && hasData && tab === 'tools' && <ToolsTab data={data} onJumpToVideos={handleJumpToVideos} onOpenVideo={setOpenVideo} />}

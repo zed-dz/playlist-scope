@@ -22,6 +22,8 @@ export function countUse(kind, n = 1) {
 let cache = null;
 export async function fetchUsage(force = false) {
   if (!force && cache && Date.now() - cache.at < 60_000) return cache.value;
+  // Served by the PC engine (port 8775): there is no cloud /api/usage there.
+  if (typeof window !== 'undefined' && window.location.port === '8775') return null;
   // Send the user's own Supadata key (if any) so the server can show what is left on it too.
   const own = (() => { try { return localStorage.getItem('supadata_api_key') || ''; } catch { return ''; } })();
   const r = await fetch('/api/usage', own ? { headers: { 'x-user-api-key': own } } : undefined);

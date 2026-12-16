@@ -99,7 +99,7 @@ export default function VideosTab({ data, onOpenVideo, initialFilter, bookmarks,
         </button>
       </div>
       <div className="text-xs mb-4 flex items-center justify-between" style={{ color: 'var(--text-2)' }}>
-        <span>Showing <span className="num" style={{ color: 'var(--text-0)' }}>{filtered.length}</span> of {data.videos.length} videos
+        <span>Showing <span className="num" style={{ color: 'var(--text-0)' }}>{filtered.length}</span> of {data.videos.length} video{data.videos.length === 1 ? "" : "s"}
           {selectMode && <span style={{ color: 'var(--accent-bright)' }}> · {selectedIds.size} selected for compare</span>}
         </span>
         {anyFilter && (

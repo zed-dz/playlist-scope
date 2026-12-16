@@ -93,6 +93,12 @@ def save_settings(patch: dict) -> dict:
         current["ai_backend"] = "auto"
     if current.get("whisper_backend") not in ("auto", "local", "cloud"):
         current["whisper_backend"] = "auto"
+    # Only plain Whisper size names: a repo path here would make the engine download
+    # any model from the internet.
+    import re as _re
+    if not _re.fullmatch(r"(tiny|base|small|medium|large(-v[123])?(-turbo)?|turbo|distil-[a-z0-9.-]+)(\.en)?",
+                         str(current.get("whisper_model", ""))):
+        current["whisper_model"] = DEFAULT_SETTINGS["whisper_model"]
     with _settings_lock:
         SETTINGS_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
     return current

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 import StudyCards from '../StudyCards.jsx';
+import { friendly } from '../Toast.jsx';
 import { useEngine, uploadForTranscription, transcribeJob } from '../../lib/engine.js';
 import { buildPayloadFromVideos } from '../../lib/ingest.js';
 import { fmtTime, download } from '../../lib/transcript.js';
@@ -55,7 +56,7 @@ export default function WorkshopTab({ data, toast, onAdded }) {
     setBusy(true); setError(''); setResult(null);
     const ac = new AbortController(); abortRef.current = ac;
     try { setResult(await fn(ac.signal)); }
-    catch (e) { if (!ac.signal.aborted) setError(e.message || String(e)); }
+    catch (e) { if (!ac.signal.aborted) setError(friendly(e.message || String(e))); }
     setBusy(false); abortRef.current = null;
   };
 
@@ -132,7 +133,7 @@ export default function WorkshopTab({ data, toast, onAdded }) {
       toast?.push('Transcribed. Opening it…', { type: 'success' });
       await onAdded?.({ title: up.title, source: 'upload', videoCount: 1, language: r.lang || 'en' }, payload, video);
     } catch (e) {
-      if (!ac.signal.aborted) setError(e.message || String(e));
+      if (!ac.signal.aborted) setError(friendly(e.message || String(e)));
       setUpload(null);
     }
     abortRef.current = null;

@@ -152,7 +152,7 @@ export default function BriefingTab({ data, onAskPlaylist, enrichmentPanel }) {
         <div className="mx-auto" style={{ maxWidth: '820px' }}>
           <div className="md">
             <h1>{data.meta.playlist_title}</h1>
-            <p style={{ color: 'var(--text-2)' }}>{data.meta.video_count} videos · {formatDuration(totalDuration)} runtime · {formatChars(data.meta.total_transcript_chars)} chars of transcript captured</p>
+            <p style={{ color: 'var(--text-2)' }}>{data.meta.video_count} video{data.meta.video_count === 1 ? "" : "s"} · {formatDuration(totalDuration)} runtime · {formatChars(data.meta.total_transcript_chars)} chars of transcript captured</p>
             <h2>Getting started</h2>
             <p>Use <em>Search transcripts</em> for full-text discovery, <em>Videos</em> for the grid, <em>Tools</em> to see which videos cover which products, or <em>Reports</em> to generate study guides, articles, podcast scripts and more — in your preferred language.</p>
           </div>

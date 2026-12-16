@@ -27,7 +27,7 @@ export default function ChannelsTab({ data, onJumpToVideos, onOpenVideo }) {
                 <a href={ch.url} target="_blank" rel="noopener" className="display text-2xl hover:opacity-75" style={{ color: 'var(--text-0)' }}>
                   {ch.name}
                 </a>
-                <span className="num text-sm" style={{ color: 'var(--accent-bright)' }}>{ch.videos.length} videos</span>
+                <span className="num text-sm" style={{ color: 'var(--accent-bright)' }}>{ch.videos.length} video{ch.videos.length === 1 ? "" : "s"}</span>
                 <span className="num text-xs" style={{ color: 'var(--text-2)' }}>{formatNum(ch.totalViews)} combined views</span>
                 <span className="num text-xs" style={{ color: 'var(--text-2)' }}>{(ch.totalDuration / 3600).toFixed(1)}h runtime</span>
               </div>

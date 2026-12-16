@@ -20,6 +20,16 @@ export default function InstallButton({ block = false }) {
   if (standalone()) return block ? (
     <div className="usage-panel text-sm" style={{ color: 'var(--text-2)' }}><Icon name="check" size={13} /> Installed as an app on this device.</div>
   ) : null;
+  // Inside the phone app, or on the plain-http Wi-Fi link, a browser cannot
+  // install the page. Say where the real app is instead of a dead button.
+  if (window.PSNative || !window.isSecureContext) {
+    return block ? (
+      <div className="usage-panel text-sm" style={{ color: 'var(--text-2)' }}>
+        {window.PSNative ? <><Icon name="check" size={13} /> You are in the phone app.</>
+          : 'To install, open playlist-scope.vercel.app, or use the Android phone app.'}
+      </div>
+    ) : null;
+  }
   const canPrompt = !!deferred;
   const ios = isIOS();
   if (!canPrompt && !ios && !block) return null;

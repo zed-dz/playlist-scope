@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
-import { useEngine, telegramApi, withToken, ENGINE_BASE } from '../../lib/engine.js';
+import { friendly } from '../Toast.jsx';
+import { useEngine, telegramApi, withToken, ENGINE_BASE, probeEngine } from '../../lib/engine.js';
 import { fmtTime } from '../../lib/transcript.js';
 
 // Telegram: read a channel (or one voice note link) as you, keep Telegram's
@@ -29,15 +30,23 @@ export default function TelegramTab({ toast }) {
   const [busy, setBusy] = useState('');
   const refreshStatus = useCallback(async () => {
     try { setSt(await telegramApi.status()); setErr(''); }
-    catch (e) { setErr(e.message); }
+    catch (e) { setErr(friendly(e.message)); }
   }, []);
   useEffect(() => { if (engine.online) refreshStatus(); }, [engine.online, refreshStatus]);
 
   if (!engine.online && !engine.checkedAt) return <section className="card p-4 tg"><p className="text-sm" style={{ color: 'var(--text-2)' }}>Looking for your PC…</p></section>;
   if (!engine.online) {
+    const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
     return <section className="card p-4 tg">
       <h3 className="ws-h">Telegram lessons</h3>
-      <p className="text-sm" style={{ color: 'var(--text-2)' }}>This needs your PC. Open the app from the "Playlist Scope" shortcut on the PC, or open the phone app while the phone is on the home Wi-Fi.</p>
+      <p className="text-sm" style={{ color: 'var(--text-2)' }}>
+        Telegram channels are read by your PC, so the PC must be on.
+        {touch
+          ? ' Turn the PC on and keep this phone on the home Wi-Fi. The app finds the PC by itself.'
+          : ' Open the app from the "Playlist Scope" shortcut on this PC.'}
+      </p>
+      <p className="text-sm mt-2" style={{ color: 'var(--text-3)' }}>Web pages, YouTube links and photos of pages still work without the PC, in the Study tab.</p>
+      <button className="btn-ghost mt-3" style={{ minHeight: 44 }} onClick={() => probeEngine(6000)}>Try again</button>
     </section>;
   }
   if (!st) return <section className="card p-4 tg"><p className="text-sm" style={{ color: 'var(--text-2)' }}>{err || 'Checking Telegram…'}</p></section>;
@@ -58,7 +67,7 @@ function AppSetup({ onSaved, setErr, busy, setBusy }) {
   const save = async () => {
     setBusy('app'); setErr('');
     try { await telegramApi.saveApp(id.trim(), hashV.trim()); await onSaved(); }
-    catch (e) { setErr(e.message); }
+    catch (e) { setErr(friendly(e.message)); }
     setBusy('');
   };
   return <section className="card p-4">
@@ -87,7 +96,7 @@ function Login({ st, onDone, setErr, busy, setBusy }) {
   const call = async (key, body) => {
     setBusy(key); setErr('');
     try { const r = await telegramApi.login(body); await onDone(); return r; }
-    catch (e) { setErr(e.message); }
+    catch (e) { setErr(friendly(e.message)); }
     finally { setBusy(''); }
   };
   // QR: wait for the scan.
@@ -180,7 +189,7 @@ function Channels({ me, toast, setErr, onLogout }) {
         if (j.status === 'done') { setData({ ...j.data, scan_id: id }); setAdding(false); setLink(''); break; }
         setScanning({ scanned: j.scanned || 0 });
       }
-    } catch (e) { setErr(e.message); }
+    } catch (e) { setErr(friendly(e.message)); }
     setScanning(null);
   };
 
@@ -224,7 +233,7 @@ function Channels({ me, toast, setErr, onLogout }) {
       await telegramApi.process({ channel_id: data.channel.id, scan_id: data.scan_id, msg_ids: ids, language: 'ar' });
       toast?.push(`${label}: started ${ids.length} lesson${ids.length === 1 ? '' : 's'}. You can close the app; the PC keeps going.`, { type: 'success' });
       setData(d => ({ ...d, items: d.items.map(i => ids.includes(i.msg_id) ? { ...i, state: i.state === 'ready' ? 'notes' : 'queued', progress: 0, error: null } : i) }));
-    } catch (e) { setErr(e.message); }
+    } catch (e) { setErr(friendly(e.message)); }
   };
 
   // ---- no channel open: the channel list
@@ -235,7 +244,7 @@ function Channels({ me, toast, setErr, onLogout }) {
         <button className="tgx-link" onClick={onLogout} title="Log out of Telegram on this PC">{me || 'Log out'}</button>
       </div>
       {list.length > 0 && !adding && <ul className="tgx-channels">
-        {list.map(c => <li key={c.id}><button onClick={async () => { try { setData(await telegramApi.channel(c.id)); } catch (e) { setErr(e.message); } }}>
+        {list.map(c => <li key={c.id}><button onClick={async () => { try { setData(await telegramApi.channel(c.id)); } catch (e) { setErr(friendly(e.message)); } }}>
           <span className="tgx-ch-title" dir="auto">{c.title}</span><span className="tgx-ch-meta">{c.items} recordings</span><Icon name="skip" size={14} />
         </button></li>)}
       </ul>}

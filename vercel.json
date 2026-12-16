@@ -6,6 +6,10 @@
   "functions": {
     "api/*.js": {
       "maxDuration": 300
+    },
+    "api/study.py": {
+      "maxDuration": 300,
+      "includeFiles": "engine/*.py"
     }
   },
   "rewrites": [

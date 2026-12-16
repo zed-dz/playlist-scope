@@ -128,8 +128,14 @@ def body_or_400(data: dict, *keys):
 
 
 # ------------------------------------------------------------ health/settings
-@app.get("/api/engine/health")
-def health():
+_health_slow: dict = {"at": 0.0, "data": {}}
+
+
+def _health_static() -> dict:
+    """The slow parts of the health check (GPU probe, model folder scan, local AI probe),
+    cached for 60 s so the 10-second status ping stays instant and never times out."""
+    if time.time() - _health_slow["at"] < 60 and _health_slow["data"]:
+        return _health_slow["data"]
     gpu = None
     try:
         import ctranslate2
@@ -138,15 +144,23 @@ def health():
         gpu = False
     hf = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub"
     cached = sorted(p.name.replace("models--", "").replace("--", "/") for p in hf.glob("models--*whisper*")) if hf.exists() else []
-    providers = llm.providers_summary()
+    data = {"gpu": gpu, "whisper_models_cached": cached, "local_ai": llm.find_local(start=False),
+            "llm_providers": llm.providers_summary()}
+    _health_slow.update(at=time.time(), data=data)
+    return data
+
+
+@app.get("/api/engine/health")
+def health():
     return {
         "ok": True, "engine": "playlist-scope", "version": VERSION,
-        "gpu": gpu, "ffmpeg": bool(config.FFMPEG), "node": bool(config.NODE), "aria2c": bool(config.ARIA2C),
-        "whisper_models_cached": cached, "whisper": transcriber.status(), "llm_providers": providers,
+        **_health_static(),
+        "ffmpeg": bool(config.FFMPEG), "node": bool(config.NODE), "aria2c": bool(config.ARIA2C),
+        "whisper": transcriber.status(),
         "settings": config.load_settings(), "models": list(MODELS),
         "cloud_stt": cloud_stt.available(), "stt_backend": transcriber._backend(),
         "cloud_mode": bool(ACCESS_TOKEN), "is_local": config.HOST in LOCAL_HOSTS or config.LAN,
-        "phone_mode": config.LAN, "local_ai": llm.find_local(start=False),
+        "phone_mode": config.LAN,
     }
 
 
@@ -184,6 +198,7 @@ def get_settings():
 
 @app.post("/api/engine/settings")
 async def set_settings(request: Request):
+    _health_slow["at"] = 0.0
     return config.save_settings(await request.json())
 
 
@@ -372,6 +387,21 @@ async def start_transcribe(request: Request):
                               language=d.get("language") or "auto", model=d.get("model"), title=d.get("title") or "")
 
 
+def _has_audio(path: Path) -> bool:
+    """True when ffprobe finds an audio stream. If ffprobe is missing, let it through."""
+    if not config.FFPROBE:
+        return True
+    import subprocess
+    try:
+        out = subprocess.run([config.FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries",
+                              "stream=codec_type", "-of", "csv=p=0", str(path)],
+                             capture_output=True, text=True, timeout=30,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return "audio" in out.stdout
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+
 UPLOAD_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".webm", ".mp4", ".mkv", ".mov", ".avi"}
 UPLOAD_MAX = 4 * 1024 ** 3  # 4 GB
 
@@ -412,6 +442,14 @@ async def upload_file(request: Request):
         part.unlink(missing_ok=True)
         raise
     video_id = "file-" + h.hexdigest()[:12]
+    # Same file sent again: keep the first copy, do not register it twice.
+    known = downloads.find_file(video_id)
+    if known and known.get("filepath") and Path(known["filepath"]).exists() and Path(known["filepath"]) != dest:
+        dest.unlink(missing_ok=True)
+        dest = Path(known["filepath"])
+    elif not _has_audio(dest):
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, "This file has no sound that can be read. Send an audio or video file.")
     title = Path(name).stem[:200]
     kind = "audio" if ext in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac"} else "video"
     downloads.register_file(video_id, str(dest), title, kind)
@@ -765,6 +803,138 @@ def tg_cancel(jid: str):
 
 
 # ------------------------------------------------------------ study notes (one lesson -> a reading document)
+# ------------------------------------------------------------ study notes from any source
+import sources  # noqa: E402
+
+source_jobs = sources.Sources(transcriber, downloads,
+                              lambda: Path(config.load_settings()["download_dir"]) / "Uploads")
+_study_index: dict[str, tuple[float, dict]] = {}
+
+
+def _study_row(p: Path) -> dict | None:
+    mt = p.stat().st_mtime
+    hit = _study_index.get(p.name)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        d = __import__("json").loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    row = {"video_id": d.get("video_id"), "title": d.get("title") or d.get("ai_title") or "", "series": d.get("series") or "",
+           "lesson": d.get("lesson"), "channel": d.get("channel") or "", "source": d.get("source") or "",
+           "made": d.get("made"), "ui": d.get("ui") or "ar", "summary": (d.get("summary") or "")[:220],
+           "sections": len(d.get("sections") or []), "evidence": len(d.get("evidence") or []),
+           "duration": d.get("duration"), "link": d.get("link") or "", "status": "done"}
+    _study_index[p.name] = (mt, row)
+    return row
+
+
+@app.get("/api/study")
+def study_list():
+    """Every study document, plus the ones still being made (newest first)."""
+    rows = {}
+    for p in study.STUDY_DIR.glob("*.json"):
+        if p.name.startswith("_"):
+            continue
+        r = _study_row(p)
+        if r and r["video_id"]:
+            rows[r["video_id"]] = r
+    with study.queue.lock:
+        pending = [(v, dict(i)) for v, i in study.queue.items.items() if i["status"] != "done"]
+    tjobs = {j["video_id"]: j for j in transcriber.list() if j["status"] in ("queued", "running", "error")}
+    for vid, it in pending:
+        if vid in rows and it["status"] != "working":
+            continue
+        m = it.get("meta") or {}
+        tj = tjobs.get(vid)
+        if it["status"] == "error":
+            status = "error"
+        elif it["status"] == "working":
+            status = "notes"
+        elif tj and tj["status"] == "running":
+            status = "listening"
+        elif tj and tj["status"] == "error":
+            status = "error"
+        elif load_cached(vid):
+            status = "notes"
+        else:
+            status = "queued"
+        rows[vid] = {**rows.get(vid, {}), "video_id": vid, "title": m.get("title") or rows.get(vid, {}).get("title", ""),
+                     "series": m.get("series") or "", "lesson": m.get("lesson"), "channel": m.get("channel") or "",
+                     "source": m.get("source") or "", "made": it.get("since"), "status": status,
+                     "error": it.get("error") if status == "error" else ((tj or {}).get("error") if status == "error" else None),
+                     "progress": (tj or {}).get("progress")}
+    out = sorted(rows.values(), key=lambda r: -(r.get("made") or 0))
+    return {"items": out, "jobs": [j for j in source_jobs.list() if time.time() - j["created"] < 6 * 3600]}
+
+
+@app.post("/api/study/source")
+async def study_source(request: Request):
+    """A link of any kind: YouTube video/playlist/channel, a web page, a PDF/EPUB link, a podcast page."""
+    d = await request.json()
+    body_or_400(d, "url")
+    try:
+        return source_jobs.from_link(d["url"], language=d.get("language") or "auto")
+    except sources.SourceError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/study/files")
+async def study_files(request: Request):
+    """Files as JSON {files:[{name, data(base64)}], title}: pictures, PDF, EPUB, Word, text, audio/video."""
+    import base64
+    d = await request.json()
+    files = []
+    for f in d.get("files") or []:
+        try:
+            files.append((str(f.get("name") or "file"), base64.b64decode(f.get("data") or "")))
+        except (ValueError, TypeError):
+            raise HTTPException(400, "a file could not be read")
+    if not files or not all(b for _, b in files):
+        raise HTTPException(400, "missing files")
+    try:
+        return source_jobs.from_files(files, title=(d.get("title") or "").strip(), language=d.get("language") or "auto")
+    except sources.SourceError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/study/jobs/{jid}")
+def study_job(jid: str):
+    j = source_jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "unknown job")
+    return j
+
+
+@app.post("/api/study/add")
+async def study_add(request: Request):
+    """Make notes for something already here (an upload, a library video): waits for its transcript."""
+    d = await request.json()
+    body_or_400(d, "video_id")
+    vid = d["video_id"]
+    meta = {k: d.get(k) for k in ("title", "series", "lesson", "channel", "link", "date", "source")}
+    if not load_cached(vid):
+        local = downloads.find_file(vid)
+        url = d.get("url") or (None if vid.startswith(("file-", "tg-")) else f"https://www.youtube.com/watch?v={vid}")
+        if local or url:
+            transcriber.submit(vid, url=url, file=local["filepath"] if local else None,
+                               language=d.get("language") or "auto", title=meta.get("title") or "")
+    study.queue.add(vid, meta, force=bool(d.get("remake")))
+    return {"ok": True, "video_id": vid}
+
+
+@app.get("/api/study/series.html")
+def study_series_page(series: str, request: Request):
+    from fastapi.responses import HTMLResponse
+    import study_page
+    rows = [r for r in study_list()["items"] if (r.get("series") or "") == series]
+    rows.sort(key=lambda r: (r.get("lesson") or 0, r.get("title") or ""))
+    for r in rows:
+        r["doc"] = study.load(r["video_id"]) if r.get("status") == "done" else None
+    return HTMLResponse(study_page.render_series(series, rows[0].get("channel", "") if rows else "", rows,
+                                                 token=request.query_params.get("token", "")))
+
+
 @app.get("/api/study/{video_id}.html")
 def study_html(video_id: str, request: Request):
     from fastapi.responses import HTMLResponse
@@ -790,8 +960,14 @@ def study_json(video_id: str):
 
 @app.post("/api/study/{video_id}/remake")
 def study_remake(video_id: str):
-    old = study.load(video_id) or {}
-    study.queue.add(video_id, {k: old.get(k) for k in ("title", "series", "lesson", "channel", "link", "date")}, force=True)
+    old = study.load(video_id) or (study.queue.state(video_id) or {}).get("meta") or {}
+    meta = {k: old.get(k) for k in ("title", "series", "lesson", "channel", "link", "date", "source")}
+    if not load_cached(video_id):  # the listening failed: listen again first
+        local = downloads.find_file(video_id)
+        url = old.get("link") or (None if video_id.startswith(("file-", "tg-", "web-", "book-", "doc-", "pics-")) else f"https://www.youtube.com/watch?v={video_id}")
+        if local or url:
+            transcriber.submit(video_id, url=url, file=local["filepath"] if local else None, title=meta.get("title") or "")
+    study.queue.add(video_id, meta, force=True)
     return {"ok": True}
 
 
@@ -850,7 +1026,7 @@ def main():
     print(f"Playlist Scope engine {VERSION} on http://{config.HOST}:{config.PORT}  (app: {DIST or 'not built'})", flush=True)
     if config.LAN:
         for ip in lan_ips():
-            print(f"  Phone (same Wi-Fi): http://{ip}:{config.PORT}/?k={config.PHONE_TOKEN}", flush=True)
+            print(f"  Phone (same Wi-Fi): http://{ip}:{config.PORT}/  (secret link: Settings > Phone)", flush=True)
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")
 
 

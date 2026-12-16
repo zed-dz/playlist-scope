@@ -17,6 +17,7 @@ is closed. Results: DATA_DIR/study/<video_id>.json
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -25,8 +26,16 @@ from pathlib import Path
 import httpx
 
 import llm
-from config import DATA_DIR
-from transcribe import load_cached
+from config import DATA_DIR, TRANSCRIPT_CACHE
+
+
+def load_cached(video_id: str) -> dict | None:
+    """The transcript record Whisper (or a text source) saved (same file as transcribe.load_cached)."""
+    safe = re.sub(r"[^A-Za-z0-9_\-]", "_", video_id)
+    try:
+        return json.loads((TRANSCRIPT_CACHE / f"{safe}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 STUDY_DIR = DATA_DIR / "study"
 STUDY_DIR.mkdir(parents=True, exist_ok=True)
@@ -65,13 +74,101 @@ def matches(said: str, spoken: str, exact: str) -> bool:
             or _contained(said, exact) >= 0.7)
 
 
+MUSHAF_FILE = STUDY_DIR / "_mushaf.json"
+_mushaf_data: dict | None = None
+_mushaf_index: dict | None = None
+_mlock = threading.Lock()
+
+
+
+
+def _clean_mushaf(d: dict) -> dict:
+    """The API joins the basmala to ayah 1 of every surah (and adds a BOM). Ayah 1 of
+    al-Fatiha IS the basmala; for the other surahs it is not part of the ayah."""
+    basmala = (d.get("1:1") or "").lstrip("\ufeff").strip()
+    for k, t in list(d.items()):
+        if k.startswith("name:"):
+            continue
+        t = t.lstrip("\ufeff")
+        if basmala and k.endswith(":1") and k != "1:1" and t.startswith(basmala + " "):
+            t = t[len(basmala):].strip()
+        d[k] = t
+    return d
+
+
+def mushaf() -> dict:
+    """The whole mushaf (Uthmani), downloaded once (~2 MB) so checks work offline and fast.
+    Keys: "surah:ayah" -> text, "name:surah" -> surah name. Empty dict if not yet available."""
+    global _mushaf_data
+    if _mushaf_data is not None:
+        return _mushaf_data
+    with _mlock:
+        if _mushaf_data is not None:
+            return _mushaf_data
+        try:
+            _mushaf_data = _clean_mushaf(json.loads(MUSHAF_FILE.read_text(encoding="utf-8")))
+            return _mushaf_data
+        except (OSError, ValueError):
+            pass
+        try:
+            r = httpx.get("https://api.alquran.cloud/v1/quran/quran-uthmani", timeout=60)
+            out = {}
+            for su in r.json()["data"]["surahs"]:
+                out[f"name:{su['number']}"] = su.get("name", "")
+                for a in su["ayahs"]:
+                    out[f"{su['number']}:{a['numberInSurah']}"] = a["text"]
+            if len(out) > 6000:
+                out = _clean_mushaf(out)
+                MUSHAF_FILE.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+                _mushaf_data = out
+                return out
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            pass
+        return {}
+
+
+def _index() -> dict:
+    global _mushaf_index
+    if _mushaf_index is None:
+        idx: dict[str, set] = {}
+        for k, t in mushaf().items():
+            if k.startswith("name:"):
+                continue
+            for w in set(_norm(t)):
+                idx.setdefault(w, set()).add(k)
+        if idx:
+            _mushaf_index = idx
+    return _mushaf_index or {}
+
+
+def _local_candidates(said: str, limit: int = 8) -> list[tuple[int, int]]:
+    idx = _index()
+    if not idx:
+        return []
+    score: dict[str, int] = {}
+    for w in set(_norm(said)):
+        keys = idx.get(w)
+        if keys and len(keys) < 400:          # skip very common words
+            for k in keys:
+                score[k] = score.get(k, 0) + 1
+    best = sorted(score.items(), key=lambda kv: -kv[1])[:limit]
+    return [tuple(int(x) for x in k.split(":")) for k, n in best if n >= 2]
+
+
 def find_ayah(said: str, spoken: str = "") -> tuple[int, int, str] | None:
     """Look the recited words up in the mushaf (alquran.cloud search) when the AI's
     surah/ayah number is wrong or missing. Returns (surah, ayah, exact) only on a real match."""
+    seen = set()
+    for key in _local_candidates(said):
+        seen.add(key)
+        exact = quran(key[0], key[1], key[1])
+        if exact and matches(said, spoken, exact):
+            return key[0], key[1], exact
+    if mushaf():
+        return None
     import urllib.parse
     words = [re.sub(r"[^\w]", "", w) for w in HARAKAT.sub("", said or "").split()]
     words = sorted({w for w in words if len(w) >= 4}, key=len, reverse=True)[:4]
-    seen = set()
     for w in words:
         try:
             r = httpx.get(f"https://api.alquran.cloud/v1/search/{urllib.parse.quote(w)}/all/quran-simple", timeout=20)
@@ -107,6 +204,9 @@ def verify_quran(item: dict, spoken: str) -> None:
 
 
 def surah_name(surah: int) -> str:
+    local = mushaf().get(f"name:{surah}")
+    if local:
+        return local
     try:
         cache = json.loads(QURAN_CACHE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -148,6 +248,8 @@ def quran(surah: int, a_from: int, a_to: int) -> str | None:
     out = []
     for a in range(a_from, min(a_to, a_from + 15) + 1):
         k = f"{surah}:{a}"
+        if k in mushaf():
+            cache[k] = mushaf()[k]
         if k not in cache:
             try:
                 r = httpx.get(f"https://api.alquran.cloud/v1/ayah/{k}/quran-uthmani", timeout=20)
@@ -197,6 +299,44 @@ SCHEMA = """أعد كائن JSON بهذا الشكل تمامًا:
 - rulings: إن لم يكن في الدرس أحكام فأعد قائمة فارغة."""
 
 
+SYSTEM_EN = """You are an expert study-notes editor. You work on the text of a talk, lesson, article or book
+(numbered lines). Your job: extract its structure, key ideas, evidence and lessons precisely, adding nothing of your own.
+Strict rules:
+- Never attribute to the author/speaker anything they did not say. Never invent quotes, sources or references.
+- Everything you write must be in the text; point to the line numbers where it appears.
+- Quran verses: give the surah and verse numbers exactly; if unsure, leave them empty.
+- Hadith, quotes and sayings of scholars: give the text as written/said, and the source only if it is given.
+- Write in the SAME LANGUAGE as the text, clearly and well, for a serious student.
+- Return JSON only, no text before or after it."""
+
+SCHEMA_EN = """Return one JSON object exactly in this shape:
+{
+ "title": "a short title for the content",
+ "summary": "a summary in one or two paragraphs (80-180 words)",
+ "key_points": ["the main points, 5-12, each a full sentence"],
+ "mindmap": {"label": "main topic", "children": [{"label": "branch", "children": [{"label": "leaf"}]}]},
+ "sections": [{"title": "section title", "from": 1}],
+ "evidence": [{"type": "quran|hadith|athar|poem|scholar|other", "line_from": 12, "line_to": 13,
+               "said": "the quote exactly as in the text", "surah": 2, "ayah_from": 255, "ayah_to": 255,
+               "source": "the source if given, or who said it", "point": "why it is quoted, in one sentence"}],
+ "terms": [{"term": "term", "meaning": "its meaning as explained in the text"}],
+ "benefits": ["practical takeaways, 3-10"],
+ "rulings": [{"issue": "the question", "ruling": "the ruling or conclusion the text reaches", "evidence": "its evidence in brief"}],
+ "questions": ["review questions, 4-8, answered in the text"]
+}
+Notes:
+- sections: 3 to 12 sections covering the whole text in order; "from" is the first line of the section; the first starts at 1.
+- mindmap: two or three levels, 3-7 branches, short phrases.
+- evidence: every verse, hadith, report, poem line, scholar's saying or important quote, in order. For verses fill surah, ayah_from, ayah_to.
+- rulings: an empty list if the text has none."""
+
+
+def _arabic(lines: list[dict]) -> bool:
+    txt = " ".join(l["text"] for l in lines[:200])
+    letters = re.findall(r"[A-Za-z\u0600-\u06FF]", txt)
+    return bool(letters) and sum(1 for c in letters if "\u0600" <= c <= "\u06FF") / len(letters) > 0.4
+
+
 def _lines(tr: dict) -> list[dict]:
     segs = [s for s in (tr.get("segments") or []) if str(s.get("text", "")).strip()]
     if segs:
@@ -207,8 +347,10 @@ def _lines(tr: dict) -> list[dict]:
 
 def _ask(lines: list[dict], title: str) -> dict:
     body = "\n".join(f"[{l['n']}] {l['text']}" for l in lines)
-    prompt = f"عنوان المنشور: {title}\n\nأسطر الدرس:\n{body}\n\n{SCHEMA}"
-    req = {"system": SYSTEM, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.2}
+    ar = _arabic(lines)
+    prompt = (f"عنوان المنشور: {title}\n\nأسطر الدرس:\n{body}\n\n{SCHEMA}" if ar
+              else f"Title: {title}\n\nNumbered lines:\n{body}\n\n{SCHEMA_EN}")
+    req = {"system": SYSTEM if ar else SYSTEM_EN, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.2}
     res = llm.complete(req)
     text = res["content"][0]["text"]
     m = re.search(r"\{.*\}", text, re.S)
@@ -220,13 +362,15 @@ def _ask(lines: list[dict], title: str) -> dict:
     except ValueError:
         data = json.loads(re.sub(r",\s*([}\]])", r"\1", raw))  # trailing commas
     data["_provider"] = res.get("provider")
+    data["_ui"] = "ar" if ar else "en"
     return data
 
 
-def build(video_id: str, meta: dict | None = None) -> dict:
-    """Make (or remake) the study document of one transcribed lesson."""
+def build(video_id: str, meta: dict | None = None, tr: dict | None = None, save: bool = True) -> dict:
+    """Make (or remake) the study document of one transcribed lesson.
+    `tr` (a transcript record) may be given directly, as the cloud function does."""
     meta = meta or {}
-    tr = load_cached(video_id)
+    tr = tr or load_cached(video_id)
     if not tr:
         raise RuntimeError("no transcript yet")
     lines = _lines(tr)
@@ -245,7 +389,7 @@ def build(video_id: str, meta: dict | None = None) -> dict:
         if not secs or f > secs[-1]["from"]:
             secs.append({"title": str(s.get("title") or "").strip() or "…", "from": f})
     if not secs or secs[0]["from"] != 1:
-        secs.insert(0, {"title": "مقدمة", "from": 1})
+        secs.insert(0, {"title": "مقدمة" if ai.get("_ui") == "ar" else "Introduction", "from": 1})
     for i, s in enumerate(secs):
         s["to"] = (secs[i + 1]["from"] - 1) if i + 1 < len(secs) else n
         s["start"] = lines[s["from"] - 1]["start"]
@@ -278,14 +422,16 @@ def build(video_id: str, meta: dict | None = None) -> dict:
         "title": meta.get("title") or ai.get("title") or "", "ai_title": ai.get("title") or "",
         "series": meta.get("series") or "", "channel": meta.get("channel") or "", "link": meta.get("link") or "",
         "date": meta.get("date") or "", "lesson": meta.get("lesson"),
-        "duration": tr.get("duration"), "lang": tr.get("lang"),
+        "duration": tr.get("duration"), "lang": tr.get("lang"), "ui": ai.get("_ui") or "ar",
+        "source": meta.get("source") or tr.get("source") or ("telegram" if video_id.startswith("tg-") else ""),
         "summary": ai.get("summary") or "", "key_points": ai.get("key_points") or [],
         "mindmap": ai.get("mindmap") or {}, "sections": secs, "evidence": ev,
         "terms": ai.get("terms") or [], "benefits": ai.get("benefits") or [],
         "rulings": ai.get("rulings") or [], "questions": ai.get("questions") or [],
         "lines": lines,
     }
-    path(video_id).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    if save:
+        path(video_id).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     return doc
 
 
@@ -335,7 +481,7 @@ class StudyQueue:
                         it.update(status="error", error=str(e)[:300])
 
 
-queue = StudyQueue()
+queue = StudyQueue() if os.environ.get("PS_NO_QUEUE") != "1" else None
 
 
 def recheck_quran(video_id: str) -> int:
