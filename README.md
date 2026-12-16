@@ -1,3 +1,5 @@
+<a href="https://aminehammou.dev/tools.html"><img src="assets/header.png" width="100%" alt="Playlist Scope. Paste a YouTube playlist, get transcripts, summaries and one search across every video."></a>
+
 # Playlist Scope
 
 A React + Vite app for analyzing YouTube playlists. Demo data, full per-video
@@ -246,4 +248,6 @@ python3 scripts/qa.py http://127.0.0.1:4173
 
 ## License
 
-MIT. Built by Amine Hammou.
+MIT.
+
+Made by [Amine Hammou](https://aminehammou.dev), a misfit, and proud of it. More free tools: [aminehammou.dev/tools](https://aminehammou.dev/tools.html)
