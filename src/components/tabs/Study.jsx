@@ -51,7 +51,7 @@ function toB64(file) {
 
 export default function StudyTab({ toast, onGoTab }) {
   const engine = useEngine();
-  const [link, setLink] = useState(() => { try { const l = localStorage.getItem('ps_study_link') || ''; localStorage.removeItem('ps_study_link'); return l; } catch { return ''; } });
+  const [link, setLink] = useState(() => { try { return localStorage.getItem('ps_study_link') || ''; } catch { return ''; } }); // the phone view reads it too, so it is cleared only when used
   const [items, setItems] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [err, setErr] = useState('');
@@ -67,7 +67,11 @@ export default function StudyTab({ toast, onGoTab }) {
   }, []);
   useEffect(() => { if (engine.online) refresh(); }, [engine.online, refresh]);
   useEffect(() => {
-    const onLink = (e) => { try { localStorage.removeItem('ps_study_link'); } catch {} setLink(String(e.detail || '')); };
+    const onLink = (e) => {
+      const d = e.detail; const url = typeof d === 'string' ? d : String(d?.url || '');
+      try { localStorage.removeItem('ps_study_link'); localStorage.removeItem('ps_study_auto'); } catch {}
+      setLink(url); if (d?.auto) setAutoGo(true);
+    };
     window.addEventListener('ps-study-link', onLink);
     return () => window.removeEventListener('ps-study-link', onLink);
   }, []);
@@ -79,9 +83,12 @@ export default function StudyTab({ toast, onGoTab }) {
     return () => clearInterval(t);
   }, [running, refresh]);
 
+  const [autoGo, setAutoGo] = useState(() => { try { return localStorage.getItem('ps_study_auto') === '1'; } catch { return false; } });
+  useEffect(() => { if (autoGo && link.trim() && engine.online) { setAutoGo(false); try { localStorage.removeItem('ps_study_auto'); } catch {} go(); } }, [autoGo, link, engine.online]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = async () => {
     const url = link.trim();
     if (!url) return;
+    try { localStorage.removeItem('ps_study_link'); } catch {}
     setErr(''); setBusy('link');
     try {
       const r = await studyApi.source(url);

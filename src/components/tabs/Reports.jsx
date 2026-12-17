@@ -236,7 +236,7 @@ Return ONLY the report content in markdown. No preamble, no meta-commentary like
         </div>
       </div>
 
-      <div className="flex items-center gap-3 mb-6 flex-wrap">
+      <div className="rep-go flex items-center gap-3 mb-6 flex-wrap">
         {!cachedResult && (
           <button className="btn-primary" onClick={generate} disabled={status === 'working'}>
             {status === 'working' ? <><span className="spinner" /> Generating...</> : <><Icon name="sparkles" size={14} /> Generate {selectedStyle.name}</>}

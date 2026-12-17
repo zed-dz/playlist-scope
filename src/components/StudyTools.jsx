@@ -6,7 +6,7 @@ import { dueCards, grade, GRADES, previewIntervals, buildSearch, searchNotes, se
 // Review · Search · Books, over every note kept on this phone. Works offline.
 export default function StudyTools({ list, onOpen, toast }) {
   const [due, setDue] = useState(null);         // {due:[], total}
-  const [reviewing, setReviewing] = useState(false);
+  const [reviewing, setReviewing] = useState(null); // null | {name, ids|null}
   const [q, setQ] = useState('');
   const [index, setIndex] = useState(null);
   const [busyBook, setBusyBook] = useState('');
@@ -42,7 +42,7 @@ export default function StudyTools({ list, onOpen, toast }) {
 
   return <div className="sx-tools">
     <div className="sx-row">
-      <button className="sx-review" type="button" onClick={() => setReviewing(true)} disabled={!n}>
+      <button className="sx-review" type="button" onClick={() => setReviewing({ name: 'All notes', ids: null })} disabled={!n}>
         <Icon name="cards" size={18} />
         <span><b>{n ? `Review ${n} card${n > 1 ? 's' : ''}` : 'Review'}</b>
           <small>{due == null ? 'Counting…' : due.total ? (n ? 'Due today, from your notes' : `All ${due.total} done for now`) : 'Cards come from the terms and questions in your notes'}</small></span>
@@ -68,16 +68,25 @@ export default function StudyTools({ list, onOpen, toast }) {
 
     {books.length > 0 && <div className="sx-books">
       <h3 className="stx-sub">Books</h3>
-      {books.map(g => <button key={g.name} type="button" className="stx-tile" onClick={() => book(g)} disabled={busyBook === g.name}>
-        <Icon name="book" size={18} /><span><b dir="auto">{g.name}</b><small>{busyBook === g.name ? 'Making the PDF…' : `${g.rows.length} lessons in one PDF`}</small></span>
-      </button>)}
+      {books.map(g => {
+        const ids = new Set(g.rows.map(r => r.id));
+        const dueHere = (due?.due || []).filter(c => ids.has(c.noteId)).length;
+        return <div key={g.name} className="sx-book">
+          <button type="button" className="stx-tile" onClick={() => book(g)} disabled={busyBook === g.name}>
+            <Icon name="book" size={18} /><span><b dir="auto">{g.name}</b><small>{busyBook === g.name ? 'Making the PDF…' : `${g.rows.length} lessons in one PDF`}</small></span>
+          </button>
+          <button type="button" className="btn-ghost sx-book-rev" disabled={!dueHere} onClick={() => setReviewing({ name: g.name, ids })}>
+            <Icon name="cards" size={14} /> {dueHere ? `Review ${dueHere}` : 'Reviewed'}
+          </button>
+        </div>;
+      })}
     </div>}
 
-    {reviewing && <Review cards={due?.due || []} onClose={() => setReviewing(false)} onOpen={(id) => { const r = list.find(x => x.id === id); setReviewing(false); r && onOpen(r); }} />}
+    {reviewing && <Review title={reviewing.name} cards={(due?.due || []).filter(c => !reviewing.ids || reviewing.ids.has(c.noteId))} onClose={() => setReviewing(null)} onOpen={(id) => { const r = list.find(x => x.id === id); setReviewing(null); r && onOpen(r); }} />}
   </div>;
 }
 
-function Review({ cards, onClose, onOpen }) {
+function Review({ title, cards, onClose, onOpen }) {
   const [queue, setQueue] = useState(cards);
   const [shown, setShown] = useState(false);
   const [done, setDone] = useState(0);
@@ -103,7 +112,7 @@ function Review({ cards, onClose, onOpen }) {
   return <div className="stx-viewer sx-rev" role="dialog" aria-modal="true" aria-label="Review cards">
     <div className="stx-viewer-bar">
       <button className="btn-ghost" onClick={onClose}><Icon name="x" size={14} /> Close</button>
-      <span className="stx-viewer-t">{c ? `${queue.length} left · ${done} done` : 'Review'}</span>
+      <span className="stx-viewer-t" dir="auto">{c ? `${title} · ${queue.length} left` : title}</span>
       <span />
     </div>
     {!c ? <div className="sx-card sx-end"><b>Done for now.</b><p>Cards come back on the day you are about to forget them.</p>

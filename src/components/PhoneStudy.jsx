@@ -41,8 +41,14 @@ export default function PhoneStudy({ toast }) {
 
   useEffect(() => subscribe(setJobs), []);
   useEffect(() => { listNotes().then(setList); return onNotes(setList); }, []);
+  // A link shared to the app starts at once (one tap from Telegram or Chrome).
+  const [autoGo, setAutoGo] = useState(() => { try { const a = localStorage.getItem('ps_study_auto') === '1'; localStorage.removeItem('ps_study_auto'); return a; } catch { return false; } });
   useEffect(() => {
-    const onLink = (e) => setLink(String(e.detail || ''));
+    const onLink = (e) => {
+      const d = e.detail; const url = typeof d === 'string' ? d : String(d?.url || '');
+      try { localStorage.removeItem('ps_study_link'); localStorage.removeItem('ps_study_auto'); } catch {}
+      setLink(url); if (d?.auto) setAutoGo(true);
+    };
     window.addEventListener('ps-study-link', onLink);
     return () => window.removeEventListener('ps-study-link', onLink);
   }, []);
@@ -65,6 +71,8 @@ export default function PhoneStudy({ toast }) {
     addLink(url);
     setLink('');
   };
+
+  useEffect(() => { if (autoGo && link.trim()) { setAutoGo(false); go(); } }, [autoGo, link]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (files) => {
     if (!files?.length) return;

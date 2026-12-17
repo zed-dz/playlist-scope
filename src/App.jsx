@@ -333,12 +333,12 @@ function AppShell() {
         try { localStorage.setItem('ps_tg_link', url); } catch {}
         setTab('telegram');
         window.dispatchEvent(new CustomEvent('ps-tg-link', { detail: url }));
-      } else if (url && !/(youtube\.com|youtu\.be)\//i.test(url)) {
-        // a web page, a PDF or any other link: make study notes from it
-        try { localStorage.setItem('ps_study_link', url); } catch {}
+      } else if (url) {
+        // Any other link (YouTube, a web page, a PDF): one tap from the share sheet makes study notes.
+        try { localStorage.setItem('ps_study_link', url); localStorage.setItem('ps_study_auto', '1'); } catch {}
         setTab('study');
-        window.dispatchEvent(new CustomEvent('ps-study-link', { detail: url }));
-      } else if (url) startFromUrl(url);
+        window.dispatchEvent(new CustomEvent('ps-study-link', { detail: { url, auto: true } }));
+      }
     };
     window.addEventListener('ps-shared', onShared);
     return () => window.removeEventListener('ps-shared', onShared);

@@ -126,14 +126,17 @@ export function setCaptionLang(lang) {
 // POST to the free YouTube reader (Vercel function, no key).
 export async function fetchFree(body) {
   countUse('free');
-  const resp = await fetch('/api/youtube', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const ct = resp.headers.get('content-type') || '';
-  if (!ct.includes('json')) throw new Error(`free reader unavailable (${resp.status})`);
-  return await resp.json();
+  // One retry: the cloud reader sometimes answers 502 when YouTube is slow.
+  for (let attempt = 0; ; attempt++) {
+    let resp = null;
+    try {
+      resp = await fetch('/api/youtube', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (e) { if (attempt) throw e; }
+    const ct = resp?.headers.get('content-type') || '';
+    if (resp && ct.includes('json') && resp.status < 500) return await resp.json();
+    if (attempt) throw new Error(`free reader unavailable (${resp?.status || 'network'})`);
+    await new Promise(r => setTimeout(r, 1500));
+  }
 }
 
 export async function fetchViaSupadata(videoId, { noMeta = false, lang } = {}) {
@@ -226,8 +229,19 @@ If you cannot find specific data, use null or empty arrays.`;
 
 // Map any source's parsed data (Supadata or Gemini) to the canonical video
 // bundle shape consumed by the rest of the app.
+// When the reader gives no length, take it from the end of the last caption.
+function lengthOf(d) {
+  if (d.duration_sec > 0) return { sec: d.duration_sec, hms: d.duration_hms };
+  const last = d.segments?.[d.segments.length - 1];
+  const sec = Math.round(Number(last?.end) || ((Number(last?.start) || 0) + (Number(last?.duration ?? last?.dur) || 0)));
+  if (!sec) return { sec: 0, hms: d.duration_hms || '0:00' };
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60;
+  return { sec, hms: h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}` };
+}
+
 function shapeBundle(videoId, d, lang) {
   if (!lang) lang = langKey(d.transcript_lang || 'en');
+  const len = lengthOf(d);
   return {
     index: 1,
     id: videoId,
@@ -235,8 +249,8 @@ function shapeBundle(videoId, d, lang) {
     title: d.title || 'Untitled',
     uploader: d.uploader || 'Unknown',
     channel_url: d.channel_url || '',
-    duration_hms: d.duration_hms || '0:00',
-    duration_sec: d.duration_sec || 0,
+    duration_hms: len.hms || '0:00',
+    duration_sec: len.sec || 0,
     view_count: d.view_count || 0,
     like_count: d.like_count || 0,
     comment_count: d.comment_count || 0,
