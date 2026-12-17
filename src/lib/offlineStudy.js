@@ -125,7 +125,8 @@ export async function polishNotes({ quick, lines }, tr, meta = {}, onStage = () 
   const study = py.globals.get('study');
   const [system, prompt, ar] = fromPy(study.polish_prompt(toPy(py, lines), toPy(py, quick), meta.title || ''));
   onStage('The phone AI is polishing the summary…');
-  const text = await native.llm(system, prompt, 450, (p) => onStage(`The phone AI is polishing the summary… ${p.tokens || 0} words`));
+  const text = await native.llm(system, prompt, 450, (p) => onStage(`The phone AI is polishing the summary… ${p.tokens || 0} words`),
+    { minTps: 1.5, graceMs: 45000, maxMs: 180000 });
   const ai = study.merge_polish(toPy(py, quick), text);
   const out = assembleDoc(py, study, meta, tr, lines, ai, ar);
   ai.destroy?.();

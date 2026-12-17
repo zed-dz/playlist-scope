@@ -96,8 +96,14 @@ async function makeNotes(tr, meta, stage) {
 function polishLater(id, q, tr, meta, extra) {
   queue(`${extra.title || 'Notes'} · polish`, extra.source, async (_jid, stage) => {
     const { polishNotes } = await import('./offlineStudy.js');
-    const out = await polishNotes(q, tr, { ...meta, id: q.doc.video_id }, stage);
-    return keep(id, { ...out, quality: 'short' }, extra);
+    try {
+      const out = await polishNotes(q, tr, { ...meta, id: q.doc.video_id }, stage);
+      return keep(id, { ...out, quality: 'short' }, extra);
+    } catch (e) {
+      // Too slow (phone memory full): keep the quick notes, do not show an error.
+      if (e?.tooSlow) return { quality: 'quick', skipped: true };
+      throw e;
+    }
   });
 }
 
@@ -169,7 +175,7 @@ function queue(title, source, work) {
     const stage = (s, p = null) => upd(id, { stage: s, progress: p });
     try {
       const row = await work(id, stage);
-      upd(id, { status: 'done', stage: { quick: 'Quick notes (full notes come when online)', short: 'Notes by the phone AI' }[row.quality] || 'Full notes', row });
+      upd(id, { status: 'done', stage: row.skipped ? 'Phone busy: quick notes kept (full notes come when online)' : ({ quick: 'Quick notes (full notes come when online)', short: 'Notes by the phone AI' }[row.quality] || 'Full notes'), row });
       setTimeout(() => { jobs = jobs.filter(j => j.id !== id); emit(); }, 15000);
     } catch (e) {
       upd(id, { status: 'error', stage: e.message || String(e) });

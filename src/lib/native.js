@@ -71,9 +71,33 @@ export const native = {
     if (e.status >= 400) throw new Error(d.detail || d.error?.message || `Your PC answered ${e.status}.`);
     return d;
   },
-  async llm(system, prompt, maxTokens = 2500, onProgress) {
-    const e = await run('llm', (job) => N().llm(job, system, prompt, maxTokens), onProgress);
-    return e.text || '';
+  // guard {minTps, graceMs, maxMs}: stop the job when the phone is too slow
+  // (for example when its memory is full), so the app never hangs on it.
+  async llm(system, prompt, maxTokens = 2500, onProgress, guard) {
+    let jobId = null, timer = null;
+    const t0 = Date.now();
+    let tokens = 0;
+    const stop = new Promise((_, reject) => {
+      if (!guard) return;
+      timer = setInterval(() => {
+        const ms = Date.now() - t0;
+        const slow = ms > (guard.graceMs || 45000) && tokens / (ms / 1000) < (guard.minTps || 1.5);
+        if (slow || ms > (guard.maxMs || 180000)) {
+          clearInterval(timer);
+          try { N()?.cancelJob?.(jobId); } catch { /* ignore */ }
+          const err = new Error('The phone is too slow for the AI right now. The quick notes stay.');
+          err.tooSlow = true;
+          reject(err);
+        }
+      }, 2000);
+    });
+    try {
+      const e = await Promise.race([
+        run('llm', (job) => { jobId = job; N().llm(job, system, prompt, maxTokens); }, (p) => { tokens = p.tokens || tokens; onProgress?.(p); }),
+        stop,
+      ]);
+      return e.text || '';
+    } finally { if (timer) clearInterval(timer); }
   },
   async ocr(base64, lang = 'auto') {
     const e = await run('ocr', (job) => N().ocr(job, base64, lang));
