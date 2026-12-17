@@ -22,6 +22,12 @@ function install() {
 }
 install();
 
+// A link shared to the app can arrive before React has mounted. Keep it until App takes it.
+if (typeof window !== 'undefined' && !window.__psShareBuffer) {
+  window.__psShareBuffer = true;
+  window.addEventListener('ps-shared', (e) => { if (!window.__psSharedTaken) window.__psSharedPending = e.detail; });
+}
+
 let seq = 0;
 const newJob = (kind) => `${kind}:${Date.now().toString(36)}${(seq++).toString(36)}`;
 

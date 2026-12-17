@@ -350,8 +350,8 @@ class MainActivity : Activity() {
         <body><div class=r></div>Looking for your PC…<p>Away from home, the app opens on its own (works offline).</p></body></html>"""
 
     private fun deliverShared() {
+        // The link stays saved until the page takes it (PSNative.takeShared), so a reload cannot lose it.
         val link = prefs.getString("shared", null) ?: return
-        prefs.edit().remove("shared").apply()
         val js = "window.dispatchEvent(new CustomEvent('ps-shared',{detail:${JSONObject.quote(link)}}))"
         web.evaluateJavascript(js, null)
     }
@@ -567,6 +567,11 @@ class MainActivity : Activity() {
         @JavascriptInterface fun saveBase64(name: String, mime: String, b64: String) =
             io.execute { saveBytes(name, mime, Base64.decode(b64, Base64.DEFAULT)) }
 
+        @JavascriptInterface fun takeShared(): String {
+            val l = prefs.getString("shared", null) ?: return ""
+            prefs.edit().remove("shared").apply()
+            return l
+        }
         @JavascriptInterface fun printPage(title: String) = runOnUiThread { print(web, title) }
 
         /** The تفريغ document: lay it out in a hidden view, then open Android's print screen (Save as PDF is there). */

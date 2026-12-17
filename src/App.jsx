@@ -328,7 +328,10 @@ function AppShell() {
   // Phone app: a link shared to the app (Share → Playlist Scope).
   useEffect(() => {
     const onShared = (e) => {
-      const url = String(e.detail || '');
+      // The app keeps the link until it is taken: take it here so it is handled once.
+      const N = window.PSNative;
+      let url = String(e.detail || '');
+      if (N?.takeShared) { const t = N.takeShared(); if (!t) return; url = t; }
       if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(url)) {
         try { localStorage.setItem('ps_tg_link', url); } catch {}
         setTab('telegram');
@@ -341,7 +344,10 @@ function AppShell() {
       }
     };
     window.addEventListener('ps-shared', onShared);
-    return () => window.removeEventListener('ps-shared', onShared);
+    window.__psSharedTaken = true;
+    // A share that came before this listener existed.
+    if (window.__psSharedPending || window.PSNative?.takeShared) { const d = window.__psSharedPending || ''; window.__psSharedPending = null; onShared({ detail: d }); }
+    return () => { window.removeEventListener('ps-shared', onShared); window.__psSharedTaken = false; };
   }, [startFromUrl]);
 
   // Workshop: a transcribed file becomes its own library item, then opens.
