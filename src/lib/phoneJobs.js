@@ -89,7 +89,7 @@ async function makeNotes(tr, meta, stage) {
   const q = await quickNotes(tr, meta);
   return {
     doc: q.doc, html: q.html, quality: 'quick',
-    after: (id, extra) => { if (native.hasModel('llm')) polishLater(id, q, tr, meta, extra); },
+    after: (id, extra) => { if (native.hasModel('llm') && !native.llmTooSlow()) polishLater(id, q, tr, meta, extra); },
   };
 }
 

@@ -1,9 +1,9 @@
-# One time: start the engine by itself when you log in to Windows (hidden, restarts if it stops).
-$script = Join-Path $PSScriptRoot 'run-engine.ps1'
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`""
+# One time: start the engine by itself when you log in to Windows.
+# run-engine.vbs starts it hidden and waits on it (no polling, no window); it starts it again if it stops.
+# Idle engine: about 30 MB RAM and almost 0 CPU. There is no repeating timer.
+$vbs = Join-Path $PSScriptRoot 'run-engine.vbs'
+$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "`"$vbs`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-# Safety net: every 5 minutes, start it again if it is not running (a second copy is never started).
-$watch = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName 'Playlist Scope engine' -Action $action -Trigger @($trigger, $watch) -Settings $settings -Force | Out-Null
-Write-Output 'Playlist Scope engine starts by itself at logon now.'
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'Playlist Scope engine' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+Write-Output 'Fahm engine starts by itself at logon now.'

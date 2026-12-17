@@ -85,6 +85,7 @@ export const native = {
         if (slow || ms > (guard.maxMs || 180000)) {
           clearInterval(timer);
           try { N()?.cancelJob?.(jobId); } catch { /* ignore */ }
+          try { localStorage.setItem('fahm-llm-slow', JSON.stringify({ at: Date.now(), tps: tokens / (ms / 1000) })); } catch { /* ignore */ }
           const err = new Error('The phone is too slow for the AI right now. The quick notes stay.');
           err.tooSlow = true;
           reject(err);
@@ -102,6 +103,10 @@ export const native = {
   async ocr(base64, lang = 'auto') {
     const e = await run('ocr', (job) => N().ocr(job, base64, lang));
     return e.text || '';
+  },
+  // The phone AI was too slow in the last 3 days: do not start it again (it only drains the battery).
+  llmTooSlow() {
+    try { const r = JSON.parse(localStorage.getItem('fahm-llm-slow') || 'null'); return !!r && Date.now() - r.at < 3 * 864e5; } catch { return false; }
   },
   installed(id) { return this.models().some(m => m.id === id && m.installed); },
   async stt(path, lang = 'auto', onProgress, modelId) {

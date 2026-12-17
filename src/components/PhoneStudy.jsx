@@ -14,7 +14,7 @@ const ICON = { youtube: 'youtube', telegram: 'send', web: 'globe', book: 'book',
 const PACK = [
   { kind: 'ocr', ids: ['ocr-ara'], title: 'Read pictures and scanned books', what: 'Photos of pages and scanned PDFs, offline.' },
   { kind: 'stt', ids: ['stt-whisper-small', 'stt-whisper-base'], title: 'Listen to audio', what: 'Recordings, Telegram lessons and audio files are written out offline. "Small" is more accurate, "Base" is faster.' },
-  { kind: 'llm', ids: ['llm-qwen3-0.6b', 'llm-gemma4-e2b'], title: 'Polish notes', what: 'Offline notes are made at once without it. This small AI then rewrites the summary, points and questions in about a minute. "Qwen3" is fast; "Gemma" is better but slow.' },
+  { kind: 'llm', ids: ['llm-qwen3-0.6b', 'llm-gemma4-e2b'], title: 'Polish notes', what: 'Offline notes are made at once without it. This small AI then rewrites the summary, points and questions. It needs free phone memory: when the phone is too slow, the app stops it and keeps the quick notes. "Qwen3" is the faster one; "Gemma" is better but slow.' },
 ];
 
 function useOnline() {
@@ -185,7 +185,7 @@ function ModeCard({ online, caps }) {
     { what: 'YouTube and web pages', ok: online, how: online ? 'Cloud' : 'Needs internet' },
     { what: 'Photos and scanned books', ok: online || caps.ocr, how: online ? 'Cloud' : caps.ocr ? 'Phone' : 'Download "Read pictures"' },
     { what: 'Recordings, audio, Telegram', ok: online || caps.stt, how: online ? 'Cloud' : caps.stt ? 'Phone (slower)' : 'Download "Listen to audio"' },
-    { what: 'Notes', ok: true, how: online ? 'Full notes (cloud AI)' : caps.llm ? 'Quick notes now, polished in ~1 min' : 'Quick notes now (full when online)' },
+    { what: 'Notes', ok: true, how: online ? 'Full notes (cloud AI)' : caps.llm && !native.llmTooSlow() ? 'Quick notes now, phone AI polish after' : 'Quick notes now (full when online)' },
   ];
   return <div className={`ph-mode ${online ? 'on' : 'off'}`}>
     <div className="ph-mode-h">
