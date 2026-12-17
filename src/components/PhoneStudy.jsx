@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
+import StudyTools from './StudyTools.jsx';
 import { friendly } from './Toast.jsx';
 import { Storage } from '../lib/storage.js';
 import { native } from '../lib/native.js';
@@ -151,6 +152,7 @@ export default function PhoneStudy({ toast }) {
     </ul>}
 
     {list && list.length > 0 && <>
+      <StudyTools list={list} onOpen={setOpen} toast={toast} />
       <h3 className="stx-sub">On this phone</h3>
       <ul className="tgx-series">
         {list.map(r => <li key={r.id} className="tgx-s stx-one">

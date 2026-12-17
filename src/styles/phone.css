@@ -49,3 +49,35 @@
 .tg-phone-link { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
 .tg-phone-link .btn-ghost { align-self: flex-start; min-height: 44px; }
 .tgp-more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--text-2); font-size: .85rem; padding: 0 4px; }
+
+/* Study tools: review cards, search across notes, books */
+.sx-tools { display: grid; gap: 10px; margin: 14px 0 4px; }
+.sx-review { display: flex; align-items: center; gap: 12px; width: 100%; text-align: start; min-height: 64px; padding: 14px;
+  border-radius: 14px; border: 1px solid var(--accent); background: rgba(212,163,115,.10); color: var(--text-0); cursor: pointer; }
+.sx-review svg { color: var(--accent); flex: none; }
+.sx-review span { display: grid; gap: 2px; } .sx-review small { color: var(--text-2); }
+.sx-review:disabled { border-color: var(--border-strong); background: var(--bg-1); cursor: default; }
+.sx-review:disabled svg { color: var(--text-2); }
+.sx-search { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 14px; border-radius: 12px;
+  border: 1px solid var(--border-strong); background: var(--bg-1); color: var(--text-2); }
+.sx-search:focus-within { border-color: var(--accent); }
+.sx-search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text-0); font-size: 16px; height: 46px; }
+.sx-hits { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
+.sx-hits button { width: 100%; text-align: start; display: grid; gap: 4px; padding: 12px; min-height: 44px; border-radius: 10px;
+  background: var(--bg-1); border: 1px solid var(--border); color: var(--text-0); cursor: pointer; }
+.sx-hit-t { font-size: .75rem; color: var(--accent-bright); } .sx-hit-x { font-size: .9rem; line-height: 1.6; }
+.sx-none { color: var(--text-2); padding: 8px 2px; font-size: .9rem; }
+.sx-books { display: grid; gap: 8px; }
+.sx-rev { display: flex; flex-direction: column; }
+.sx-card { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); max-width: 640px; width: 100%; margin: 0 auto; }
+.sx-kind { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); }
+.sx-front { font-size: 1.35rem; line-height: 1.7; margin: 0; color: var(--text-0); }
+.sx-back { font-size: 1.05rem; line-height: 1.9; margin: 0; color: var(--text-1); }
+.sx-card hr { border: 0; border-top: 1px solid var(--border); width: 100%; margin: 2px 0; }
+.sx-src { align-self: flex-start; }
+.sx-grades { margin-top: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.sx-show { grid-column: 1 / -1; min-height: 52px; }
+.sx-g { display: grid; gap: 2px; place-items: center; min-height: 56px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--bg-1); color: var(--text-0); cursor: pointer; }
+.sx-g small { color: var(--text-2); font-size: .72rem; }
+.sx-g1 { border-color: rgba(220,110,90,.55); } .sx-g3 { border-color: var(--accent); background: rgba(212,163,115,.12); }
+.sx-end { align-items: flex-start; } .sx-end p { color: var(--text-2); margin: 0; }
