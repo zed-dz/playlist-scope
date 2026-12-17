@@ -9,6 +9,7 @@ captions, Whisper transcription, AI answers and video clips. Listens on
 from __future__ import annotations
 
 import hmac
+import re
 import os
 import subprocess
 import sys
@@ -671,6 +672,37 @@ async def tg_login(request: Request):
     except Exception as e:  # noqa: BLE001
         _tg_err(e)
     raise HTTPException(400, "Send a phone number, a code, a password or qr.")
+
+
+def _phone_token_ok(request: Request) -> bool:
+    sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    return bool(config.PHONE_TOKEN) and hmac.compare_digest(sent, config.PHONE_TOKEN)
+
+
+@app.get("/api/telegram/phone-app")
+def tg_phone_app(request: Request):
+    # Only the paired phone app (it holds the phone token) may read the app id.
+    if not _phone_token_ok(request):
+        raise HTTPException(403, "Only the paired phone app can ask for this.")
+    try:
+        return _tg().phone_app()
+    except Exception as e:  # noqa: BLE001
+        _tg_err(e)
+
+
+@app.post("/api/telegram/accept-login")
+async def tg_accept_login(request: Request):
+    import anyio
+    if not _phone_token_ok(request):
+        raise HTTPException(403, "Only the paired phone app can ask for this.")
+    d = await request.json()
+    token = str(d.get("token", ""))
+    if not re.fullmatch(r"[A-Za-z0-9_\-+/=]{20,400}", token):
+        raise HTTPException(400, "Bad login token.")
+    try:
+        return await anyio.to_thread.run_sync(lambda: _tg().accept_login(token))
+    except Exception as e:  # noqa: BLE001
+        _tg_err(e)
 
 
 @app.post("/api/telegram/logout")

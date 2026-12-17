@@ -283,6 +283,29 @@ class TG:
         except Exception as e:  # noqa: BLE001
             return {"app": True, "authorized": False, "error": str(e)[:200]}
 
+    def phone_app(self) -> dict:
+        """The app id for the paired phone, so it can make its own Telegram login."""
+        api_id, api_hash = self.app_creds()
+        if not api_id:
+            raise RuntimeError("no_app")
+        return {"api_id": api_id, "api_hash": api_hash}
+
+    def accept_login(self, token: str) -> dict:
+        """Approve a login request from the phone with the PC's Telegram account
+        (the same as scanning a QR code in Telegram > Devices). The phone gets its own session."""
+        import base64
+        from telethon import functions
+        t = token.strip().replace("-", "+").replace("_", "/")
+        raw = base64.b64decode(t + "=" * (-len(t) % 4))
+
+        async def go():
+            c = await self._client()
+            if not await c.is_user_authorized():
+                raise RuntimeError("The PC is not logged in to Telegram.")
+            a = await c(functions.auth.AcceptLoginTokenRequest(token=raw))
+            return {"ok": True, "device": getattr(a, "device_model", "") or ""}
+        return self.run(go(), 60)
+
     def send_code(self, phone: str) -> dict:
         async def go():
             c = await self._client()

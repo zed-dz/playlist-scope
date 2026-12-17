@@ -617,5 +617,39 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun recordStop(job: String) = runOnUiThread { Recorder.stop(job) }
+        /** Opens the bundled (offline) app at a path, e.g. "/?open=telegram", for this visit only. */
+        @JavascriptInterface fun openOffline(path: String) = runOnUiThread {
+            val p = if (path.startsWith("/")) path else "/"
+            onPc = false
+            if (hasShell) web.loadUrl("https://$SHELL_HOST$p") else loadShell()
+        }
+        /** Goes back to the PC version when the PC answers (else stays here). */
+        @JavascriptInterface fun backToPc() = runOnUiThread { start(true) }
+        /** True when this phone is paired with a PC (it may be off right now). */
+        @JavascriptInterface fun hasPc(): Boolean = pcBase() != null
+        /** Calls the paired PC's engine (only /api/telegram/... paths) with the phone token.
+         *  Native, so the offline shell needs no CORS or mixed content. Event done {status, body}. */
+        @JavascriptInterface fun pcRequest(job: String, method: String, path: String, body: String) {
+            Hub.io.execute {
+                try {
+                    val base = pcBase() ?: throw IllegalStateException("This phone is not paired with a PC.")
+                    if (!path.startsWith("/api/telegram/")) throw IllegalArgumentException("path not allowed")
+                    val c = URL(base + path).openConnection() as HttpURLConnection
+                    c.connectTimeout = 5000; c.readTimeout = 70000
+                    c.requestMethod = if (method == "POST") "POST" else "GET"
+                    c.setRequestProperty("Authorization", "Bearer ${pcKey()}")
+                    c.setRequestProperty("x-ps-client", "1")
+                    if (method == "POST") {
+                        c.doOutput = true
+                        c.setRequestProperty("Content-Type", "application/json")
+                        c.outputStream.use { it.write(body.toByteArray()) }
+                    }
+                    val code = c.responseCode
+                    val text = (if (code in 200..399) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: ""
+                    c.disconnect()
+                    Hub.emit(job, "done", mapOf("status" to code, "body" to text))
+                } catch (e: Exception) { Hub.error(job, e) }
+            }
+        }
     }
 }

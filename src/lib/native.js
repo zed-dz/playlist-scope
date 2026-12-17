@@ -62,6 +62,15 @@ export const native = {
   cancelDownload(id) { N()?.cancelDownload?.(id); },
   deleteModel(id) { N()?.deleteModel?.(id); },
 
+  // The phone is paired with a PC (it may be off right now).
+  hasPc() { try { return !!N()?.hasPc?.(); } catch { return false; } },
+  // Call the paired PC's engine through the app (only /api/telegram/... paths).
+  async pcRequest(method, path, body) {
+    const e = await run('pc', (job) => N().pcRequest(job, method, path, body ? JSON.stringify(body) : ''));
+    const d = parse(e.body || '', {});
+    if (e.status >= 400) throw new Error(d.detail || d.error?.message || `Your PC answered ${e.status}.`);
+    return d;
+  },
   async llm(system, prompt, maxTokens = 2500, onProgress) {
     const e = await run('llm', (job) => N().llm(job, system, prompt, maxTokens), onProgress);
     return e.text || '';

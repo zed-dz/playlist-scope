@@ -44,3 +44,8 @@
 .topbar-name { display: flex; flex-direction: column; gap: 1px; }
 .topbar-tag { font-family: inherit; font-family: system-ui, sans-serif; font-size: .62rem; letter-spacing: .04em; color: var(--text-2); text-transform: lowercase; }
 @media (max-width: 420px) { .topbar-tag { display: none; } }
+
+/* ---------------- Telegram: give the phone its own login */
+.tg-phone-link { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.tg-phone-link .btn-ghost { align-self: flex-start; min-height: 44px; }
+.tgp-more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--text-2); font-size: .85rem; padding: 0 4px; }

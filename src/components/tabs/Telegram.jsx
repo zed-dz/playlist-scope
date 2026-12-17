@@ -3,6 +3,7 @@ import Icon from '../Icon.jsx';
 import { friendly } from '../Toast.jsx';
 import { useEngine, telegramApi, withToken, ENGINE_BASE, probeEngine } from '../../lib/engine.js';
 import { fmtTime } from '../../lib/transcript.js';
+import TelegramPhone from '../TelegramPhone.jsx';
 
 // Telegram: read a channel (or one voice note link) as you, keep Telegram's
 // order, group the lessons by the channel's pinned index, download + Whisper
@@ -35,19 +36,12 @@ export default function TelegramTab({ toast }) {
   useEffect(() => { if (engine.online) refreshStatus(); }, [engine.online, refreshStatus]);
 
   if (!engine.online && !engine.checkedAt) return <section className="card p-4 tg"><p className="text-sm" style={{ color: 'var(--text-2)' }}>Looking for your PC…</p></section>;
+  // No PC: read Telegram on this device (mtcute in the page) and make notes here.
   if (!engine.online) {
-    const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
-    return <section className="card p-4 tg">
-      <h3 className="ws-h">Telegram lessons</h3>
-      <p className="text-sm" style={{ color: 'var(--text-2)' }}>
-        Telegram channels are read by your PC, so the PC must be on.
-        {touch
-          ? ' Turn the PC on and keep this phone on the home Wi-Fi. The app finds the PC by itself.'
-          : ' Open the app from the "Playlist Scope" shortcut on this PC.'}
-      </p>
-      <p className="text-sm mt-2" style={{ color: 'var(--text-3)' }}>Web pages, YouTube links and photos of pages still work without the PC, in the Study tab.</p>
-      <button className="btn-ghost mt-3" style={{ minHeight: 44 }} onClick={() => probeEngine(6000)}>Try again</button>
-    </section>;
+    return <>
+      <TelegramPhone toast={toast} />
+      <p className="tgp-pc-note">PC on the same Wi-Fi? <button className="tgp-link" onClick={() => probeEngine(6000)}>Look for it again</button></p>
+    </>;
   }
   if (!st) return <section className="card p-4 tg"><p className="text-sm" style={{ color: 'var(--text-2)' }}>{err || 'Checking Telegram…'}</p></section>;
 
@@ -55,6 +49,12 @@ export default function TelegramTab({ toast }) {
     {err && <div className="tg-err">{err}</div>}
     {!st.app && <AppSetup onSaved={refreshStatus} setErr={setErr} busy={busy} setBusy={setBusy} />}
     {st.app && !st.authorized && <Login st={st} onDone={refreshStatus} setErr={setErr} busy={busy} setBusy={setBusy} />}
+    {st.app && st.authorized && typeof window !== 'undefined' && window.PSNative?.openOffline && (
+      <section className="card p-4 tg-phone-link">
+        <p className="text-sm"><b>Telegram when the PC is off.</b> Give this phone its own Telegram login, approved by this PC. No code.</p>
+        <button className="btn-ghost" onClick={() => window.PSNative.openOffline('/?open=telegram')}><Icon name="check" size={13} /> Set up this phone</button>
+      </section>
+    )}
     {st.app && st.authorized && <Channels me={st.name} toast={toast} setErr={setErr}
       onLogout={async () => { await telegramApi.logout(); refreshStatus(); }} />}
   </div>;
