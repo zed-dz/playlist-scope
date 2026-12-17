@@ -394,6 +394,159 @@ def parse_ai(text: str, provider: str | None, ar: bool) -> dict:
     return data
 
 
+# ---------------------------------------------------------------- quick notes (no AI)
+# Made in under a second on any phone: the lesson's most central sentences, in the
+# speaker's own words, plus sections and review questions. The phone's small AI can
+# then polish the summary from these few lines only (a short prompt = a fast answer).
+
+_AR_STOP = set("""في من على إلى الى عن مع هذا هذه ذلك تلك التي الذي الذين اللذين ما ماذا لا لم لن إن ان أن كان كانت يكون
+هو هي هم هن انا أنا نحن انت أنت انتم أنتم كل بعض قد لقد ثم او أو بل لكن حتى إذا اذا إذ لو كما أي اي غير بين عند عندما
+فيه فيها منه منها عليه عليها اليه إليه له لها لهم به بها يعني يعني يقول قال قالوا يا ايضا أيضا هنا هناك الان الآن وهو
+وهي وهذا وهذه ولا ولم وما ومن وفي وعلى فإن فان فهو فهي اذن إذن نعم طيب يعني شي شيء جدا اللي الي لما
+الله صلي صلى عليه وسلم سلم رحمه تعالي تعالى رضي عنه عنهم عنها النبي نبي رسول قوله يقول قلنا قالوا وقال فقال اما أما
+كذلك بعد قبل لان لأن يعني ايش هل حيث مثل عليهم شيخ الشيخ رحمهم سبحانه وتعالي""".split())
+_EN_STOP = set("""the a an and or but if of to in on at for with from by as is are was were be been it this that these those
+he she they we you i his her their our your its not no so do does did have has had will would can could should
+there here what which who whom when where why how all any some more most very just also then than into about""".split())
+
+
+def _norm_ar(w: str) -> str:
+    w = re.sub(r"[\u064B-\u0652\u0640\u0670]", "", w)
+    w = re.sub("[إأآا]", "ا", w).replace("ى", "ي").replace("ة", "ه")
+    if len(w) > 4 and w.startswith("ال"):
+        w = w[2:]
+    for pre in ("وال", "بال", "فال", "كال", "لل"):
+        if len(w) > 5 and w.startswith(pre):
+            w = w[len(pre):]
+            break
+    return w
+
+
+def _words(text: str, ar: bool) -> list[str]:
+    out = []
+    for w in re.findall(r"[\w\u0600-\u06FF]+", text.lower()):
+        if w.isdigit():
+            continue
+        n = _norm_ar(w) if ar else w
+        if len(n) < 3 or n in _AR_STOP or w in _AR_STOP or n in _EN_STOP:
+            continue
+        out.append(n)
+    return out
+
+
+def _short(text: str, words: int) -> str:
+    ws = text.split()
+    return " ".join(ws[:words]) + ("…" if len(ws) > words else "")
+
+
+def quick_ai(lines: list[dict], title: str = "") -> dict:
+    """An AI-shaped answer made without AI (summary, points, sections, questions)."""
+    ar = _arabic(lines)
+    toks = [_words(l["text"], ar) for l in lines]
+    freq: dict[str, int] = {}
+    for t in toks:
+        for w in set(t):
+            freq[w] = freq.get(w, 0) + 1
+    n = max(1, len(lines))
+    # a word that is in nearly every line says little; one said a few times says a lot
+    weight = {w: c * (1.0 if c / n < 0.5 else 0.3) for w, c in freq.items() if c >= 2}
+    def score(i: int) -> float:
+        t = toks[i]
+        if len(t) < 4 or len(lines[i]["text"].split()) < 7:
+            return 0.0
+        return sum(weight.get(w, 0) for w in set(t)) / (len(t) ** 0.5)
+    scores = [score(i) for i in range(len(lines))]
+    order = sorted(range(len(lines)), key=lambda i: -scores[i])
+    picked, seen = [], []
+    for i in order:
+        st = set(toks[i])
+        if not st or any(len(st & o) / max(1, len(st | o)) > 0.5 for o in seen):
+            continue  # nearly the same sentence again
+        picked.append(i); seen.append(st)
+        if len(picked) >= 8:
+            break
+    top_kw = sorted(weight, key=lambda w: -weight[w])[:6]
+    surface: dict[str, str] = {}
+    for l in lines:
+        for w in re.findall(r"[\w\u0600-\u06FF]+", l["text"]):
+            k = _norm_ar(w.lower()) if ar else w.lower()
+            if k in top_kw and k not in surface:
+                surface[k] = w
+    kws = [surface.get(k, k) for k in top_kw]
+
+    summary_idx = sorted(picked[:4])
+    summary = _short(" ".join(lines[i]["text"] for i in summary_idx), 110)
+    points = [_short(lines[i]["text"], 32) for i in sorted(picked[:7])]
+
+    k = max(3, min(8, n // 25 or 3))
+    size = max(1, -(-n // k))
+    sections = []
+    for c in range(0, n, size):
+        idx = range(c, min(n, c + size))
+        best = max(idx, key=lambda i: scores[i])
+        sections.append({"title": _short(lines[best]["text"], 8), "from": lines[c]["n"]})
+    if ar:
+        qs = [f"ما الذي قيل في «{w}»؟" for w in kws[:4]]
+    else:
+        qs = [f"What does the lesson say about “{w}”?" for w in kws[:4]]
+    return {
+        "title": title or (kws[0] if kws else ""),
+        "summary": summary,
+        "key_points": points,
+        "sections": sections,
+        "evidence": [],
+        "questions": qs,
+        "_provider": "quick",
+        "_ui": "ar" if ar else "en",
+        "_picked": [lines[i]["n"] for i in sorted(picked)],
+    }
+
+
+def polish_prompt(lines: list[dict], quick: dict, title: str = "") -> tuple[str, str, bool]:
+    """A SHORT prompt for the phone's small AI: only the central lines, a small JSON back.
+    Kept under ~1,500 tokens so a 0.6B model answers in about a minute."""
+    ar = _arabic(lines)
+    keep = set(quick.get("_picked") or [])
+    # the central lines plus their neighbours, in order, capped
+    nums = sorted({m for k in keep for m in (k - 1, k, k + 1) if 1 <= m <= len(lines)})
+    body, size = [], 0
+    for m in nums:
+        t = lines[m - 1]["text"]
+        if size + len(t) > 3500:
+            break
+        body.append(t); size += len(t)
+    text = "\n".join(body)
+    if ar:
+        system = "أنت مساعد دراسي. اكتب بالعربية الفصحى. لا تخترع شيئًا غير موجود في النص. /no_think"
+        prompt = (f"عنوان الدرس: {title}\n\nمقاطع من الدرس:\n{text}\n\n"
+                  'أعد JSON فقط بهذا الشكل: {"title": "عنوان قصير", "summary": "ملخص في 50-90 كلمة", '
+                  '"key_points": ["4-6 نقاط قصيرة"], "questions": ["3-4 أسئلة مراجعة"]}')
+    else:
+        system = "You are a study assistant. Use only what is in the text. /no_think"
+        prompt = (f"Lesson title: {title}\n\nParts of the lesson:\n{text}\n\n"
+                  'Return JSON only, in this shape: {"title": "short title", "summary": "50-90 words", '
+                  '"key_points": ["4-6 short points"], "questions": ["3-4 review questions"]}')
+    return system, prompt, ar
+
+
+def merge_polish(quick: dict, text: str) -> dict:
+    """Quick notes + the phone AI's short answer. Keeps the quick parts if the AI's JSON is bad."""
+    out = dict(quick)
+    try:
+        ai = parse_ai(re.sub(r"<think>.*?</think>", "", text or "", flags=re.S), "phone", quick.get("_ui") == "ar")
+    except ValueError:
+        return out
+    for key in ("title", "summary"):
+        if isinstance(ai.get(key), str) and len(ai[key].strip()) > 10:
+            out[key] = ai[key].strip()
+    for key in ("key_points", "questions"):
+        v = [x for x in (ai.get(key) or []) if isinstance(x, str) and x.strip()]
+        if len(v) >= 2:
+            out[key] = v
+    out["_provider"] = "phone"
+    return out
+
+
 def _ask(lines: list[dict], title: str) -> dict:
     system, prompt, ar = prompt_for(lines, title)
     req = {"system": system, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.2}

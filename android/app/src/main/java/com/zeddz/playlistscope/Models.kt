@@ -21,7 +21,10 @@ object Models {
 
     // Sizes are the real byte counts (checked with HTTP HEAD on 2026-12-17); tokens files are approximate.
     val all = listOf(
-        Model("llm-gemma4-e2b", "llm", "Gemma 4 E2B (notes, summaries)",
+        Model("llm-qwen3-0.6b", "llm", "Qwen3 0.6B (fast notes)",
+            "Fast offline notes and summaries. Small (614 MB), runs smoothly on this phone.",
+            listOf(Part("$HF/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm", "Qwen3-0.6B.litertlm", 613_722_264))),
+        Model("llm-gemma4-e2b", "llm", "Gemma 4 E2B (better, slow)",
             "Writes notes and summaries offline. Needs about 2 GB free RAM; runs one job at a time.",
             listOf(Part("$HF/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm", "gemma-4-E2B-it.litertlm", 2_481_831_936))),
         Model("stt-whisper-small", "stt", "Whisper small (accurate)",

@@ -54,6 +54,7 @@ async function keep(id, res, extra) {
   };
   const prev = await listNotes();
   await saveList([row, ...prev.filter(r => r.id !== id)]);
+  if (typeof res.after === 'function') res.after(id, extra);
   return row;
 }
 
@@ -81,13 +82,23 @@ async function makeNotes(tr, meta, stage) {
       stage('The cloud did not answer. Using the phone AI…');
     }
   }
-  if (!native.hasModel('llm')) {
-    throw new Error(native.ok
-      ? 'You are offline. Download the phone AI (Offline pack, below) to make notes without internet, or wait for the internet.'
-      : 'You are offline. Notes need the internet here; the Android app can also make them offline.');
-  }
-  const { makeOfflineNotes } = await import('./offlineStudy.js');
-  return { ...(await makeOfflineNotes(tr, meta, stage)), quality: 'short' };
+  // Offline: quick notes now (under a second, no AI). The phone AI polishes them
+  // next, in its own job, and the cloud remakes them in full once online.
+  stage('Making quick notes on this phone…');
+  const { quickNotes } = await import('./offlineStudy.js');
+  const q = await quickNotes(tr, meta);
+  return {
+    doc: q.doc, html: q.html, quality: 'quick',
+    after: (id, extra) => { if (native.hasModel('llm')) polishLater(id, q, tr, meta, extra); },
+  };
+}
+
+function polishLater(id, q, tr, meta, extra) {
+  queue(`${extra.title || 'Notes'} · polish`, extra.source, async (_jid, stage) => {
+    const { polishNotes } = await import('./offlineStudy.js');
+    const out = await polishNotes(q, tr, { ...meta, id: q.doc.video_id }, stage);
+    return keep(id, { ...out, quality: 'short' }, extra);
+  });
 }
 
 // ------------------------------------------------------------ step 1: text
@@ -135,7 +146,15 @@ async function transcript(input, stage) {
   }
   if (!native.hasModel('stt')) throw new Error('You are offline. Download "Listen to audio" in the Offline pack to write out audio without internet.');
   if (!input.path) throw new Error('This file must be opened in the phone app to be listened to offline.');
-  const e = await native.stt(input.path, 'auto', (p) => stage(`Listening on the phone… ${Math.round((p.progress || 0) * 100)}%`, p.progress));
+  // Long lessons use the fast model (about 3x quicker); short clips the accurate one.
+  const long = (input.duration || 0) > 600;
+  const model = long && native.installed('stt-whisper-base') ? 'stt-whisper-base' : undefined;
+  const t0 = Date.now();
+  const e = await native.stt(input.path, 'auto', (p) => {
+    const f = p.progress || 0;
+    const left = f > 0.03 ? Math.round(((Date.now() - t0) / f) * (1 - f) / 60000) : null;
+    stage(`Listening on the phone… ${Math.round(f * 100)}%${left != null ? ` · about ${left} min left` : ''}`, f);
+  }, model);
   return { segments: e.segments || [], text: e.text || '', duration: e.duration ?? null, lang: e.lang };
 }
 
@@ -150,7 +169,7 @@ function queue(title, source, work) {
     const stage = (s, p = null) => upd(id, { stage: s, progress: p });
     try {
       const row = await work(id, stage);
-      upd(id, { status: 'done', stage: row.quality === 'short' ? 'Short notes by the phone AI' : 'Full notes', row });
+      upd(id, { status: 'done', stage: { quick: 'Quick notes (full notes come when online)', short: 'Notes by the phone AI' }[row.quality] || 'Full notes', row });
       setTimeout(() => { jobs = jobs.filter(j => j.id !== id); emit(); }, 15000);
     } catch (e) {
       upd(id, { status: 'error', stage: e.message || String(e) });
@@ -275,6 +294,22 @@ export function remakeFull(row) {
     await removeNote(row);
     return keep(id, res, { title: row.title, source: row.source, series: row.series, lesson: row.lesson });
   });
+}
+
+// Quick or phone-AI notes become full notes by themselves once the internet is back.
+const upgraded = new Set();
+async function upgradeAll() {
+  if (!online()) return;
+  for (const row of await listNotes()) {
+    if ((row.quality === 'quick' || row.quality === 'short') && !upgraded.has(row.id)) {
+      upgraded.add(row.id);
+      remakeFull(row);
+    }
+  }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => setTimeout(upgradeAll, 3000));
+  setTimeout(upgradeAll, 8000);
 }
 
 // The Telegram tab (and the share sheet) hand media over here.

@@ -94,26 +94,50 @@ export function linesFrom({ segments, text }) {
     .map((t, i) => ({ n: i + 1, start: null, text: t }));
 }
 
-// The whole offline pass: phone AI -> study document -> the same HTML page as the PC.
-// tr: {segments?, text?, duration?, lang?}; meta: {title, series, lesson, link, date, source, channel}
-export async function makeOfflineNotes(tr, meta = {}, onStage = () => {}) {
-  const lines = linesFrom(tr);
-  if (lines.length < 3) throw new Error('There is almost no text to make notes from.');
-  onStage('Preparing…');
-  const { system, prompt, ar } = await promptFor(lines, meta.title || '', true);
-  // The phone model reads about 32k tokens. Arabic is ~3 characters a token.
-  if (prompt.length > 80_000) throw new Error('This lesson is too long for the phone AI. Connect to the internet for full notes, or split it.');
-  onStage('The phone AI is reading the lesson. On a phone this can take 20–60 minutes. You can leave the app; it keeps working.');
-  const text = await native.llm(system, prompt, 2500, (p) => onStage(`The phone AI is writing the notes… ${p.tokens || 0} words so far. You can leave the app.`));
-  const py = await loadPython();
-  const study = py.globals.get('study');
-  const ai = study.parse_ai(text, 'phone', ar);
+// Offline notes, in two steps so nothing feels slow:
+//  1. quickNotes: under a second, no AI. The lesson's central sentences in the speaker's
+//     own words + sections + questions (engine study.quick_ai).
+//  2. polishNotes: the phone's small AI rewrites only the summary, points and questions
+//     from those few lines (a ~1,500-token prompt, ~400 tokens back): about a minute.
+// tr: {segments?, text?, duration?, lang?}; meta: {id, title, series, lesson, link, date, source, channel}
+function assembleDoc(py, study, meta, tr, lines, ai, ar) {
   const id = meta.id || `ph-${Date.now().toString(36)}`;
   const doc = study.assemble(id, toPy(py, meta), toPy(py, { duration: tr.duration ?? null, lang: tr.lang || (ar ? 'ar' : 'en'), source: meta.source || '' }), toPy(py, lines), ai, false);
   const html = py.globals.get('study_page').render(doc);
-  const out = fromPy(doc);
-  ai.destroy?.(); doc.destroy?.();
-  return { doc: out, html };
+  return { doc: fromPy(doc), html };
+}
+
+export async function quickNotes(tr, meta = {}) {
+  const lines = linesFrom(tr);
+  if (lines.length < 3) throw new Error('There is almost no text to make notes from.');
+  const py = await loadPython();
+  const study = py.globals.get('study');
+  const q = study.quick_ai(toPy(py, lines), meta.title || '');
+  const ar = q.get('_ui') === 'ar';
+  const quick = fromPy(study.quick_ai(toPy(py, lines), meta.title || '')); // a plain copy for step 2
+  const out = assembleDoc(py, study, meta, tr, lines, q, ar);
+  q.destroy?.();
+  return { ...out, quick, lines };
+}
+
+export async function polishNotes({ quick, lines }, tr, meta = {}, onStage = () => {}) {
+  const py = await loadPython();
+  const study = py.globals.get('study');
+  const [system, prompt, ar] = fromPy(study.polish_prompt(toPy(py, lines), toPy(py, quick), meta.title || ''));
+  onStage('The phone AI is polishing the summary…');
+  const text = await native.llm(system, prompt, 450, (p) => onStage(`The phone AI is polishing the summary… ${p.tokens || 0} words`));
+  const ai = study.merge_polish(toPy(py, quick), text);
+  const out = assembleDoc(py, study, meta, tr, lines, ai, ar);
+  ai.destroy?.();
+  return out;
+}
+
+// Both steps in one call (used by tests and simple callers).
+export async function makeOfflineNotes(tr, meta = {}, onStage = () => {}) {
+  onStage('Making quick notes…');
+  const q = await quickNotes(tr, meta);
+  if (!native.hasModel?.('llm')) return { doc: q.doc, html: q.html };
+  return polishNotes(q, tr, { ...meta, id: q.doc.video_id }, onStage);
 }
 
 // Render a stored document again (for example after the page design changed).

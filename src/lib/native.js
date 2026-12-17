@@ -79,7 +79,9 @@ export const native = {
     const e = await run('ocr', (job) => N().ocr(job, base64, lang));
     return e.text || '';
   },
-  async stt(path, lang = 'auto', onProgress) {
+  installed(id) { return this.models().some(m => m.id === id && m.installed); },
+  async stt(path, lang = 'auto', onProgress, modelId) {
+    if (modelId && N()?.sttWithModel) return run('stt', (job) => N().sttWithModel(job, path, lang, modelId), onProgress);
     return run('stt', (job) => N().stt(job, path, lang), onProgress);
   },
   async pickMedia() { return run('pick', (job) => N().pickMedia(job)); },

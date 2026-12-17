@@ -14,7 +14,7 @@ const ICON = { youtube: 'youtube', telegram: 'send', web: 'globe', book: 'book',
 const PACK = [
   { kind: 'ocr', ids: ['ocr-ara'], title: 'Read pictures and scanned books', what: 'Photos of pages and scanned PDFs, offline.' },
   { kind: 'stt', ids: ['stt-whisper-small', 'stt-whisper-base'], title: 'Listen to audio', what: 'Recordings, Telegram lessons and audio files are written out offline. "Small" is more accurate, "Base" is faster.' },
-  { kind: 'llm', ids: ['llm-gemma4-e2b'], title: 'Write notes', what: 'The phone AI writes short notes offline: summary, key points, sections, verses and review questions.' },
+  { kind: 'llm', ids: ['llm-qwen3-0.6b', 'llm-gemma4-e2b'], title: 'Polish notes', what: 'Offline notes are made at once without it. This small AI then rewrites the summary, points and questions in about a minute. "Qwen3" is fast; "Gemma" is better but slow.' },
 ];
 
 function useOnline() {
@@ -160,13 +160,13 @@ export default function PhoneStudy({ toast }) {
               <span className="tgx-l-main">
                 <span className="tgx-l-title" dir="auto">{r.title}</span>
                 <span className="tgx-l-meta">
-                  {r.quality === 'short' ? <em className="ph-q">Short · phone AI</em> : <span className="ph-q full">Full</span>}
+                  {r.quality === 'quick' ? <em className="ph-q">Quick · offline</em> : r.quality === 'short' ? <em className="ph-q">Phone AI</em> : <span className="ph-q full">Full</span>}
                   {r.sections ? ` · ${r.sections} sections` : ''}{r.evidence ? ` · ${r.evidence} quotes` : ''} · {new Date(r.made).toLocaleDateString()}
                 </span>
               </span>
               <span className="tgx-pill done">Read</span>
             </button>
-            {r.quality === 'short' && online && <button className="btn-icon" title="Make full notes with the cloud" aria-label={`Make full notes for ${r.title}`} onClick={() => remakeFull(r)}><Icon name="sparkles" size={14} /></button>}
+            {(r.quality === 'short' || r.quality === 'quick') && online && <button className="btn-icon" title="Make full notes with the cloud" aria-label={`Make full notes for ${r.title}`} onClick={() => remakeFull(r)}><Icon name="sparkles" size={14} /></button>}
             <button className="btn-icon" aria-label={`Remove ${r.title}`} onClick={() => removeNote(r)}><Icon name="trash" size={14} /></button>
           </div>
         </li>)}
@@ -185,7 +185,7 @@ function ModeCard({ online, caps }) {
     { what: 'YouTube and web pages', ok: online, how: online ? 'Cloud' : 'Needs internet' },
     { what: 'Photos and scanned books', ok: online || caps.ocr, how: online ? 'Cloud' : caps.ocr ? 'Phone' : 'Download "Read pictures"' },
     { what: 'Recordings, audio, Telegram', ok: online || caps.stt, how: online ? 'Cloud' : caps.stt ? 'Phone (slower)' : 'Download "Listen to audio"' },
-    { what: 'Notes', ok: online || caps.llm, how: online ? 'Full notes (cloud AI)' : caps.llm ? 'Short notes (phone AI)' : 'Download "Write notes"' },
+    { what: 'Notes', ok: true, how: online ? 'Full notes (cloud AI)' : caps.llm ? 'Quick notes now, polished in ~1 min' : 'Quick notes now (full when online)' },
   ];
   return <div className={`ph-mode ${online ? 'on' : 'off'}`}>
     <div className="ph-mode-h">

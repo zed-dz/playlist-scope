@@ -24,13 +24,13 @@ export default function StartView({ library, onStart, onOpen, onGoTab, onWatch, 
   return (
     <div className="start animate-in">
       <section className="start-hero">
-        <p className="start-kicker">YouTube, read for you</p>
+        <p className="start-kicker">Learn from anything</p>
         <h2 className="display start-title">
-          Paste a link. <span className="display-italic">Get the whole video in words.</span>
+          Any lesson. <span className="display-italic">Clear notes you can study.</span>
         </h2>
         <p className="start-sub">
-          Any video or playlist. Fahm reads the real captions with timestamps.
-          Then you can search them, ask questions, get a summary, make a تفريغ, or download the video.
+          Paste a YouTube link here, or add a file, a picture of a page, a web page or a Telegram lesson.
+          Fahm writes every word down, then makes notes, a summary and review questions. It works offline too.
         </p>
         <form className="start-form" onSubmit={go}>
           <input

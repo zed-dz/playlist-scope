@@ -136,27 +136,47 @@ export async function linkFromPc({ askPassword, onStage = () => {} } = {}) {
   const c = await connect();
   const already = await me();
   if (already) return already;
-  onStage('Your PC is approving this phone…');
-  const ac = new AbortController();
-  const sent = new Set();
-  let failed = null;
-  try {
-    const u = await c.signInQr({
-      onUrlUpdated: (url) => {
-        const token = (url.split('token=')[1] || '').trim();
-        if (!token || sent.has(token)) return;
-        sent.add(token);
-        native.pcRequest('POST', '/api/telegram/accept-login', { token })
-          .then(() => onStage('Approved. Finishing the login…'))
-          .catch((e) => { failed = e; ac.abort(e); });
-      },
-      password: askPassword,
-      abortSignal: ac.signal,
-    });
-    return userInfo(u);
-  } catch (e) {
-    throw failed || e;
+  const creds = { _: 'auth.exportLoginToken', apiId: Number(app.api_id), apiHash: String(app.api_hash), exceptIds: [] };
+  const b64url = (bytes) => {
+    let s = ''; for (const x of bytes) s += String.fromCharCode(x);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  const finish = async () => {
+    const [self] = await c.call({ _: 'users.getUsers', id: [{ _: 'inputUserSelf' }] });
+    await c.notifyLoggedIn(self);
+    return me();
+  };
+  const withPassword = async () => {
+    onStage('Your Telegram has a two-step password.');
+    const pw = await askPassword();
+    onStage('Checking the password…');
+    return userInfo(await c.checkPassword(String(pw)));
+  };
+  // Polls instead of waiting for a push update (updates are off in this client).
+  for (let round = 0; round < 3; round++) {
+    let res;
+    try { res = await c.call(creds); } catch (e) { if (/SESSION_PASSWORD_NEEDED/.test(rpcText(e))) return withPassword(); throw e; }
+    if (res._ === 'auth.loginTokenSuccess') return finish();
+    if (res._ !== 'auth.loginToken') throw new Error('Telegram gave an unexpected answer. Try again.');
+    onStage('Your PC is approving this phone…');
+    await native.pcRequest('POST', '/api/telegram/accept-login', { token: b64url(res.token) });
+    onStage('Approved. Finishing the login…');
+    for (let i = 0; i < 12; i++) {
+      await new Promise(r => setTimeout(r, i ? 1500 : 500));
+      let r2;
+      try { r2 = await c.call(creds); } catch (e) { if (/SESSION_PASSWORD_NEEDED/.test(rpcText(e))) return withPassword(); throw e; }
+      if (r2._ === 'auth.loginTokenSuccess') return finish();
+      if (r2._ === 'auth.loginTokenMigrateTo') {
+        await c.changePrimaryDc(r2.dcId);
+        try { await c.call({ _: 'auth.importLoginToken', token: r2.token }); }
+        catch (e) { if (/SESSION_PASSWORD_NEEDED/.test(rpcText(e))) return withPassword(); throw e; }
+        return finish();
+      }
+      // still auth.loginToken: not accepted yet, or a new token (the old one expired) -> outer round
+      if (b64url(r2.token) !== b64url(res.token)) break;
+    }
   }
+  throw new Error('The PC approved, but Telegram did not finish the login. Try again.');
 }
 
 export async function logout() {

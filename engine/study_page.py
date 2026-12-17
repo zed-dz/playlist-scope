@@ -110,14 +110,19 @@ def _evidence(e: dict, link_lines=True, L=None, en=False) -> str:
 def _quality(doc: dict, en: bool) -> str:
     """Notes made without internet come from a smaller AI: say so, so the reader knows to remake them."""
     p = str(doc.get("provider") or "")
-    if p not in ("local", "phone"):
+    if p not in ("local", "phone", "quick"):
         return ""
+    if p == "quick":
+        txt = ("Quick notes made on this phone in a second: the lesson's key sentences in the speaker's own words. "
+               "They become full notes by themselves when you are online." if en else
+               "مذكرة سريعة صُنعت على الهاتف في ثانية: أهم جمل الدرس بكلام الشيخ نفسه. تتحول إلى مذكرة كاملة تلقائيًا عند الاتصال.")
+        return f'<p class="aiq">{E(txt)}</p>'
     if en:
         who = "this PC's own AI" if p == "local" else "this phone's own AI"
-        txt = f"Made offline by {who}. Make the notes again when you are online for fuller results."
+        txt = f"Made offline by {who}. They become full notes by themselves when you are online."
     else:
         who = "الذكاء الاصطناعي على الحاسوب" if p == "local" else "الذكاء الاصطناعي على الهاتف"
-        txt = f"كُتبت هذه المذكرة دون إنترنت بواسطة {who}. أعد إنشاءها عند الاتصال لنتيجة أوفى."
+        txt = f"كُتبت هذه المذكرة دون إنترنت بواسطة {who}. تتحول إلى مذكرة كاملة تلقائيًا عند الاتصال."
     return f'<p class="aiq">{E(txt)}</p>'
 
 

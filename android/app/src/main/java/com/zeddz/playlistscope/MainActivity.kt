@@ -127,6 +127,12 @@ class MainActivity : Activity() {
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
     }
 
+    /** The phone is short of memory: drop the kept AI model (it reloads on the next job). */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && Hub.active.isEmpty()) Llm.unload()
+    }
+
     override fun onDestroy() {
         Hub.sink = null
         super.onDestroy()

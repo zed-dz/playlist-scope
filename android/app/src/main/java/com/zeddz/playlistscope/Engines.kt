@@ -45,26 +45,53 @@ object Llm {
 
     private fun closeEngine() {
         try { engine?.close() } catch (_: Throwable) {}
-        engine = null
+        engine = null; loadedId = null
+    }
+
+    /** The fast model when it is installed, else Gemma. */
+    fun pick(): Models.Model? = listOf("llm-qwen3-0.6b", "llm-gemma4-e2b")
+        .mapNotNull { Models.get(it) }.firstOrNull { Models.installed(it) }
+
+    private var loadedId: String? = null
+    private var gpuOk: Boolean? = null   // null = not tried yet on this phone
+
+    /** Keeps the small model loaded between jobs (fast second call); Gemma is closed right after. */
+    private fun engineFor(m: Models.Model): Engine {
+        engine?.let { if (loadedId == m.id) return it }
+        closeEngine()
+        fun make(gpu: Boolean): Engine {
+            val e = Engine(EngineConfig(
+                modelPath = Models.file(m.id, m.parts[0].name).absolutePath,
+                backend = if (gpu) Backend.GPU() else Backend.CPU(),
+                maxNumTokens = 4096,
+                cacheDir = Hub.app.cacheDir.path,
+            ))
+            e.initialize()
+            return e
+        }
+        // A GPU driver can crash the whole app (not catchable). Mark the try first:
+        // if the app dies during it, the next start sees the mark and stays on the CPU.
+        val prefs = Hub.app.getSharedPreferences("llm", android.content.Context.MODE_PRIVATE)
+        if (gpuOk == null) gpuOk = when (prefs.getString("gpu", "")) { "ok" -> true; "bad", "trying" -> false; else -> null }
+        val e = if (gpuOk != false) {
+            prefs.edit().putString("gpu", "trying").commit()
+            try { make(true).also { gpuOk = true; prefs.edit().putString("gpu", "ok").apply() } }
+            catch (t: Throwable) { Log.w(TAG, "llm gpu failed, using cpu", t); gpuOk = false; prefs.edit().putString("gpu", "bad").apply(); make(false) }
+        } else make(false)
+        engine = e; loadedId = m.id
+        return e
     }
 
     fun run(job: String, system: String, prompt: String, maxTokens: Int) {
-        val m = Models.get("llm-gemma4-e2b")!!
-        if (!Models.installed(m)) { Hub.emit(job, "error", mapOf("message" to "model not installed: llm-gemma4-e2b")); return }
+        val m = pick()
+        if (m == null) { Hub.emit(job, "error", mapOf("message" to "model not installed: llm-qwen3-0.6b")); return }
         val task = Hub.begin(job, "Writing notes")
         Hub.update(job, "Loading the model…")
         Hub.heavy.execute {
             val t0 = SystemClock.elapsedRealtime()
             try {
                 if (task.cancelled) error("cancelled")
-                val e = Engine(EngineConfig(
-                    modelPath = Models.file(m.id, m.parts[0].name).absolutePath,
-                    backend = Backend.CPU(),
-                    maxNumTokens = 4096,
-                    cacheDir = Hub.app.cacheDir.path,
-                ))
-                engine = e
-                e.initialize()
+                val e = engineFor(m)
                 val tLoad = SystemClock.elapsedRealtime() - t0
                 val conv = e.createConversation(ConversationConfig(
                     systemInstruction = if (system.isBlank()) null else Contents.of(system),
@@ -105,7 +132,7 @@ object Llm {
                 if (failure != null && out.isEmpty()) throw failure!!
                 Log.i(TAG, "llm load=${tLoad}ms firstToken=${tFirst - t0}ms tokens=$tokens total=${end - t0}ms")
                 Hub.emit(job, "done", mapOf(
-                    "text" to out.toString().trim(), "tokens" to tokens,
+                    "text" to out.toString().trim(), "tokens" to tokens, "model" to m.id, "gpu" to (gpuOk == true),
                     "loadMs" to tLoad, "ms" to (end - t0),
                     "decodeTps" to if (tFirst > 0 && end > tFirst) tokens * 1000.0 / (end - tFirst) else 0.0,
                 ))
@@ -113,7 +140,7 @@ object Llm {
                 Log.e(TAG, "llm failed", ex)
                 Hub.error(job, ex)
             } finally {
-                closeEngine()
+                if (m.id != "llm-qwen3-0.6b") closeEngine()
                 Hub.end(job)
             }
         }
