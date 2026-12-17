@@ -40,8 +40,10 @@ async function supadataStatus(key = env('SUPADATA_API_KEY')) {
   } catch (e) { return { configured: true, error: String(e.message || e).slice(0, 100) }; }
 }
 
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, x-user-api-key' };
+
 export default async function handle(req) {
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   const own = req.headers.get('x-user-api-key');
   const [supadata, youtube, supadata_own] = await Promise.all([
     supadataStatus(), youtubeStatus(), own && /^sd_\w+$/.test(own) ? supadataStatus(own) : null,
@@ -58,6 +60,6 @@ export default async function handle(req) {
     limits: { youtube_per_min: 300, supadata_per_min: 40, ai_per_min: 90, share_per_min: 10 },
   };
   return new Response(JSON.stringify(body), {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS },
   });
 }

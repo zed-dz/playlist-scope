@@ -1,11 +1,13 @@
 package com.zeddz.playlistscope
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -22,11 +24,19 @@ import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -39,15 +49,21 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * At home it opens the app served by the PC engine (http://<pc>:8775), so
  * Whisper, downloads and Telegram run on the PC. Away from home it opens the
- * cloud app (playlist-scope.vercel.app). The PC address and its phone key are
- * saved once: from the PC's QR code (it opens this app), or pushed over adb.
- * If the PC's address changes, the app looks for it on the Wi-Fi by itself.
+ * web app bundled inside the APK (https://appassets.androidplatform.net/), so it
+ * works with no internet; on-device models (Models/Engines) do the heavy work.
+ * The PC address and its phone key are saved once: from the PC's QR code (it
+ * opens this app), or pushed over adb. If the PC's address changes, the app
+ * looks for it on the Wi-Fi by itself.
  */
 class MainActivity : Activity() {
     companion object {
         const val PORT = 8775
         const val CLOUD = "https://playlist-scope.vercel.app/"
+        const val SHELL_HOST = "appassets.androidplatform.net"
+        const val SHELL = "https://$SHELL_HOST/index.html"
         const val FILE_REQ = 41
+        const val PICK_REQ = 42
+        const val MIC_REQ = 43
     }
 
     private lateinit var web: WebView
@@ -59,10 +75,21 @@ class MainActivity : Activity() {
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private var printView: WebView? = null
     private val prefs by lazy { getSharedPreferences("ps", Context.MODE_PRIVATE) }
+    private var pickJob: String? = null
+    private var micJob: String? = null
+    /** Shared files waiting for the page to finish loading. */
+    private val sharedQueue = ArrayList<JSONObject>()
+    private var pageReady = false
+
+    private val assetLoader by lazy {
+        WebViewAssetLoader.Builder().setDomain(SHELL_HOST).addPathHandler("/", ShellHandler()).build()
+    }
+    private val hasShell by lazy { try { assets.list("shell")?.contains("index.html") == true } catch (_: Exception) { false } }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Hub.init(this)
         WebView.setWebContentsDebuggingEnabled(true)
         web = WebView(this)
         web.setBackgroundColor(0xFF0A0807.toInt())
@@ -70,22 +97,39 @@ class MainActivity : Activity() {
         with(web.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = true
+            @Suppress("DEPRECATION") databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             loadWithOverviewMode = true
             useWideViewPort = true
             setSupportMultipleWindows(false)
-            userAgentString = "$userAgentString PlaylistScopeApp/1.0"
+            allowFileAccess = false
+            allowContentAccess = false
+            userAgentString = "$userAgentString PlaylistScopeApp/2.0"
         }
         CookieManager.getInstance().setAcceptCookie(true)
         web.addJavascriptInterface(Bridge(), "PSNative")
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
         web.setDownloadListener { url, _, disposition, mime, _ -> downloadUrl(url, URLUtil.guessFileName(url, disposition, mime)) }
+        // The bundled app registers /sw.js: let its fetches hit the bundled files too (else it is harmless).
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) {
+            ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(object : ServiceWorkerClientCompat() {
+                override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
+                    assetLoader.shouldInterceptRequest(request.url)
+            })
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 44)
 
         if (!handleIntent(intent)) start(savedInstanceState == null)
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
+    }
+
+    override fun onDestroy() {
+        Hub.sink = null
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -101,9 +145,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
-        // Came home? Move from the cloud app to the PC (checked at most once a minute).
+        // Came home? Move from the bundled app to the PC (checked at most once a minute).
         if (failed) { recover(); return }
-        if (!onPc && pcBase() != null && System.currentTimeMillis() - lastCheck > 60_000) {
+        if (!onPc && pcBase() != null && !prefs.getBoolean("forceShell", false) && System.currentTimeMillis() - lastCheck > 60_000) {
             lastCheck = System.currentTimeMillis()
             io.execute { findPc()?.let { base -> runOnUiThread { if (!onPc) loadPc(base) } } }
         }
@@ -128,20 +172,36 @@ class MainActivity : Activity() {
     private fun pcBase(): String? = prefs.getString("pc", null)
     private fun pcKey(): String = prefs.getString("key", "") ?: ""
 
-    /** PC link from the QR code or adb: http://192.168.1.5:8775/?k=KEY. Shared text: a link to open in the app. */
+    /**
+     * PC link from the QR code or adb: http://192.168.1.5:8775/?k=KEY. Shared text: a link to open in the app.
+     * Shared files (audio, video, pictures, PDF): copied into app storage and handed to the page.
+     * Debug: `am start ... --ez shell true` forces the bundled app (`--ez shell false` clears it).
+     */
     private fun handleIntent(i: Intent?): Boolean {
         if (i == null) return false
+        if (i.hasExtra("shell")) {
+            val force = i.getBooleanExtra("shell", false)
+            prefs.edit().putBoolean("forceShell", force).apply()
+            if (force) { loadShell(); return true }
+            start(true); return true
+        }
         if (i.action == Intent.ACTION_VIEW) {
             val u = i.data ?: return false
             val k = u.getQueryParameter("k")
             if (u.scheme == "http" && u.port == PORT && !k.isNullOrBlank()) {
-                prefs.edit().putString("pc", "http://${u.host}:$PORT").putString("key", k).apply()
+                prefs.edit().putString("pc", "http://${u.host}:$PORT").putString("key", k).putBoolean("forceShell", false).apply()
                 Toast.makeText(this, "Paired with your PC", Toast.LENGTH_SHORT).show()
                 loadPc("http://${u.host}:$PORT")
                 return true
             }
         }
-        if (i.action == Intent.ACTION_SEND) {
+        if (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE) {
+            val uris = sharedUris(i)
+            if (uris.isNotEmpty()) {
+                receiveFiles(uris, i.type)
+                if (!::web.isInitialized || web.url == null) start(true)
+                return true
+            }
             val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return false
             val link = Regex("https?://\\S+").find(text)?.value ?: return false
             prefs.edit().putString("shared", link).apply()
@@ -151,28 +211,66 @@ class MainActivity : Activity() {
         return false
     }
 
+    private fun sharedUris(i: Intent): List<Uri> {
+        val out = ArrayList<Uri>()
+        if (i.action == Intent.ACTION_SEND_MULTIPLE) {
+            @Suppress("DEPRECATION") i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { out.addAll(it) }
+        } else {
+            @Suppress("DEPRECATION") (i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { out.add(it) }
+        }
+        if (out.isEmpty()) i.clipData?.let { c -> for (n in 0 until c.itemCount) c.getItemAt(n).uri?.let { out.add(it) } }
+        return out
+    }
+
+    private fun receiveFiles(uris: List<Uri>, type: String?) {
+        Toast.makeText(this, if (uris.size == 1) "Receiving the file…" else "Receiving ${uris.size} files…", Toast.LENGTH_SHORT).show()
+        io.execute {
+            val files = JSONArray()
+            var err: String? = null
+            for (u in uris) {
+                try {
+                    val (f, name, mime) = Files.importUri(u, type?.takeIf { !it.endsWith("/*") })
+                    files.put(JSONObject().put("path", f.absolutePath).put("name", name).put("mime", mime).put("size", f.length()))
+                } catch (e: Exception) { err = e.message }
+            }
+            val ev = JSONObject().put("job", "share").put("type", if (files.length() > 0) "files" else "error").put("files", files)
+            if (err != null) ev.put("message", err)
+            runOnUiThread {
+                synchronized(sharedQueue) { sharedQueue.add(ev) }
+                if (pageReady) flushShared()
+            }
+        }
+    }
+
+    private fun flushShared() {
+        val list = synchronized(sharedQueue) { ArrayList(sharedQueue).also { sharedQueue.clear() } }
+        list.forEach { Hub.emitWhenReady(it) }
+    }
+
     private fun start(fresh: Boolean) {
         if (!fresh) return
-        if (pcBase() == null) { loadCloud(); return }
+        if (prefs.getBoolean("forceShell", false) || pcBase() == null) { loadShell(); return }
         web.loadDataWithBaseURL(null, waitingPage(), "text/html", "utf-8", null)
         lastCheck = System.currentTimeMillis()
         io.execute {
             val base = findPc()
-            runOnUiThread { if (base != null) loadPc(base) else loadCloud() }
+            runOnUiThread { if (base != null) loadPc(base) else loadShell() }
         }
     }
 
-    /** The page failed (PC restarting, phone asleep, no network): show the waiting
-     *  page and try again every 8 s until the PC or the cloud app answers. */
+    /** The page failed (PC restarting, phone asleep, no network): use the PC if it answers,
+     *  else the bundled app. Without a bundled app, retry every 8 s until the cloud app answers. */
     private fun recover() {
         ui.removeCallbacksAndMessages(null)
+        if (hasShell && pcBase() == null) { failed = false; loadShell(); return }
         web.loadDataWithBaseURL(null, waitingPage(), "text/html", "utf-8", null)
         io.execute {
             val base = findPc()
-            val cloud = base == null && reachable(CLOUD)
+            val cloud = base == null && !hasShell && reachable(CLOUD)
             runOnUiThread {
                 when {
                     base != null -> { failed = false; loadPc(base) }
+                    hasShell -> { failed = false; loadShell() }
                     cloud -> { failed = false; loadCloud() }
                     else -> ui.postDelayed({ if (failed) recover() }, 8000)
                 }
@@ -183,6 +281,12 @@ class MainActivity : Activity() {
     private fun loadPc(base: String) {
         onPc = true
         web.loadUrl("$base/?k=${Uri.encode(pcKey())}")
+    }
+
+    /** The web app inside the APK; the cloud app only if this APK was built without it. */
+    private fun loadShell() {
+        onPc = false
+        if (hasShell) web.loadUrl(SHELL) else web.loadUrl(CLOUD)
     }
 
     private fun loadCloud() {
@@ -237,13 +341,57 @@ class MainActivity : Activity() {
         background:#0a0807;color:#e9e1d8;font:16px system-ui,sans-serif}.r{width:46px;height:46px;border-radius:50%;
         border:4px solid #3a2f27;border-top-color:#f5b97a;animation:s 1s linear infinite;margin-bottom:18px}
         @keyframes s{to{transform:rotate(1turn)}}p{color:#9b8f84;font-size:13px}</style></head>
-        <body><div class=r></div>Looking for your PC…<p>Away from home, the cloud app opens.</p></body></html>"""
+        <body><div class=r></div>Looking for your PC…<p>Away from home, the app opens on its own (works offline).</p></body></html>"""
 
     private fun deliverShared() {
         val link = prefs.getString("shared", null) ?: return
         prefs.edit().remove("shared").apply()
-        val js = "window.dispatchEvent(new CustomEvent('ps-shared',{detail:${org.json.JSONObject.quote(link)}}))"
+        val js = "window.dispatchEvent(new CustomEvent('ps-shared',{detail:${JSONObject.quote(link)}}))"
         web.evaluateJavascript(js, null)
+    }
+
+    // ------------------------------------------------------------ bundled web app
+    /** Serves assets/shell/ at the root of https://appassets.androidplatform.net/ (SPA fallback to index.html). */
+    inner class ShellHandler : WebViewAssetLoader.PathHandler {
+        override fun handle(path: String): WebResourceResponse? {
+            val p = path.trimStart('/').substringBefore('?').ifEmpty { "index.html" }
+            if (p.contains("..")) return null
+            val stream = try { assets.open("shell/$p") } catch (_: FileNotFoundException) { null } catch (_: java.io.IOException) { null }
+            if (stream != null) return WebResourceResponse(mime(p), if (isText(p)) "utf-8" else null, stream).apply { cacheHeaders(this) }
+            // Unknown path: files 404, app routes get index.html.
+            val last = p.substringAfterLast('/')
+            if (last.contains('.')) return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, null)
+            return WebResourceResponse("text/html", "utf-8", assets.open("shell/index.html"))
+        }
+
+        private fun cacheHeaders(r: WebResourceResponse) {
+            r.responseHeaders = mapOf("Cache-Control" to "no-cache", "Access-Control-Allow-Origin" to "*")
+        }
+
+        private fun isText(p: String) = mime(p).let { it.startsWith("text/") || it.contains("json") || it.contains("javascript") || it.contains("xml") }
+
+        private fun mime(p: String): String = when (p.substringAfterLast('.', "").lowercase()) {
+            "html", "htm" -> "text/html"
+            "js", "mjs", "cjs" -> "text/javascript"
+            "css" -> "text/css"
+            "json", "map" -> "application/json"
+            "webmanifest" -> "application/manifest+json"
+            "wasm" -> "application/wasm"
+            "svg" -> "image/svg+xml"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "ico" -> "image/x-icon"
+            "woff2" -> "font/woff2"
+            "woff" -> "font/woff"
+            "ttf" -> "font/ttf"
+            "txt" -> "text/plain"
+            "zip", "whl" -> "application/zip"
+            "tar" -> "application/x-tar"
+            "data", "bin" -> "application/octet-stream"
+            else -> Files.mime(p)
+        }
     }
 
     // ------------------------------------------------------------ web view hooks
@@ -254,7 +402,7 @@ class MainActivity : Activity() {
         if(a.download&&/^(blob:|data:)/.test(a.href)){fetch(a.href).then(function(r){return r.blob()}).then(function(b){
           var fr=new FileReader();fr.onload=function(){PSNative.saveBase64(a.download,b.type||'application/octet-stream',String(fr.result).split(',')[1]||'')};fr.readAsDataURL(b)});return}
         return click.call(a)};
-      window.print=function(){PSNative.printPage(document.title||'Playlist Scope')};
+      window.print=function(){PSNative.printPage(document.title||'Fahm')};
       var open=window.open;window.open=function(u,t,f){
         if(!u||u==='about:blank'){var html='';return{document:{open:function(){},write:function(s){html+=s},close:function(){PSNative.printHtml(html)}},close:function(){},focus:function(){}}}
         try{var x=new URL(u,location.href);if(x.origin!==location.origin){PSNative.openExternal(x.href);return null}}catch(e){}
@@ -262,13 +410,24 @@ class MainActivity : Activity() {
     })();"""
 
     inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+            assetLoader.shouldInterceptRequest(request.url)
+
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            pageReady = false
+            Hub.sink = null  // events wait until the real page has loaded
             view.evaluateJavascript(patch, null)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
             view.evaluateJavascript(patch, null)
-            if (url != null && url.startsWith("http")) deliverShared()
+            if (url != null && url.startsWith("http")) {
+                pageReady = true
+                Hub.sink = { js -> web.evaluateJavascript(js, null) }
+                Hub.flushPending()
+                deliverShared()
+                flushShared()
+            }
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
@@ -283,8 +442,8 @@ class MainActivity : Activity() {
         }
 
         override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
-            // The PC went away (or the network) while the app was open: wait, then retry.
-            if (req.isForMainFrame) { failed = true; onPc = false; recover() }
+            // The PC went away (or the network) while the app was open: fall back, then retry.
+            if (req.isForMainFrame && req.url.host != SHELL_HOST) { failed = true; onPc = false; recover() }
         }
     }
 
@@ -303,6 +462,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == PICK_REQ) { onPicked(resultCode, data); return }
         if (requestCode != FILE_REQ) { @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data); return }
         val cb = fileCallback ?: return
         fileCallback = null
@@ -310,6 +470,28 @@ class MainActivity : Activity() {
         val clip = data.clipData
         val uris = if (clip != null) Array(clip.itemCount) { clip.getItemAt(it).uri } else data.data?.let { arrayOf(it) }
         cb.onReceiveValue(uris)
+    }
+
+    private fun onPicked(resultCode: Int, data: Intent?) {
+        val job = pickJob ?: return
+        pickJob = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) { Hub.emit(job, "error", mapOf("message" to "cancelled")); return }
+        Hub.emit(job, "progress", mapOf("progress" to 0))
+        io.execute {
+            try {
+                val (f, name, mime) = Files.importUri(uri)
+                Hub.emit(job, "done", mapOf("path" to f.absolutePath, "name" to name, "size" to f.length(), "mime" to mime))
+            } catch (e: Exception) { Hub.error(job, e) }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode != MIC_REQ) return
+        val job = micJob ?: return
+        micJob = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) Recorder.start(job)
+        else Hub.emit(job, "error", mapOf("message" to "microphone permission denied"))
     }
 
     // ------------------------------------------------------------ native helpers
@@ -323,10 +505,10 @@ class MainActivity : Activity() {
         try {
             val req = DownloadManager.Request(Uri.parse(url))
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Playlist Scope/$name")
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Fahm/$name")
                 .setTitle(name)
             (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-            Toast.makeText(this, "Saving to Downloads/Playlist Scope", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Saving to Downloads/Fahm", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Could not save: ${e.message}", Toast.LENGTH_LONG).show()
         }
@@ -339,16 +521,16 @@ class MainActivity : Activity() {
                 val v = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, safe)
                     put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Playlist Scope")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Fahm")
                 }
                 val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: error("no space")
                 contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
             } else {
                 @Suppress("DEPRECATION")
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Playlist Scope")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Fahm")
                 dir.mkdirs(); File(dir, safe).writeBytes(bytes)
             }
-            runOnUiThread { Toast.makeText(this, "Saved to Downloads/Playlist Scope/$safe", Toast.LENGTH_LONG).show() }
+            runOnUiThread { Toast.makeText(this, "Saved to Downloads/Fahm/$safe", Toast.LENGTH_LONG).show() }
         } catch (e: Exception) {
             runOnUiThread { Toast.makeText(this, "Could not save: ${e.message}", Toast.LENGTH_LONG).show() }
         }
@@ -359,6 +541,22 @@ class MainActivity : Activity() {
         pm.print(title, view.createPrintDocumentAdapter(title), PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build())
     }
 
+    /** Lays html out in a hidden view, then opens Android's print screen ("Save as PDF" is there). */
+    private fun printHtmlAs(html: String, title: String?) {
+        val v = WebView(this)
+        v.settings.javaScriptEnabled = false
+        v.visibility = View.GONE
+        v.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                val t = title?.takeIf { it.isNotBlank() }
+                    ?: Regex("<h1>(.*?)</h1>").find(html)?.groupValues?.get(1)?.take(60) ?: "Fahm"
+                print(view, t)
+            }
+        }
+        printView = v
+        v.loadDataWithBaseURL(web.url, html, "text/html", "utf-8", null)
+    }
+
     inner class Bridge {
         @JavascriptInterface fun saveBase64(name: String, mime: String, b64: String) =
             io.execute { saveBytes(name, mime, Base64.decode(b64, Base64.DEFAULT)) }
@@ -366,19 +564,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun printPage(title: String) = runOnUiThread { print(web, title) }
 
         /** The تفريغ document: lay it out in a hidden view, then open Android's print screen (Save as PDF is there). */
-        @JavascriptInterface fun printHtml(html: String) = runOnUiThread {
-            val v = WebView(this@MainActivity)
-            v.settings.javaScriptEnabled = false
-            v.visibility = View.GONE
-            v.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String?) {
-                    val t = Regex("<h1>(.*?)</h1>").find(html)?.groupValues?.get(1)?.take(60) ?: "Playlist Scope"
-                    print(view, t)
-                }
-            }
-            printView = v
-            v.loadDataWithBaseURL(web.url, html, "text/html", "utf-8", null)
-        }
+        @JavascriptInterface fun printHtml(html: String) = runOnUiThread { printHtmlAs(html, null) }
+
+        @JavascriptInterface fun printToPdf(html: String, name: String) = runOnUiThread { printHtmlAs(html, name) }
 
         @JavascriptInterface fun openExternal(url: String) = runOnUiThread { this@MainActivity.openExternal(url) }
 
@@ -386,9 +574,48 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun onPc(): Boolean = onPc
 
-        /** Forget the PC (the app then opens the cloud app until the PC's QR code is scanned again). */
+        /** Forget the PC (the app then opens the bundled app until the PC's QR code is scanned again). */
         @JavascriptInterface fun unpair() = runOnUiThread {
-            prefs.edit().remove("pc").remove("key").apply(); loadCloud()
+            prefs.edit().remove("pc").remove("key").apply(); loadShell()
         }
+
+        // ---------------------------------------------------------------- contract v2
+        @JavascriptInterface fun bridgeVersion(): Int = 2
+
+        @JavascriptInterface fun models(): String = Models.list()
+        @JavascriptInterface fun downloadModel(id: String) = Models.download(id)
+        @JavascriptInterface fun cancelDownload(id: String) { Hub.cancel("dl:$id") }
+        @JavascriptInterface fun deleteModel(id: String) = Models.delete(id)
+        @JavascriptInterface fun freeSpaceMb(): Int = Models.freeSpaceMb()
+
+        @JavascriptInterface fun llm(job: String, system: String, prompt: String, maxTokens: Int) = Llm.run(job, system, prompt, maxTokens)
+        @JavascriptInterface fun ocr(job: String, base64Image: String, lang: String) = Ocr.run(job, base64Image, lang)
+        @JavascriptInterface fun stt(job: String, path: String, lang: String) = Stt.run(job, path, lang, null)
+        /** Same as stt, with a chosen model ("stt-whisper-small" | "stt-whisper-base"). */
+        @JavascriptInterface fun sttWithModel(job: String, path: String, lang: String, modelId: String) = Stt.run(job, path, lang, modelId)
+        @JavascriptInterface fun cancelJob(job: String) { Hub.cancel(job) }
+
+        @JavascriptInterface fun fileOpen(name: String): String = Files.fileOpen(name)
+        @JavascriptInterface fun fileAppend(handle: String, base64Chunk: String): Boolean = Files.fileAppend(handle, base64Chunk)
+        @JavascriptInterface fun fileClose(handle: String): String = Files.fileClose(handle)
+        @JavascriptInterface fun readFileBase64(path: String, offset: Double, length: Int): String = Files.readBase64(path, offset.toLong(), length)
+        @JavascriptInterface fun fileInfo(path: String): String = Files.info(path)
+        @JavascriptInterface fun deleteFile(path: String): Boolean = Files.delete(path)
+
+        @JavascriptInterface fun pickMedia(job: String) = runOnUiThread {
+            pickJob?.let { Hub.emit(it, "error", mapOf("message" to "cancelled")) }
+            pickJob = job
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+            try { @Suppress("DEPRECATION") startActivityForResult(i, PICK_REQ) }
+            catch (e: Exception) { pickJob = null; Hub.error(job, e) }
+        }
+
+        @JavascriptInterface fun recordStart(job: String) = runOnUiThread {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) Recorder.start(job)
+            else { micJob = job; requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQ) }
+        }
+
+        @JavascriptInterface fun recordStop(job: String) = runOnUiThread { Recorder.stop(job) }
     }
 }

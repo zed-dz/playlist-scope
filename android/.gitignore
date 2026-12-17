@@ -1,0 +1,6 @@
+# sherpa-onnx AAR (~58 MB) is fetched by build.sh, not committed
+app/libs/*.aar
+build/
+app/build/
+.gradle/
+local.properties

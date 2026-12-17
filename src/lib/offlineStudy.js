@@ -103,8 +103,8 @@ export async function makeOfflineNotes(tr, meta = {}, onStage = () => {}) {
   const { system, prompt, ar } = await promptFor(lines, meta.title || '', true);
   // The phone model reads about 32k tokens. Arabic is ~3 characters a token.
   if (prompt.length > 80_000) throw new Error('This lesson is too long for the phone AI. Connect to the internet for full notes, or split it.');
-  onStage('The phone AI is writing the notes…');
-  const text = await native.llm(system, prompt, 2500, (p) => onStage(`The phone AI is writing the notes… ${p.tokens || 0} words`));
+  onStage('The phone AI is reading the lesson. On a phone this can take 20–60 minutes. You can leave the app; it keeps working.');
+  const text = await native.llm(system, prompt, 2500, (p) => onStage(`The phone AI is writing the notes… ${p.tokens || 0} words so far. You can leave the app.`));
   const py = await loadPython();
   const study = py.globals.get('study');
   const ai = study.parse_ai(text, 'phone', ar);

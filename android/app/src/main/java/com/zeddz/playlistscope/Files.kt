@@ -1,0 +1,102 @@
+package com.zeddz.playlistscope
+
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
+import android.webkit.MimeTypeMap
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Media files in app storage (filesDir/media). The bridge only reads, writes and deletes
+ * inside the app's own folders, whatever path a page passes.
+ */
+object Files {
+    private val open = ConcurrentHashMap<String, Pair<File, FileOutputStream>>()
+
+    fun mediaDir() = File(Hub.app.filesDir, "media").apply { mkdirs() }
+
+    fun safeName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().ifBlank { "file" }.take(120)
+
+    /** A new file in the media folder; never overwrites (adds -1, -2… before the extension). */
+    fun newFile(name: String): File {
+        val safe = safeName(name)
+        var f = File(mediaDir(), safe)
+        var n = 1
+        val base = safe.substringBeforeLast('.', safe)
+        val ext = if (safe.contains('.')) "." + safe.substringAfterLast('.') else ""
+        while (f.exists()) f = File(mediaDir(), "$base-${n++}$ext")
+        return f
+    }
+
+    private fun roots(): List<File> = listOfNotNull(Hub.app.filesDir, Hub.app.cacheDir, Hub.app.getExternalFilesDir(null))
+        .map { it.canonicalFile }
+
+    /** The file if it exists inside app storage (models excluded), else null. */
+    fun checked(path: String): File? {
+        val f = try { File(path).canonicalFile } catch (_: Exception) { return null }
+        val inside = roots().any { r -> f.path.startsWith(r.path + File.separator) }
+        if (!inside || f.path.contains("${File.separator}models${File.separator}")) return null
+        return f.takeIf { it.isFile }
+    }
+
+    fun fileOpen(name: String): String {
+        val f = newFile(name)
+        val h = UUID.randomUUID().toString()
+        open[h] = f to FileOutputStream(f)
+        return h
+    }
+
+    fun fileAppend(handle: String, b64: String): Boolean {
+        val (_, out) = open[handle] ?: return false
+        out.write(Base64.decode(b64, Base64.DEFAULT))
+        return true
+    }
+
+    fun fileClose(handle: String): String {
+        val (f, out) = open.remove(handle) ?: return ""
+        out.flush(); out.fd.sync(); out.close()
+        return f.absolutePath
+    }
+
+    fun readBase64(path: String, offset: Long, length: Int): String {
+        val f = checked(path) ?: return ""
+        if (offset >= f.length()) return ""
+        val n = minOf(length.toLong().coerceIn(1, 8L * 1024 * 1024), f.length() - offset).toInt()
+        val buf = ByteArray(n)
+        RandomAccessFile(f, "r").use { it.seek(offset); it.readFully(buf) }
+        return Base64.encodeToString(buf, Base64.NO_WRAP)
+    }
+
+    fun mime(name: String): String =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+
+    fun info(path: String): String {
+        val f = checked(path) ?: return "{}"
+        return JSONObject().put("size", f.length()).put("name", f.name).put("mime", mime(f.name)).put("path", f.absolutePath).toString()
+    }
+
+    fun delete(path: String): Boolean = checked(path)?.delete() ?: false
+
+    /** Copies a content:// file (picker, share sheet) into the media folder. Returns (file, display name, mime). */
+    fun importUri(uri: Uri, fallbackMime: String? = null): Triple<File, String, String> {
+        val cr = Hub.app.contentResolver
+        var name: String? = null
+        try {
+            cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) name = c.getString(0)
+            }
+        } catch (_: Exception) {}
+        val mime = cr.getType(uri) ?: fallbackMime ?: "application/octet-stream"
+        val display = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "shared"
+        val withExt = if (display.contains('.')) display
+            else display + (MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.let { ".$it" } ?: "")
+        val f = newFile(withExt)
+        (cr.openInputStream(uri) ?: error("cannot open $uri")).use { ins -> f.outputStream().use { ins.copyTo(it, 256 * 1024) } }
+        return Triple(f, withExt, mime)
+    }
+}
