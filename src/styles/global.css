@@ -1203,3 +1203,34 @@
 .tdbt.q { text-decoration-color: var(--success); }
 .talts { color: #e07ba0; font-size: .8em; white-space: nowrap; }
 .talts.q { color: var(--success); }
+
+/* Fix a marked word (transcript window) */
+.tdbt[role=button] { cursor: pointer; }
+.tdbt[role=button]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.fixs { position: fixed; inset: 0; z-index: 10000; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; }
+.fixs-in { width: 100%; max-width: 520px; background: var(--bg-1, #1a1714); border: 1px solid var(--border, #333); border-bottom: 0;
+  border-radius: 16px 16px 0 0; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); }
+.fixs-h { font-size: 15px; font-weight: 600; margin: 0 0 12px; color: var(--text-0); }
+.fixs-o { display: flex; flex-direction: column; gap: 8px; }
+.fixs-o button, .fixs-x { min-height: 48px; border-radius: 12px; border: 1px solid var(--border, #333); background: var(--bg-2, #221e1a);
+  color: var(--text-0); padding: 8px 14px; cursor: pointer; }
+.fixs-a { font: 500 20px/1.4 "Amiri", "Noto Naskh Arabic", serif; border-color: #e07ba0 !important; }
+.fixs-k, .fixs-n { font-size: 14px; color: var(--text-2) !important; }
+.fixs-x { width: 100%; margin-top: 10px; background: transparent !important; color: var(--text-2); font-size: 14px; }
+.fixs-m { min-height: 1em; margin: 8px 0 0; font-size: 13px; color: #e07ba0; }
+.fixs-o button:focus-visible, .fixs-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fixs-o button:disabled { opacity: .6; }
+
+/* Your word checks (Study tab) */
+.wck { display: grid; gap: 10px; padding-top: 6px; }
+.wck-big { margin: 0; font-size: 14px; color: var(--text-1); line-height: 1.6; }
+.wck-kinds { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wck-kinds li { display: grid; gap: 4px; font-size: 13px; color: var(--text-1); }
+.wck-bar { display: block; height: 6px; border-radius: 3px; background: var(--bg-3, #2a2520); overflow: hidden; }
+.wck-bar i { display: block; height: 100%; background: #e07ba0; }
+.wck-kinds small { color: var(--text-2); }
+.wck-recent { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.wck-recent li { font: 500 16px/1.5 "Amiri", "Noto Naskh Arabic", serif; background: var(--bg-2, #221e1a); border: 1px solid var(--border, #333);
+  border-radius: 8px; padding: 2px 10px; color: var(--text-0); }
+.wck-recent small { font: 12px/1 system-ui, sans-serif; color: var(--text-2); }
+.fixs-y { font: 13px/1 system-ui, sans-serif; color: var(--text-2); }

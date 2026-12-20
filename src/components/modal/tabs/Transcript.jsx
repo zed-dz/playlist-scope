@@ -4,7 +4,7 @@ import { LANG_LABELS, langKey, isRTL } from '../../../lib/i18n.js';
 import { highlightMatches } from '../../../lib/markdown.jsx';
 import { activeIndex, download, fmtTime, parseTime, SOURCE_LABELS, timestampedText, toSRT, toVTT, transcriptText } from '../../../lib/transcript.js';
 import {
-  useEngine, startTranscription, transcribeJob, listTranscriptions, cancelTranscription, pauseTranscription, transcriptFor, polishLines, translateLines,
+  useEngine, startTranscription, transcribeJob, listTranscriptions, fixWord, cancelTranscription, pauseTranscription, transcriptFor, polishLines, translateLines,
 } from '../../../lib/engine.js';
 import { callClaude, parseJsonLoose } from '../../../lib/api.js';
 import { fetchFree, fetchViaSupadata, captionLang, setCaptionLang } from '../../../lib/ingest.js';
@@ -44,6 +44,7 @@ export default function TranscriptTab({
   const [defLang, setDefLang] = useState(captionLang());
   const [notes, setNotes] = useState({});
   const [editing, setEditing] = useState(null);  // note key being edited
+  const [fixing, setFixing] = useState(null);    // {seg, d, saving, error}: a marked word being fixed
   const [draft, setDraft] = useState('');
   const [shareUrl, setShareUrl] = useState('');
   const listRef = useRef(null);
@@ -341,8 +342,39 @@ ${timestampedText(base, 10, 90000)}`,
     );
   }
 
+  const pickWord = async (pick) => {
+    const f = fixing;
+    if (!f) return;
+    setFixing({ ...f, saving: true, error: '' });
+    const line = segments.slice(0, f.seg + 1).filter(x => String(x.text || '').trim()).length;
+    try {
+      await fixWord(video.id, { line, i: f.d.i, heard: f.d.w, pick });
+      const t = await transcriptFor(video.id);
+      if (t?.segments) onUpdate({ lang: t.lang, text: t.text, segments: t.segments, source: transcriptObj?.source || 'whisper', model: t.model, translations: {} });
+      setFixing(null);
+      toast.push(pick === f.d.w ? 'Kept. Fahm will remember.' : 'Fixed. Fahm will remember.', { type: 'success' });
+    } catch (e) {
+      setFixing({ ...f, saving: false, error: e.message || 'Not saved. Check the PC is on.' });
+    }
+  };
+
   return (
     <div className="animate-in">
+      {fixing && (
+        <div className="fixs" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setFixing(null); }}>
+          <div className="fixs-in" role="dialog" aria-modal="true" aria-labelledby="fixs-h">
+            <p id="fixs-h" className="fixs-h"><bdi dir="ltr">Which word did you hear?</bdi> · <bdi dir="rtl" lang="ar">أيّ كلمة سمعتَ؟</bdi></p>
+            <div className="fixs-o">
+              {(fixing.d.alts || []).map(a => a === '(—)'
+                ? <button key={a} type="button" className="fixs-n" disabled={fixing.saving} onClick={() => pickWord(a)}><bdi dir="ltr">No word here</bdi> · <bdi dir="rtl" lang="ar">لا كلمة هنا</bdi></button>
+                : <button key={a} type="button" className="fixs-a" dir="rtl" disabled={fixing.saving} onClick={() => pickWord(a)}>{a}{a === fixing.d.you ? <small className="fixs-y"> · اخترتَها من قبل</small> : null}</button>)}
+              <button type="button" className="fixs-k" disabled={fixing.saving} onClick={() => pickWord(fixing.d.w)}><bdi dir="ltr">Keep</bdi> · <bdi dir="rtl" lang="ar">أبقِ «{fixing.d.w}»</bdi></button>
+            </div>
+            <p className="fixs-m" aria-live="polite">{fixing.saving ? 'Saving…' : fixing.error}</p>
+            <button type="button" className="fixs-x" onClick={() => setFixing(null)}><bdi dir="ltr">Close</bdi> · <bdi dir="rtl" lang="ar">إغلاق</bdi></button>
+          </div>
+        </div>
+      )}
       {/* Source + Whisper bar */}
       <div className="card p-4 mb-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="text-xs flex items-center gap-2 flex-wrap" style={{ color: 'var(--text-2)' }}>
@@ -560,7 +592,7 @@ ${timestampedText(base, 10, 90000)}`,
                     <div className={`tline ${i === active ? 'tline-active' : ''}`} onClick={() => onSeek(s.start)}>
                       <button className="tline-time num" onClick={(e) => { e.stopPropagation(); onSeek(s.start); }}>{fmtTime(s.start)}</button>
                       <span className="tline-body">
-                        <span className="tline-text" dir={showBoth ? 'auto' : undefined}>{query ? highlightMatches(s.text, query.trim()) : (s.doubt?.length && (showBoth || view === 'original') ? markDoubts(s.text, s.doubt) : s.text)}</span>
+                        <span className="tline-text" dir={showBoth ? 'auto' : undefined}>{query ? highlightMatches(s.text, query.trim()) : (s.doubt?.length && (showBoth || view === 'original') ? markDoubts(s.text, s.doubt, engine.online ? (d) => setFixing({ seg: i, d }) : null) : s.text)}</span>
                         {second && <span className="tline-sub" dir="auto">{query ? highlightMatches(second[i]?.text || '', query.trim()) : second[i]?.text}</span>}
                       </span>
                       <button className={`tline-note-btn ${notes[k] ? 'has' : ''}`} aria-label="Add a note to this line" title="Note"
@@ -604,7 +636,7 @@ ${timestampedText(base, 10, 90000)}`,
 
 // A word the speech models were not sure about: wavy underline, the other possible words in «».
 // Green = the exact word from the mushaf (the line recites an ayah).
-function markDoubts(text, doubt) {
+function markDoubts(text, doubt, onPick) {
   const toks = text.split(' ');
   const at = new Map(doubt.map(d => [d.i, d]));
   return toks.map((t, i) => {
@@ -612,7 +644,10 @@ function markDoubts(text, doubt) {
     const sp = i ? ' ' : '';
     if (!d) return sp + t;
     const q = (d.why || []).includes('mushaf');
-    return <span key={i}>{sp}<span className={`tdbt${q ? ' q' : ''}`} title={q ? `Mushaf ${d.ref || ''}` : 'Unsure word'}>{t}</span>
+    const tip = (q ? `Mushaf ${d.ref || ''}` : 'Unsure word') + (d.you ? ` · you chose «${d.you}» before` : '') + (onPick ? ' · tap to fix' : '');
+    const act = onPick ? { role: 'button', tabIndex: 0, onClick: (e) => { e.stopPropagation(); onPick(d); },
+      onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onPick(d); } } } : {};
+    return <span key={i}>{sp}<span className={`tdbt${q ? ' q' : ''}`} title={tip} {...act}>{t}</span>
       {d.alts?.length ? <small className={`talts${q ? ' q' : ''}`}> «{d.alts.join(' / ')}»</small> : null}</span>;
   });
 }

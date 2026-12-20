@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 import { friendly } from '../Toast.jsx';
-import { useEngine, studyApi, uploadForTranscription } from '../../lib/engine.js';
+import { useEngine, studyApi, uploadForTranscription, fixStats } from '../../lib/engine.js';
 import PhoneStudy from '../PhoneStudy.jsx';
 
 // Study: one place to learn from anything. Paste a link (YouTube, Telegram,
@@ -237,6 +237,7 @@ export default function StudyTab({ toast, onGoTab }) {
       </ul>
       <TeachFinder toast={toast} sig={(items || []).filter(i => i.status === 'done').length} />
     </>}
+    <WordChecks />
     <Folders toast={toast} />
     {items && items.length === 0 && !activeJobs.length && <p className="tgx-hint">Nothing yet. Paste a link above, or add a book or pictures. Your notes will be listed here.</p>}
   </section>;
@@ -378,6 +379,35 @@ function TeachFinder({ toast, sig }) {
         </span>
       </li>)}</ul>}
     {res && res.total > res.hits.length && <p className="tgx-hint">Showing {res.hits.length} of {res.total}. Search to narrow it down.</p>}
+  </details>;
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const KIND_LABEL = { models: 'Two speech models heard it differently', low: 'The speech model was unsure', mushaf: 'Recited Quran, checked against the mushaf' };
+
+// Your word checks: every marked word you tapped and fixed (or kept) on a study page. It shows how often
+// a mark was a real mistake, per kind of mark, and what Fahm learned from you.
+function WordChecks() {
+  const [s, setS] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { if (open) fixStats().then(setS).catch(() => setS({ checked: 0 })); }, [open]);
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
+  return <details className="stx-find" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary><Icon name="check" size={15} /> <b>Your word checks</b><small>How often a marked word was really wrong, and what Fahm learned from you</small></summary>
+    {!s ? <p className="tgx-hint">Looking…</p> : !s.checked
+      ? <p className="tgx-hint">Nothing yet. On a study page, tap a word with a wavy line and pick the word you heard. Each pick is counted here, and Fahm uses it on the next lessons.</p>
+      : <div className="wck">
+          <p className="wck-big"><b className="num">{s.checked}</b> word{s.checked === 1 ? '' : 's'} checked · <b className="num">{s.wrong}</b> {s.wrong === 1 ? 'was' : 'were'} really wrong ({pct(s.wrong, s.checked)}%) · <b className="num">{s.right}</b> {s.right === 1 ? 'was' : 'were'} right</p>
+          <ul className="wck-kinds">{Object.entries(s.kinds || {}).map(([k, v]) => <li key={k}>
+            <span>{KIND_LABEL[k] || k}</span>
+            <span className="wck-bar" aria-hidden="true"><i style={{ width: `${pct(v.wrong, v.checked)}%` }} /></span>
+            <small className="num">{v.wrong} of {v.checked} really wrong ({pct(v.wrong, v.checked)}%)</small>
+          </li>)}</ul>
+          <p className="tgx-hint">Fahm learned: {plural(s.learned?.first || 0, 'word now shows', 'words now show')} your pick first · {plural(s.learned?.clear || 0, 'word you kept twice is', 'words you kept twice are')} no longer marked (recited Quran is always checked).</p>
+          {!!s.recent?.length && <ul className="wck-recent">{s.recent.map((r, i) => <li key={i} dir="rtl">
+            {r.kept ? <span>«{r.heard}» <small>kept</small></span> : <span><s>{r.heard}</s> ← «{r.pick}»</span>}
+          </li>)}</ul>}
+        </div>}
   </details>;
 }
 

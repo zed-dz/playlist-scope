@@ -9,6 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -72,6 +76,20 @@ class MainActivity : Activity() {
     private var onPc = false
     private var lastCheck = 0L
     private var failed = false
+    private var resumed = false
+    private var pcTries = 0
+    private var netCb: ConnectivityManager.NetworkCallback? = null
+    /** On the bundled app while the PC may be back: look again after 0, 3, 8, 15 and 30 s, then every 30 s
+     *  while the app is open (the phone's Wi-Fi needs a few seconds after the screen wakes). */
+    private val pcRetry = object : Runnable {
+        override fun run() {
+            if (!resumed || onPc || failed) return
+            tryReturnToPc(full = pcTries == 0)
+            val wait = longArrayOf(3_000, 5_000, 7_000, 15_000).getOrElse(pcTries) { 30_000 }
+            pcTries++
+            ui.postDelayed(this, wait)
+        }
+    }
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private var printView: WebView? = null
     private val prefs by lazy { getSharedPreferences("ps", Context.MODE_PRIVATE) }
@@ -134,6 +152,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        netCb?.let { try { (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } catch (_: Exception) {} }
         Hub.sink = null
         super.onDestroy()
     }
@@ -151,15 +170,18 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
-        // Came home? Move from the bundled app to the PC (checked at most once a minute).
+        resumed = true
+        watchNetwork()
         if (failed) { recover(); return }
-        if (!onPc && pcBase() != null && !prefs.getBoolean("forceShell", false) && System.currentTimeMillis() - lastCheck > 60_000) {
-            lastCheck = System.currentTimeMillis()
-            io.execute { findPc()?.let { base -> runOnUiThread { if (!onPc) loadPc(base) } } }
-        }
+        // Came home, or the screen woke up? Move from the bundled app back to the PC by itself.
+        pcTries = 0
+        ui.removeCallbacks(pcRetry)
+        ui.post(pcRetry)
     }
 
     override fun onPause() {
+        resumed = false
+        ui.removeCallbacks(pcRetry)
         web.onPause()
         super.onPause()
     }
@@ -271,7 +293,12 @@ class MainActivity : Activity() {
         if (hasShell && pcBase() == null) { failed = false; loadShell(); return }
         web.loadDataWithBaseURL(null, waitingPage(), "text/html", "utf-8", null)
         io.execute {
-            val base = findPc()
+            var base = findPc()
+            // just woke up: Wi-Fi may need a few seconds; give the PC 6 s before the bundled app
+            val saved = pcBase()
+            if (base == null && saved != null) {
+                for (t in 1..3) { Thread.sleep(2000); if (alive(saved, 1500)) { base = saved; break } }
+            }
             val cloud = base == null && !hasShell && reachable(CLOUD)
             runOnUiThread {
                 when {
@@ -284,6 +311,38 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Switch to the PC if it answers, but never in the middle of work on the phone
+     *  (a phone job or a recording): then try again later. */
+    private fun tryReturnToPc(full: Boolean) {
+        if (onPc || failed || pcBase() == null || prefs.getBoolean("forceShell", false)) return
+        io.execute {
+            val saved = pcBase()
+            val base = if (full) findPc() else saved?.takeIf { alive(it, 1500) }
+            if (base == null) return@execute
+            runOnUiThread {
+                if (onPc || !resumed) return@runOnUiThread
+                web.evaluateJavascript("(window.psBusy && window.psBusy()) ? 1 : 0") { v ->
+                    if (v?.trim('"') != "1" && !onPc) { ui.removeCallbacks(pcRetry); loadPc(base) }
+                }
+            }
+        }
+    }
+
+    /** Wi-Fi came back (screen woke, phone came home): look for the PC at once. */
+    private fun watchNetwork() {
+        if (netCb != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                ui.postDelayed({ if (resumed && !onPc && !failed) tryReturnToPc(full = false) }, 1500)
+            }
+        }
+        try {
+            cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), cb)
+            netCb = cb
+        } catch (_: Exception) {}
+    }
+
     private fun loadPc(base: String) {
         onPc = true
         web.loadUrl("$base/?k=${Uri.encode(pcKey())}")
@@ -292,6 +351,7 @@ class MainActivity : Activity() {
     /** The web app inside the APK; the cloud app only if this APK was built without it. */
     private fun loadShell() {
         onPc = false
+        if (resumed && hasShell && pcBase() != null) { pcTries = 0; ui.removeCallbacks(pcRetry); ui.postDelayed(pcRetry, 3000) }
         if (hasShell) web.loadUrl(SHELL) else web.loadUrl(CLOUD)
     }
 

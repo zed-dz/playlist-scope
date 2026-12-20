@@ -147,9 +147,12 @@ def _marked(text: str, dl: list[dict] | None, en: bool, n: int = 0) -> str:
         cls = "dbt q" if "mushaf" in why else "dbt"
         tip = ("Unsure word" if en else "كلمة غير مؤكَّدة") + (
             (" · mushaf " if en else " · المصحف ") + d["ref"] if d.get("ref") else "")
+        if d.get("you"):
+            tip += (f" · you chose «{d['you']}» before" if en else f" · اخترتَ «{d['you']}» من قبل")
         alts = d.get("alts") or []
         alt = (f'<small class="alts">«{" / ".join(E(a) for a in alts)}»</small>' if alts else "")
-        data = f' data-l="{n}" data-i="{i}" data-a="{E("|".join(alts))}"' if n else ""
+        data = (f' data-l="{n}" data-i="{i}" data-a="{E("|".join(alts))}"'
+                + (f' data-y="{E(d["you"])}"' if d.get("you") else "")) if n else ""
         out.append(f'<span class="{cls}" title="{E(tip)}" role="button" tabindex="0"{data}>{E(t)}</span>{alt}')
     return " ".join(out)
 
@@ -227,9 +230,9 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
     if not has_rev:
         nav = [x for x in nav if x[0] != "rev"]
 
-    fx_keep, fx_none, fx_fail = (json.dumps(x, ensure_ascii=False) for x in (
-        ("Keep «%s»", "No word here", "Not saved. Check the PC is on.") if en else
-        ("أبقِ «%s»", "لا كلمة هنا", "لم يُحفظ. تأكّد أن الحاسوب يعمل.")))
+    fx_keep, fx_none, fx_fail, fx_before = (json.dumps(x, ensure_ascii=False) for x in (
+        ("Keep «%s»", "No word here", "Not saved. Check the PC is on.", "your pick before") if en else
+        ("أبقِ «%s»", "لا كلمة هنا", "لم يُحفظ. تأكّد أن الحاسوب يعمل.", "اخترتَها من قبل")))
     return f"""<!doctype html><html lang="{ui}" dir="{"ltr" if en else "rtl"}" class="{"en" if en else "ar"}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1C2421">
@@ -285,12 +288,12 @@ if(b.tagName==='SPAN'&&String(getSelection()).length)return;au.currentTime=+b.da
 <script>
 (function(){{var p=location.pathname,k='/api/study/';if(p.indexOf(k)!==0||p.slice(-5)!=='.html'||location.protocol==='file:')return;
 var vid=p.slice(k.length,-5),tok=new URLSearchParams(location.search).get('token')||'',fx=document.getElementById('fx'),o=document.getElementById('fx-o'),
-msg=document.getElementById('fx-m'),cur=null,KEEP={fx_keep},NONE={fx_none},FAIL={fx_fail};
+msg=document.getElementById('fx-m'),cur=null,KEEP={fx_keep},NONE={fx_none},FAIL={fx_fail},BEFORE={fx_before};
 function close(){{fx.hidden=true;if(cur)cur.focus();cur=null;}}
 function btn(label,pick,cls){{var b=document.createElement('button');b.type='button';b.className=cls||'';b.textContent=label;
 b.onclick=function(){{save(pick);}};o.appendChild(b);}}
 function open(el){{cur=el;o.textContent='';msg.textContent='';var w=el.textContent;
-(el.dataset.a||'').split('|').filter(Boolean).forEach(function(a){{a==='(—)'?btn(NONE,a,'fx-n'):btn(a,a,'fx-a');}});
+(el.dataset.a||'').split('|').filter(Boolean).forEach(function(a){{a==='(—)'?btn(NONE,a,'fx-n'):btn(a===el.dataset.y?a+' · '+BEFORE:a,a,'fx-a');}});
 btn(KEEP.replace('%s',w),w,'fx-k');fx.hidden=false;var f=o.querySelector('button');if(f)f.focus();}}
 function save(pick){{var el=cur;if(!el)return;msg.textContent='…';
 fetch('/api/transcript/'+vid+'/fix'+(tok?'?token='+encodeURIComponent(tok):''),{{method:'POST',

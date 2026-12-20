@@ -93,3 +93,27 @@ def test_apply_fix_keep_and_delete_and_stale():
     assert seg["text"] == "هذا الحق" and "doubt" not in seg
     seg2 = {"text": "الحق", "doubt": [{"i": 0, "w": "الحق", "alts": [], "why": ["low"]}]}
     assert doubts.apply_fix(seg2, 0, "الحق", "الحق") and seg2["text"] == "الحق" and "doubt" not in seg2
+
+
+def test_history_and_learn(tmp_path):
+    import json
+    f = tmp_path / "_fixes.jsonl"
+    rows = [{"heard": "فوسا", "pick": "فوزا", "kept": False},
+            {"heard": "عظيمة", "pick": "عظيمة", "kept": True},
+            {"heard": "عظيمة", "pick": "عظيمة", "kept": True},
+            {"heard": "الحق", "pick": "الحق", "kept": True},
+            {"heard": "الحق", "pick": "الحق", "kept": True}]
+    f.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\nbad line\n", encoding="utf-8")
+    h = doubts.history(f)
+    assert h[doubts.norm("فوسا")]["picks"]["فوزا"] == 1 and h[doubts.norm("عظيمة")]["kept"] == 2
+    segs = [{"text": "فاز فوسا عظيمة والحق", "doubt": [
+        {"i": 1, "w": "فوسا", "alts": ["فوسى"], "why": ["models"]},
+        {"i": 2, "w": "عظيمة", "alts": ["عظيما"], "why": ["models"]},
+        {"i": 3, "w": "والحق", "alts": [], "why": ["low"]}]},
+        {"text": "الحق", "doubt": [{"i": 0, "w": "الحق", "alts": ["الخلق"], "why": ["mushaf"], "ref": "1:1"}]}]
+    r = doubts.learn(segs, h)
+    assert r == {"first": 1, "dropped": 1}
+    d0 = segs[0]["doubt"]
+    assert d0[0]["alts"][0] == "فوزا" and d0[0]["you"] == "فوزا" and "you" in d0[0]["why"]
+    assert [d["w"] for d in d0] == ["فوسا", "والحق"]  # «عظيمة» kept twice: mark gone; «والحق» is another word
+    assert segs[1]["doubt"][0]["w"] == "الحق"  # mushaf marks are never dropped

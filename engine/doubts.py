@@ -197,8 +197,74 @@ def from_mushaf(segs: list[dict]) -> int:
     return n
 
 
-def finish(segs: list[dict]) -> int:
-    """Drop the internal word lists; return how many words are marked."""
+def history(path=None) -> dict:
+    """What you picked before, from transcripts/_fixes.jsonl: plain word -> how often you kept it,
+    and which words you chose instead."""
+    import collections
+    import json
+    if path is None:
+        from config import TRANSCRIPT_CACHE
+        path = TRANSCRIPT_CACHE / "_fixes.jsonl"
+    out: dict[str, dict] = {}
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        return out
+    for ln in lines:
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        k = norm(r.get("heard", ""))
+        if not k:
+            continue
+        h = out.setdefault(k, {"kept": 0, "picks": collections.Counter()})
+        if r.get("kept"):
+            h["kept"] += 1
+        else:
+            h["picks"][r.get("pick", "")] += 1
+    return out
+
+
+def learn(segs: list[dict], hist: dict) -> dict:
+    """Use your earlier picks on a new transcript.
+    - You chose another word for this word before: that word comes first, marked "you".
+    - You kept this exact word twice or more, never changed it, and the mark is not from the mushaf:
+      the mark goes (you said twice that the speech model heard it right).
+    Marks from the mushaf are never removed. Returns {"first": n, "dropped": n}."""
+    first = dropped = 0
+    for s in segs:
+        dl = s.get("doubt")
+        if not dl:
+            continue
+        keep = []
+        for d in dl:
+            h = hist.get(norm(d.get("w", "")))
+            if h:
+                other = [(p, c) for p, c in h["picks"].most_common() if norm(p) != norm(d["w"])]
+                if other:
+                    p = other[0][0]
+                    d["alts"] = ([p] + [a for a in d["alts"] if norm(a) != norm(p)])[:3]
+                    d["you"] = p
+                    if "you" not in d["why"]:
+                        d["why"].append("you")
+                    first += 1
+                elif h["kept"] >= 2 and "mushaf" not in d["why"]:
+                    dropped += 1
+                    continue
+            keep.append(d)
+        if keep:
+            s["doubt"] = keep
+        else:
+            del s["doubt"]
+    return {"first": first, "dropped": dropped}
+
+
+def finish(segs: list[dict], hist: dict | None = None) -> int:
+    """Drop the internal word lists; return how many words are marked.
+    With `hist` (from history()), your earlier picks are used first (see learn)."""
+    if hist:
+        learn(segs, hist)
     total = 0
     for s in segs:
         s.pop("_w", None)

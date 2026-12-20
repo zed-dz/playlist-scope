@@ -181,6 +181,9 @@ export const cancelTranscription = (id) => eFetch(`/api/transcribe/${id}/cancel`
 export const transcriptFor = (videoId) => eFetch(`/api/transcript/${encodeURIComponent(videoId)}`);
 export const pauseTranscription = (id, resume = false) => eFetch(`/api/transcribe/${id}/${resume ? 'resume' : 'pause'}`, { method: 'POST' });
 export const listTranscriptions = () => eFetch('/api/transcribe');
+// Pick the right word for a marked word (line = n-th non-empty line, i = word in the line).
+export const fixWord = (videoId, body) => eFetch(`/api/transcript/${encodeURIComponent(videoId)}/fix`, { method: 'POST', body });
+export const fixStats = () => eFetch('/api/fixes');
 
 export async function polishLines(lines, title) {
   return eFetch('/api/polish', { method: 'POST', body: { lines, title } });

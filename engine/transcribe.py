@@ -442,7 +442,7 @@ class Transcriber:
             for s, ws in zip(segs, seg_words):
                 s["_w"] = ws
             n = doubts.from_second_model(segs, other)
-            total = doubts.finish(segs)
+            total = doubts.finish(segs, doubts.history())
             cached["segments"] = segs
             cached["checked"] = {"model": "large-v3", "disagreements": n, "marked": total, "at": time.time()}
             cache_path(job["video_id"]).write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
@@ -489,7 +489,7 @@ class Transcriber:
             # With the pass-1 marks this caught 9 of 9 wrong Quran words, with 4% false marks.
             n = doubts.from_second_model(segs, other, fix=second_ear.spell, known=second_ear.known,
                                          inserts=False, deletes=False)
-            total = doubts.finish(segs)
+            total = doubts.finish(segs, doubts.history())
             cached["segments"] = segs
             cached["checked"] = {"model": second_ear.NAME, "disagreements": n, "marked": total,
                                  "seconds": round(time.time() - t0, 1), "at": time.time()}
@@ -524,7 +524,7 @@ class Transcriber:
         segs = detect_hallucination_loops(res["segments"])
         if res.get("lang") == "ar":
             doubts.from_mushaf(segs)
-        doubts.finish(segs)
+        doubts.finish(segs, doubts.history())
         return {
             "video_id": job["video_id"], "source": "whisper", "model": res["engine"], "device": "cloud",
             "lang": res["lang"], "lang_probability": None, "duration": round(res["duration"] or 0, 1),
@@ -590,7 +590,7 @@ class Transcriber:
             second_ear.available() or second_ear.installable() or job["model"] != "large-v3")
         if check:
             self._update(jid, _seg_words=[list(x.get("_w") or []) for x in segs])
-        marked = doubts.finish(segs)
+        marked = doubts.finish(segs, doubts.history())
         out = {
             "video_id": job["video_id"],
             "source": "whisper",

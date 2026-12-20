@@ -27,6 +27,12 @@ export const online = () => typeof navigator === 'undefined' || navigator.onLine
 let jobs = [];
 const subs = new Set();
 const emit = () => subs.forEach(f => f([...jobs]));
+// The Android app asks this before it moves from the bundled app back to the PC: never in the
+// middle of work on the phone (a job or a recording).
+if (typeof window !== 'undefined') {
+  window.psBusy = () => jobs.some(j => j.status === 'waiting' || j.status === 'running') || !!window.__psRec;
+}
+
 export function subscribe(fn) { subs.add(fn); fn([...jobs]); return () => subs.delete(fn); }
 const upd = (id, patch) => { jobs = jobs.map(j => j.id === id ? { ...j, ...patch } : j); emit(); };
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;

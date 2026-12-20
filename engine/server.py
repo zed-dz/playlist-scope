@@ -534,6 +534,10 @@ def cached_transcript(video_id: str):
     c = load_cached(video_id)
     if not c:
         raise HTTPException(404, "no transcript")
+    import doubts
+    hist = doubts.history()
+    if hist and c.get("segments"):  # your earlier picks, on older lessons too (the file is not changed)
+        doubts.learn(c["segments"], hist)
     return c
 
 
@@ -1150,6 +1154,38 @@ def study_series_page(series: str, request: Request):
                                                  token=request.query_params.get("token", "")))
 
 
+@app.get("/api/fixes")
+def fixes_stats():
+    """Your word checks: how often a marked word was really wrong, per kind of mark, and what Fahm
+    learned from you. The answer key for ordinary speech, where no mushaf can check the words."""
+    import doubts
+    f = config.TRANSCRIPT_CACHE / "_fixes.jsonl"
+    rows = []
+    try:
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            try:
+                rows.append(json.loads(ln))
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    kinds = {}
+    for r in rows:
+        for k in (r.get("why") or ["?"]):
+            if k == "you":
+                continue
+            v = kinds.setdefault(k, {"checked": 0, "wrong": 0})
+            v["checked"] += 1
+            v["wrong"] += 0 if r.get("kept") else 1
+    hist = doubts.history(f)
+    learned_first = sum(1 for h in hist.values() if any(doubts.norm(p) for p, _ in h["picks"].items()))
+    learned_clear = sum(1 for h in hist.values() if h["kept"] >= 2 and not h["picks"])
+    wrong = sum(1 for r in rows if not r.get("kept"))
+    return {"checked": len(rows), "wrong": wrong, "right": len(rows) - wrong, "kinds": kinds,
+            "learned": {"first": learned_first, "clear": learned_clear},
+            "recent": [{k: r.get(k) for k in ("video_id", "heard", "pick", "kept", "why", "at")} for r in rows[-12:][::-1]]}
+
+
 _fix_lock = threading.Lock()
 
 
@@ -1208,6 +1244,10 @@ def study_html(video_id: str, request: Request):
         media = f"/api/media/video/{video_id}" + (f"?token={token}" if token else "")
     tr = load_cached(video_id) or {}
     segs = [x for x in (tr.get("segments") or []) if str(x.get("text", "")).strip()]
+    import doubts
+    hist = doubts.history()
+    if hist:  # your earlier picks, on older lessons too (the file is not changed)
+        doubts.learn(segs, hist)
     doubt = {i + 1: x["doubt"] for i, x in enumerate(segs) if x.get("doubt")}
     return HTMLResponse(study_page.render(doc, token=token, media_url=media, doubts=doubt, checked=tr.get("checked")))
 

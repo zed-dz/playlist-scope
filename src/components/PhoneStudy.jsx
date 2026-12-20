@@ -81,6 +81,8 @@ export default function PhoneStudy({ toast }) {
     if (skipped) toast?.push(`${skipped} file${skipped > 1 ? 's were' : ' was'} skipped: Word and EPUB files need the PC.`, { type: 'info' });
   };
 
+  useEffect(() => { window.__psRec = !!rec; return () => { window.__psRec = false; }; }, [rec]);
+
   const startRec = async () => {
     setErr('');
     try {

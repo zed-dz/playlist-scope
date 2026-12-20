@@ -3,6 +3,7 @@ Needs eval_asr.py runs first (same clip dir)."""
 import os; os.chdir(os.path.dirname(os.path.abspath(__file__)))
 """Score the app's own compare (doubts.from_second_model) with different filters."""
 import sys, json, copy
+SHOW = "--misses" in sys.argv
 sys.argv = [sys.argv[0], sys.argv[1], sys.argv[2]]
 exec(open("eval_asr.py", encoding="utf-8").read().replace("\nmain()\n", "\n"))
 import second_ear
@@ -47,9 +48,15 @@ for name, kw in V.items():
             ok = set()
             for b in sm.get_matching_blocks(): ok.update(range(b.a, b.a + b.size))
             bl = [b for b in sm.get_matching_blocks() if b.size]
+            bl = trim_basmala(bl, ex, jlo)
             if not bl: continue
             for p in range(bl[0].a, bl[-1].a + bl[-1].size):
                 flagged = ids[p] in mk
                 if p in ok: right += 1; ff += flagged
-                else: wrong += 1; caught += flagged
+                else:
+                    wrong += 1; caught += flagged
+                    if SHOW and not flagged and name.startswith("FINAL"):
+                        w = flat[ids[p]]
+                        ctx = " ".join(flat[i]["word"].strip() for i in ids[max(0, p - 3):p + 4])
+                        print(f"  MISS {clip.stem} {w['start']:.1f}s heard={w['word'].strip()!r} p={w.get('p', 0):.2f} | {ctx} | mushaf {su}:{ay} {' '.join(ex[max(0, jlo):jhi])[:90]}")
     print(f"{name:32s} catches {caught}/{wrong} wrong ({100*caught/max(1,wrong):.0f}%), false {ff}/{right} ({100*ff/max(1,right):.0f}%), marks per 10 min {10*total/mins:.0f}")

@@ -22,6 +22,16 @@ LEMURA = str(second_ear.MODEL_DIR)
 K = doubts._mkey
 
 
+def trim_basmala(bl, ex, jlo):
+    """The mushaf text of an ayah 1 starts with the basmala. When the teacher says «يقول الله سبحانه
+    وتعالى» and then recites, his «الله» matches the basmala's and his own words would be scored as
+    misheard Quran. Drop a lone one-word match that falls inside the basmala."""
+    if (len(bl) > 1 and bl[0].size == 1 and jlo + bl[0].b < 4 and ex and K(ex[0]) == K("بسم")
+            and jlo + bl[1].b >= 4):
+        return bl[1:]
+    return bl
+
+
 def run_whisper(name, clip):
     f = OUT / f"{clip.stem}.{name}.json"
     if f.exists():
@@ -157,6 +167,13 @@ def main():
         merged = wins  # windows found from either model's lines; each model is scored on all of them
         for s, e, su, ay, ex, (jlo, jhi) in merged:
             ref = [K(t) for t in ex[jlo:jhi]]
+            base = words_in(runs["turbo"]["words"], s, e)
+            sm0 = difflib.SequenceMatcher(None, [K(t) for t in base], ref, autojunk=False)
+            b0 = [b for b in sm0.get_matching_blocks() if b.size]
+            tb = trim_basmala(b0, ex, jlo)
+            if tb is not b0 and tb:  # the teacher's «الله» before the ayah: score from the ayah itself
+                jlo += tb[0].b
+                ref = ref[tb[0].b:]
             for m, r in runs.items():
                 d = semi_global(ref, [K(t) for t in words_in(r["words"], s, e)])
                 total[m][0] += d
