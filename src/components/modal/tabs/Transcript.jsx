@@ -4,7 +4,7 @@ import { LANG_LABELS, langKey, isRTL } from '../../../lib/i18n.js';
 import { highlightMatches } from '../../../lib/markdown.jsx';
 import { activeIndex, download, fmtTime, parseTime, SOURCE_LABELS, timestampedText, toSRT, toVTT, transcriptText } from '../../../lib/transcript.js';
 import {
-  useEngine, startTranscription, transcribeJob, cancelTranscription, pauseTranscription, transcriptFor, polishLines, translateLines,
+  useEngine, startTranscription, transcribeJob, listTranscriptions, cancelTranscription, pauseTranscription, transcriptFor, polishLines, translateLines,
 } from '../../../lib/engine.js';
 import { callClaude, parseJsonLoose } from '../../../lib/api.js';
 import { fetchFree, fetchViaSupadata, captionLang, setCaptionLang } from '../../../lib/ingest.js';
@@ -122,6 +122,18 @@ export default function TranscriptTab({
       }
     }
   };
+  // Opened while the Arabic check still runs (e.g. right after "Transcribe a file"): wait for it,
+  // then show the full set of marks.
+  useEffect(() => {
+    if (!video?.id) return;
+    let live = true;
+    listTranscriptions().then(r => {
+      const j = (r?.jobs || []).find(x => x.video_id === video.id && ['waiting', 'running'].includes(x.check));
+      if (j && live) watchCheck(j.id);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [video?.id]);  // eslint-disable-line react-hooks/exhaustive-deps
+
   const runWhisper = async () => {
     try {
       const j = await startTranscription({ videoId: video.id, url: video.url, language: wLang, title: video.title });

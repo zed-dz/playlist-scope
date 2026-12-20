@@ -24,9 +24,27 @@ MODEL_DIR = DATA_DIR / "models" / "lemura-ar"
 NAME = "lemura-arabic-asr-lite"
 PIECE_SEC = 20.0  # the model reads short pieces; cut at the pauses between lines
 
+RELEASE = "https://github.com/zed-dz/playlist-scope/releases/download/models-lemura-ar-v1/"
+FILES = {  # file in MODEL_DIR: (asset name, sha256)
+    "model.onnx": ("model.onnx",
+                   "2c4d1c21902d7e63b87966c9f478c45f41745d56b4e76539d8c7b56cb2145be2"),
+    "vocab.txt": ("vocab.txt",
+                  "b6d21b3555fb3fc7a89942d677e80ce4f6274896b72544671510a9c10f2d62a3"),
+}
+
 _model = None
 _lock = threading.Lock()
+_fetch_lock = threading.Lock()
 _spell: dict[str, str] | None = None
+
+
+def installable() -> bool:
+    """The runtime is here, so the model can be fetched when it is missing."""
+    try:
+        import onnx_asr  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
 
 def available() -> bool:
@@ -37,6 +55,56 @@ def available() -> bool:
         return True
     except ImportError:
         return False
+
+
+def _sha256(path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def ensure_model(progress=None, stop=None) -> bool:
+    """Download the model once (about 460 MB) from the app's own GitHub release, if it is missing.
+    Each file is checked against its sha256 before it is used. True when the model is ready."""
+    try:
+        import onnx_asr  # noqa: F401
+    except ImportError:
+        return False
+    with _fetch_lock:
+        if available():
+            return True
+        import httpx
+        MODEL_DIR.mkdir(parents=True, exist_ok=True)
+        sizes: dict[str, int] = {}
+        done = 0
+        for name, (asset, sha) in FILES.items():
+            dest = MODEL_DIR / name
+            if dest.exists():
+                continue
+            part = dest.with_suffix(dest.suffix + ".part")
+            try:
+                with httpx.stream("GET", RELEASE + asset, follow_redirects=True,
+                                  timeout=httpx.Timeout(30.0, read=120.0)) as r:
+                    r.raise_for_status()
+                    sizes[name] = int(r.headers.get("content-length") or 0)
+                    with open(part, "wb") as f:
+                        for block in r.iter_bytes(1 << 20):
+                            if stop and stop():
+                                raise RuntimeError("stopped")
+                            f.write(block)
+                            done += len(block)
+                            if progress and sizes[name]:
+                                progress(min(1.0, done / max(1, sum(sizes.values()))))
+                if _sha256(part) != sha:
+                    raise RuntimeError(f"{name}: the download does not match its checksum")
+                part.replace(dest)
+            except Exception:  # noqa: BLE001
+                part.unlink(missing_ok=True)
+                return False
+        return available()
 
 
 def _load():

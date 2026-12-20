@@ -8,6 +8,7 @@ captions, Whisper transcription, AI answers and video clips. Listens on
 """
 from __future__ import annotations
 
+import json
 import hmac
 import re
 import os
@@ -957,6 +958,7 @@ def study_list():
         if vid in rows:
             rows[vid]["check"] = cj["check"]
             rows[vid]["check_progress"] = cj.get("check_progress")
+            rows[vid]["check_note"] = cj.get("check_note")
     out = sorted(rows.values(), key=lambda r: -(r.get("made") or 0))
     return {"items": out, "jobs": [j for j in source_jobs.list() if time.time() - j["created"] < 6 * 3600]}
 
@@ -1146,6 +1148,51 @@ def study_series_page(series: str, request: Request):
         r["doc"] = study.load(r["video_id"]) if r.get("status") == "done" else None
     return HTMLResponse(study_page.render_series(series, rows[0].get("channel", "") if rows else "", rows,
                                                  token=request.query_params.get("token", "")))
+
+
+_fix_lock = threading.Lock()
+
+
+@app.post("/api/transcript/{video_id}/fix")
+async def transcript_fix(video_id: str, request: Request):
+    """A student picked the right word for a marked word on the study page. The transcript and the
+    notes change, the mark goes, and the pick is logged in transcripts/_fixes.jsonl: a growing
+    answer key for ordinary speech, where no mushaf can check the words."""
+    import doubts
+    d = await request.json()
+    try:
+        line, i = int(d["line"]), int(d["i"])
+        heard, pick = str(d["heard"])[:80], str(d["pick"])[:120]
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(400, "Bad fix.")
+    with _fix_lock:
+        tr = load_cached(video_id)
+        if not tr:
+            raise HTTPException(404, "No transcript.")
+        segs = [x for x in (tr.get("segments") or []) if str(x.get("text", "")).strip()]
+        if not 1 <= line <= len(segs):
+            raise HTTPException(409, "The transcript changed. Reload the page.")
+        seg = segs[line - 1]
+        mark = doubts.apply_fix(seg, i, heard, pick)
+        if mark is None:
+            raise HTTPException(409, "The transcript changed. Reload the page.")
+        cache_path(video_id).write_text(json.dumps(tr, ensure_ascii=False), encoding="utf-8")
+        doc = study.load(video_id)
+        if doc:
+            for ln in doc.get("lines") or []:
+                if ln.get("n") == line:
+                    toks = str(ln.get("text", "")).split(" ")
+                    if i < len(toks) and doubts.norm(toks[i]) == doubts.norm(heard):
+                        toks[i:i + 1] = [] if pick.strip() in ("(—)", "—") else pick.split()
+                        ln["text"] = " ".join(toks)
+                        study.path(video_id).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+                    break
+        rec = {"video_id": video_id, "line": line, "i": i, "heard": heard, "pick": pick,
+               "kept": doubts.norm(pick) == doubts.norm(heard), "alts": mark.get("alts") or [],
+               "why": mark.get("why") or [], "ref": mark.get("ref"), "at": time.time()}
+        with open(config.TRANSCRIPT_CACHE / "_fixes.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return {"ok": True, "text": seg["text"], "left": sum(len(x.get("doubt") or []) for x in segs)}
 
 
 @app.get("/api/study/{video_id}.html")

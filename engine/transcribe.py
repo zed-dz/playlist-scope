@@ -395,8 +395,18 @@ class Transcriber:
             self._update(jid, check="skipped")
             return
         self._update(jid, check="running", check_progress=0.0)
+        if not second_ear.available() and second_ear.installable():
+            # first Arabic lesson on this PC: fetch the second ear once (checked by sha256)
+            self._update(jid, check_note="Getting the Arabic check model (one time, about 460 MB)…")
+            second_ear.ensure_model(
+                progress=lambda f: self._update(jid, check_progress=round(0.5 * f, 3)),
+                stop=lambda: (self.get(jid) or {}).get("check") == "stopped")
+            self._update(jid, check_note=None, check_progress=0.0)
         if second_ear.available():
             return self._run_check_second_ear(jid, job, audio, cached)
+        if job["model"] == "large-v3":  # no second ear, and large-v3 cannot check itself
+            self._update(jid, check="skipped")
+            return
         try:
             add_cuda_dll_dirs()
             from faster_whisper import WhisperModel, BatchedInferencePipeline
@@ -577,7 +587,7 @@ class Transcriber:
             doubts.from_low_probability(segs)
             doubts.from_mushaf(segs)
         check = arabic and load_settings().get("arabic_double_check", True) and (
-            second_ear.available() or job["model"] != "large-v3")
+            second_ear.available() or second_ear.installable() or job["model"] != "large-v3")
         if check:
             self._update(jid, _seg_words=[list(x.get("_w") or []) for x in segs])
         marked = doubts.finish(segs)

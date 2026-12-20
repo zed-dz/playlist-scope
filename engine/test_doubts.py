@@ -74,3 +74,22 @@ def test_second_model_only_real_words_and_closest_in_uneven_span():
 def test_second_ear_joins_loose_waw():
     import second_ear
     assert second_ear.join_clitics(["صلى", "الله", "عليه", "و", "سلم", "ف"]) == ["صلى", "الله", "عليه", "وسلم", "ف"]
+
+
+def test_apply_fix_alt_and_shift():
+    seg = {"text": "قال الله تعالي في كتابه", "doubt": [
+        {"i": 2, "w": "تعالي", "alts": ["تعالى"], "why": ["models"]},
+        {"i": 4, "w": "كتابه", "alts": ["كتاب ه"], "why": ["models"]}]}
+    m = doubts.apply_fix(seg, 2, "تعالي", "سبحانه وتعالى")
+    assert m and m["w"] == "تعالي"
+    assert seg["text"] == "قال الله سبحانه وتعالى في كتابه"
+    assert seg["doubt"] == [{"i": 5, "w": "كتابه", "alts": ["كتاب ه"], "why": ["models"]}]
+
+
+def test_apply_fix_keep_and_delete_and_stale():
+    seg = {"text": "هذا هو الحق", "doubt": [{"i": 1, "w": "هو", "alts": ["(—)"], "why": ["models"]}]}
+    assert doubts.apply_fix(seg, 1, "هي", "هي") is None  # the line changed since
+    assert doubts.apply_fix(seg, 1, "هو", "(—)")
+    assert seg["text"] == "هذا الحق" and "doubt" not in seg
+    seg2 = {"text": "الحق", "doubt": [{"i": 0, "w": "الحق", "alts": [], "why": ["low"]}]}
+    assert doubts.apply_fix(seg2, 0, "الحق", "الحق") and seg2["text"] == "الحق" and "doubt" not in seg2

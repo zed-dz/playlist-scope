@@ -208,3 +208,35 @@ def finish(segs: list[dict]) -> int:
                 del s["doubt"]
         total += len(s.get("doubt") or [])
     return total
+
+
+def apply_fix(seg: dict, i: int, heard: str, pick: str) -> dict | None:
+    """The student picked the right word for the marked word `i` of this line.
+    Change the line, drop the mark, and shift later marks if the word count changed.
+    `pick` may be the heard word itself ("it was right"), an alternative, or "(—)" (no word).
+    Returns the removed mark, or None when the line no longer holds that word there."""
+    toks = str(seg.get("text", "")).split(" ")
+    if not (0 <= i < len(toks)) or norm(toks[i]) != norm(heard):
+        return None
+    dl = seg.get("doubt") or []
+    mark = next((d for d in dl if d.get("i") == i), None)
+    if mark is None:
+        return None
+    new = [] if pick.strip() in ("(—)", "—") else pick.split()
+    if not new and len(toks) == 1:
+        return None  # never empty a whole line
+    toks[i:i + 1] = new or []
+    seg["text"] = " ".join(toks)
+    shift = len(new) - 1
+    rest = []
+    for d in dl:
+        if d is mark:
+            continue
+        if d.get("i", -1) > i:
+            d = {**d, "i": d["i"] + shift}
+        rest.append(d)
+    if rest:
+        seg["doubt"] = rest
+    else:
+        seg.pop("doubt", None)
+    return mark

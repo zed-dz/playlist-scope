@@ -278,7 +278,7 @@ function Row({ it, act, inSeries }) {
   const live = !IDLE.includes(it.status);
   const meta = it.status === 'error' ? <em>{it.error || 'Something went wrong.'}</em>
     : it.status === 'done' ? <>{it.sections ? `${it.sections} sections` : ''}{it.evidence ? ` · ${it.evidence} quotes` : ''}{!inSeries && it.channel ? ` · ${it.channel}` : ''}
-        {it.check && <span className="stx-check"> · Checking unsure words{it.check_progress ? ` ${Math.round(it.check_progress * 100)}%` : '…'}</span>}</>
+        {it.check && <span className="stx-check"> · {it.check_note || 'Checking unsure words'}{it.check_progress ? ` ${Math.round(it.check_progress * 100)}%` : '…'}</span>}</>
     : it.status === 'listening' && it.stage === 'loading model' ? (it.note || 'Loading the speech model…')
     : it.status === 'listening' && it.progress ? `Listening · ${Math.round(it.progress * 100)}%` : st.label;
   const body = <>

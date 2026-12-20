@@ -7,6 +7,7 @@ strip: Amiri Quran, a double frame and the ayah numbers.
 """
 from __future__ import annotations
 
+import json
 import html
 from urllib.parse import quote
 
@@ -128,7 +129,7 @@ def _quality(doc: dict, en: bool) -> str:
     return f'<p class="aiq">{E(txt)}</p>'
 
 
-def _marked(text: str, dl: list[dict] | None, en: bool) -> str:
+def _marked(text: str, dl: list[dict] | None, en: bool, n: int = 0) -> str:
     """The line with each doubtful word marked and its alternatives beside it, «a / b»."""
     if not dl:
         return E(text)
@@ -148,7 +149,8 @@ def _marked(text: str, dl: list[dict] | None, en: bool) -> str:
             (" · mushaf " if en else " · المصحف ") + d["ref"] if d.get("ref") else "")
         alts = d.get("alts") or []
         alt = (f'<small class="alts">«{" / ".join(E(a) for a in alts)}»</small>' if alts else "")
-        out.append(f'<span class="{cls}" title="{E(tip)}">{E(t)}</span>{alt}')
+        data = f' data-l="{n}" data-i="{i}" data-a="{E("|".join(alts))}"' if n else ""
+        out.append(f'<span class="{cls}" title="{E(tip)}" role="button" tabindex="0"{data}>{E(t)}</span>{alt}')
     return " ".join(out)
 
 
@@ -184,7 +186,7 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
             n = ln["n"]
             kind = ev_lines.get(n)
             cls = f' class="m-{TYPE.get(kind, ("", "o"))[1]}"' if kind else ""
-            cur.append(f'<span id="l{n}"{cls} data-t="{ln.get("start") or ""}">{_marked(ln["text"], doubts.get(n), en)}</span>')
+            cur.append(f'<span id="l{n}"{cls} data-t="{ln.get("start") or ""}">{_marked(ln["text"], doubts.get(n), en, n)}</span>')
             if not timed or (len(cur) >= 6 and ln["text"].rstrip().endswith((".", "؟", "!", "،"))):
                 paras.append(" ".join(cur)); cur = []
         if cur:
@@ -225,6 +227,9 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
     if not has_rev:
         nav = [x for x in nav if x[0] != "rev"]
 
+    fx_keep, fx_none, fx_fail = (json.dumps(x, ensure_ascii=False) for x in (
+        ("Keep «%s»", "No word here", "Not saved. Check the PC is on.") if en else
+        ("أبقِ «%s»", "لا كلمة هنا", "لم يُحفظ. تأكّد أن الحاسوب يعمل.")))
     return f"""<!doctype html><html lang="{ui}" dir="{"ltr" if en else "rtl"}" class="{"en" if en else "ar"}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1C2421">
@@ -271,6 +276,33 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
 var au=document.getElementById('au');
 document.addEventListener('click',function(e){{var b=e.target.closest('.ts,.matn span[data-t]');if(!b||!au||!b.dataset.t)return;
 if(b.tagName==='SPAN'&&String(getSelection()).length)return;au.currentTime=+b.dataset.t||0;var p=au.play();if(p&&p.catch)p.catch(function(){{}});}});
+</script>
+<div id="fx" class="fx" hidden><div class="fx-in" role="dialog" aria-modal="true" aria-labelledby="fx-h">
+<p id="fx-h" class="fx-h">{"Which word did you hear?" if en else "أيّ كلمة سمعتَ؟"}</p>
+<div id="fx-o" class="fx-o"></div>
+<p id="fx-m" class="fx-m" aria-live="polite"></p>
+<button type="button" class="fx-x" id="fx-x">{"Close" if en else "إغلاق"}</button></div></div>
+<script>
+(function(){{var p=location.pathname,k='/api/study/';if(p.indexOf(k)!==0||p.slice(-5)!=='.html'||location.protocol==='file:')return;
+var vid=p.slice(k.length,-5),tok=new URLSearchParams(location.search).get('token')||'',fx=document.getElementById('fx'),o=document.getElementById('fx-o'),
+msg=document.getElementById('fx-m'),cur=null,KEEP={fx_keep},NONE={fx_none},FAIL={fx_fail};
+function close(){{fx.hidden=true;if(cur)cur.focus();cur=null;}}
+function btn(label,pick,cls){{var b=document.createElement('button');b.type='button';b.className=cls||'';b.textContent=label;
+b.onclick=function(){{save(pick);}};o.appendChild(b);}}
+function open(el){{cur=el;o.textContent='';msg.textContent='';var w=el.textContent;
+(el.dataset.a||'').split('|').filter(Boolean).forEach(function(a){{a==='(—)'?btn(NONE,a,'fx-n'):btn(a,a,'fx-a');}});
+btn(KEEP.replace('%s',w),w,'fx-k');fx.hidden=false;var f=o.querySelector('button');if(f)f.focus();}}
+function save(pick){{var el=cur;if(!el)return;msg.textContent='…';
+fetch('/api/transcript/'+vid+'/fix'+(tok?'?token='+encodeURIComponent(tok):''),{{method:'POST',
+headers:{{'Content-Type':'application/json','x-ps-client':'1'}},body:JSON.stringify({{line:+el.dataset.l,i:+el.dataset.i,heard:el.textContent,pick:pick}})}})
+.then(function(r){{if(!r.ok)return r.json().then(function(j){{throw new Error((j&&j.detail)||FAIL);}});return r.json();}})
+.then(function(){{var a=el.nextElementSibling;if(a&&a.classList.contains('alts'))a.remove();
+if(pick==='(—)'){{el.remove();}}else{{el.replaceWith(document.createTextNode(pick));}}cur=null;fx.hidden=true;}})
+.catch(function(e){{msg.textContent=e.message||FAIL;}});}}
+document.addEventListener('click',function(e){{var d=e.target.closest('.dbt[data-l]');if(d){{open(d);return;}}if(e.target===fx)close();}});
+document.addEventListener('keydown',function(e){{if(e.key==='Escape'&&!fx.hidden)close();var d=e.target.closest&&e.target.closest('.dbt[data-l]');
+if(d&&(e.key==='Enter'||e.key===' ')){{e.preventDefault();open(d);}}}});
+document.getElementById('fx-x').onclick=close;}})();
 </script>
 </body></html>"""
 
@@ -372,11 +404,22 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--verd);outline-offse
 html.en body{font:400 17.5px/1.75 "Source Serif 4",Georgia,serif}
 html.en h1,html.en h2{font-family:"Source Serif 4",Georgia,serif;letter-spacing:-.01em}
 html.en .matn p{text-align:left;line-height:1.8}
-.dbt{text-decoration:underline wavy #B4436C;text-decoration-thickness:1.5px;text-underline-offset:5px;cursor:help}
+.dbt{text-decoration:underline wavy #B4436C;text-decoration-thickness:1.5px;text-underline-offset:5px;cursor:pointer}
 .dbt.q{text-decoration-color:var(--verd)}
 .alts{font:500 .78em "IBM Plex Sans Arabic",sans-serif;color:#B4436C;margin-inline:3px;white-space:nowrap}
 .dbt.q+.alts{color:var(--verd);font-family:"Amiri Quran","Amiri",serif;font-size:.95em}
 .dbt-note{border-inline-start:3px solid #B4436C;padding-inline-start:10px}
+.fx{position:fixed;inset:0;z-index:20;background:rgba(28,36,33,.45);display:flex;align-items:flex-end;justify-content:center}
+.fx[hidden]{display:none}
+.fx-in{background:var(--sheet);width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.18)}
+.fx-h{font:600 16px/1.5 "IBM Plex Sans Arabic",sans-serif;margin:0 0 12px}
+.fx-o{display:flex;flex-direction:column;gap:8px}
+.fx-o button,.fx-x{min-height:48px;border-radius:12px;font:500 19px/1.4 "Noto Naskh Arabic","Amiri",serif;border:1px solid var(--rule);background:#fff;color:var(--ink);cursor:pointer;padding:8px 14px}
+.fx-o .fx-a{border-color:#B4436C;color:#7E2A4B}
+.fx-o .fx-k,.fx-o .fx-n{font:500 15px/1.4 "IBM Plex Sans Arabic",sans-serif;color:var(--muted)}
+.fx-x{width:100%;margin-top:10px;background:transparent;font:500 15px/1 "IBM Plex Sans Arabic",sans-serif;color:var(--muted)}
+.fx-m{font:400 13px/1.5 "IBM Plex Sans Arabic",sans-serif;color:var(--ox);margin:8px 0 0;min-height:1em}
+.fx-o button:focus-visible,.fx-x:focus-visible,.dbt:focus-visible{outline:2px solid var(--verd);outline-offset:2px}
 .aiq{margin:12px 0 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(201,162,92,.45);background:rgba(201,162,92,.10);font-size:.85rem;line-height:1.6}
 """
 
@@ -388,11 +431,11 @@ def _doubt_note(doubts: dict, checked: dict | None, en: bool) -> str:
     if en:
         how = ("Two speech models listened; " if checked else "") + "a word they heard differently, or that sounded unclear, is underlined with the other possible words in «»."
         q = " Green = the exact word from the mushaf (the line recites an ayah)."
-        txt = f"{n} unsure words. {how}{q} Listen to the line to decide."
+        txt = f"{n} unsure words. {how}{q} Listen to the line, then tap the word to pick the right one."
     else:
         how = ("استمع نموذجان للتفريغ؛ " if checked else "") + "الكلمة التي اختلفا فيها أو لم تتضح تحتها خط، وبجانبها الاحتمالات الأخرى بين «»."
         q = " الأخضر = اللفظ من المصحف (السطر فيه تلاوة آية)."
-        txt = f"{_ar(n)} كلمة غير مؤكَّدة. {how}{q} استمع إلى السطر لتتأكد."
+        txt = f"{_ar(n)} كلمة غير مؤكَّدة. {how}{q} استمع إلى السطر، ثم اضغط الكلمة لتختار الصحيحة."
     sample = (f'{"Example" if en else "مثال"}: <span class="dbt">{"word" if en else "كلمة"}<small class="alts">«{"other" if en else "احتمال"}»</small></span>')
     return f'<p class="note dbt-note">{E(txt)} {sample}</p>'
 
