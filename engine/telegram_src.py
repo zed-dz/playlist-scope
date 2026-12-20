@@ -518,7 +518,8 @@ class TG:
                                 raise
                             while job["status"] == "paused":
                                 time.sleep(0.5)
-                            if job["status"] == "canceled":
+                            if job["status"] == "canceled":  # stopped while paused: drop the half file
+                                dest.with_suffix(dest.suffix + ".part").unlink(missing_ok=True)
                                 raise
                 job.update(file=str(dest), stage="transcribing", progress=0.0)
                 downloads.register_file(job["video_id"], str(dest), it.get("title") or dest.stem, "audio")
@@ -530,7 +531,10 @@ class TG:
                     job.update(status="error", error=str(e)[:300])
 
     def _download(self, channel, msg_id, dest: Path, job: dict):
+        """Download to dest.part. A pause keeps the part file, so resume goes on from where it
+        stopped instead of from zero (2026-12-20: a resumed 175 MB lesson restarted at 0%)."""
         part = dest.with_suffix(dest.suffix + ".part")
+        chunk = 512 * 1024  # Telegram reads whole 512 KB blocks; the resume point is one of them
 
         async def go():
             c = await self._client()
@@ -538,18 +542,36 @@ class TG:
             m = await c.get_messages(ent, ids=int(msg_id))
             if not m or not m.media:
                 raise RuntimeError("message has no file")
-            def prog(a, b):
-                if job["status"] == "paused":  # let go of the Telegram connection; start again on resume
-                    raise RuntimeError("paused")
-                if job["status"] == "canceled":
-                    raise RuntimeError("stopped")
-                job.update(progress=round(a / max(1, b), 3))
-            await c.download_media(m, file=str(part), progress_callback=prog)
+            total = (m.file.size if m.file else 0) or 0
+            have = part.stat().st_size if part.exists() else 0
+            have -= have % chunk
+            if total and have >= total:
+                have = 0
+            with open(part, "ab") as f:
+                f.truncate(have)
+                f.seek(have)
+                async for block in c.iter_download(m.media, offset=have, request_size=chunk, file_size=total or None):
+                    if job["status"] == "paused":  # let go of the Telegram connection; go on from here on resume
+                        raise RuntimeError("paused")
+                    if job["status"] == "canceled":
+                        raise RuntimeError("stopped")
+                    f.write(block)
+                    have += len(block)
+                    if total:
+                        job.update(progress=round(have / total, 3))
+            if total and part.stat().st_size != total:
+                raise RuntimeError(f"download incomplete ({part.stat().st_size} of {total} bytes)")
+
+        keep = False
         try:
             self.run(go(), 3600)
             part.replace(dest)
+        except RuntimeError as e:
+            keep = str(e) == "paused"
+            raise
         finally:
-            part.unlink(missing_ok=True)
+            if not keep:
+                part.unlink(missing_ok=True)
 
     def channels(self) -> list[dict]:
         """Channels read before (cached scans), newest first, without the item lists."""
