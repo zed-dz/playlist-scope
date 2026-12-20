@@ -74,22 +74,28 @@ def from_low_probability(segs: list[dict]):
             acc += w["word"]
 
 
-def from_second_model(segs: list[dict], other_words: list[str]) -> int:
-    """Align the main words with the second model's words; mark each disagreement."""
+def from_second_model(segs: list[dict], other_words: list[str], fix=None, known=None,
+                      inserts: bool = True, deletes: bool = True) -> int:
+    """Align the main words with the second model's words; mark each disagreement.
+    `fix` turns one of the other model's words into the spelling a student should see.
+    `known(word)` says if a word is a real word; with it, an alternative that is not a real
+    word is not shown (a mis-hearing of the second model, not of the speaker)."""
     pos = locate(segs)
     main = [w for s in segs for w in (s.get("_w") or [])]
     if not main or not other_words:
         return 0
     a = [norm(w["word"]) for w in main]
     b = [norm(w) for w in other_words]
+    spell = lambda w: (fix or _clean)(_clean(w))  # noqa: E731
+    real = lambda ws: known is None or all(known(w) for w in ws)  # noqa: E731
     n = 0
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if op == "equal":
             continue
-        alt = " ".join(_clean(w) for w in other_words[j1:j2]).strip()
         if i1 == i2:  # the second model heard extra words here: attach them to the word before
-            if i1 == 0 or j2 - j1 > 3:  # a whole extra sentence is not a word doubt
-                continue
+            if not inserts or i1 == 0 or j2 - j1 > 3 or not real(other_words[j1:j2]):
+                continue  # a whole extra sentence is not a word doubt
+            alt = " ".join(spell(w) for w in other_words[j1:j2])
             k = i1 - 1
             si, ti = pos[k]
             _add(segs[si], ti, main[k]["word"], [f'{_clean(main[k]["word"])} {alt}'], "models")
@@ -97,6 +103,32 @@ def from_second_model(segs: list[dict], other_words: list[str]) -> int:
             continue
         if i2 - i1 > 4:  # a long run of difference: a missed or extra sentence, not a word doubt
             continue
+        if j1 == j2:  # the second model heard nothing here
+            if deletes:
+                for k in range(i1, i2):
+                    si, ti = pos[k]
+                    _add(segs[si], ti, main[k]["word"], ["(—)"], "models")
+                    n += 1
+            continue
+        if known is not None and i2 - i1 == j2 - j1:  # word for word
+            for k, jj in zip(range(i1, i2), range(j1, j2)):
+                if a[k] == b[jj] or not real([other_words[jj]]):
+                    continue
+                si, ti = pos[k]
+                _add(segs[si], ti, main[k]["word"], [spell(other_words[jj])], "models")
+                n += 1
+            continue
+        if known is not None and not real(other_words[j1:j2]):
+            # spans of different length: give each word its closest real word in the span
+            for k in range(i1, i2):
+                best = max(range(j1, j2), key=lambda jj: difflib.SequenceMatcher(None, a[k], b[jj]).ratio())
+                if (a[k] != b[best] and real([other_words[best]])
+                        and difflib.SequenceMatcher(None, a[k], b[best]).ratio() >= 0.5):
+                    si, ti = pos[k]
+                    _add(segs[si], ti, main[k]["word"], [spell(other_words[best])], "models")
+                    n += 1
+            continue
+        alt = " ".join(spell(w) for w in other_words[j1:j2]).strip()
         for k in range(i1, i2):
             si, ti = pos[k]
             _add(segs[si], ti, main[k]["word"], [alt] if alt else ["(—)"], "models")

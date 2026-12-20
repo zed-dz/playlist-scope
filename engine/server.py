@@ -950,7 +950,9 @@ def study_list():
                      "series": m.get("series") or "", "lesson": m.get("lesson"), "channel": m.get("channel") or "",
                      "source": m.get("source") or "", "made": it.get("since"), "status": status,
                      "error": it.get("error") if status == "error" else ((tj or {}).get("error") if status == "error" else None),
-                     "progress": (tj or {}).get("progress")}
+                     "progress": (tj or {}).get("progress"),
+                     "stage": (tj or {}).get("stage") if status == "listening" else None,
+                     "note": (tj or {}).get("note") if status == "listening" else None}
     for vid, cj in checks.items():  # notes are ready; the Arabic double check still runs
         if vid in rows:
             rows[vid]["check"] = cj["check"]

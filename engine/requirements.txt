@@ -10,3 +10,5 @@ pytest>=8
 qrcode>=7.4  # phone-mode QR code
 telethon>=1.36
 trafilatura>=2.0  # web pages -> clean text (study notes from any link)
+psutil>=5.9  # memory note while the speech model loads
+onnx-asr>=0.13  # Arabic second ear (lemura ONNX); optional, the check falls back to large-v3

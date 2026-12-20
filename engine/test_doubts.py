@@ -40,3 +40,37 @@ def test_plain_talk_gets_no_mushaf_mark():
     s = [{"text": "عندنا النحو هو العلم بالقواعد التي يعرف بها أحوال أواخر الكلم", "start": 0, "end": 1}]
     doubts.from_mushaf(s)
     assert not s[0].get("doubt")
+
+
+def test_second_model_alternative_gets_normal_spelling():
+    # the second ear writes plain letters (ه for ة); the student sees the normal spelling
+    segs = [{"start": 0, "end": 2, "text": "هذه الصلاة واجبة",
+             "_w": [{"word": " هذه"}, {"word": " الصلاة"}, {"word": " واجبة"}]}]
+    spelled = {"لازمه": "لازمة"}
+    doubts.from_second_model(segs, ["هذه", "الصلاه", "لازمه"], fix=lambda w: spelled.get(w, w))
+    doubts.finish(segs)
+    marks = {d["w"]: d["alts"] for d in segs[0]["doubt"]}
+    assert marks == {"واجبة": ["لازمة"]}  # الصلاه = الصلاة in spelling only: no mark
+
+
+def test_second_ear_pieces_cut_between_lines():
+    import second_ear
+    segs = [{"start": 0, "end": 7}, {"start": 7.5, "end": 14}, {"start": 14.2, "end": 21}, {"start": 22, "end": 25}]
+    assert second_ear.pieces(segs) == [(0.0, 14.0), (14.2, 25.0)]
+
+
+def test_second_model_only_real_words_and_closest_in_uneven_span():
+    segs = [{"start": 0, "end": 3, "text": "طائفة ليتفقه في الدين ولينذر",
+             "_w": [{"word": w} for w in (" طائفة", " ليتفقه", " في", " الدين", " ولينذر")]}]
+    real = {"طايفه", "ليتفقهوا", "فيكم"}
+    doubts.from_second_model(segs, ["طايفه", "ليتفقهوا", "فيكم", "ولينذوا"],
+                             known=lambda w: doubts.norm(w) in real, inserts=False, deletes=False)
+    doubts.finish(segs)
+    marks = {d["w"]: d["alts"] for d in segs[0].get("doubt", [])}
+    assert marks.get("ليتفقه") == ["ليتفقهوا"]
+    assert "ولينذر" not in marks  # "ولينذوا" is not a real word: no alternative shown
+
+
+def test_second_ear_joins_loose_waw():
+    import second_ear
+    assert second_ear.join_clitics(["صلى", "الله", "عليه", "و", "سلم", "ف"]) == ["صلى", "الله", "عليه", "وسلم", "ف"]

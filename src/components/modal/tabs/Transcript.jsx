@@ -374,6 +374,7 @@ ${timestampedText(base, 10, 90000)}`,
               <span className="num">{Math.round((job.progress || 0) * 100)}%</span>
             </div>
             <div className="bar-track"><div className="bar-fill" style={{ width: `${(job.progress || 0) * 100}%` }} /></div>
+            {job.note && <p className="text-xs mt-1.5" style={{ color: 'var(--text-2)' }}>{job.note}</p>}
           </div>
         )}
       </div>

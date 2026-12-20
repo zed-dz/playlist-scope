@@ -32,6 +32,7 @@ from config import AUDIO_CACHE, TRANSCRIPT_CACHE, add_cuda_dll_dirs, load_settin
 from media import base_opts, segments_text
 import cloud_stt
 import doubts
+import second_ear
 
 MODELS = {
     "large-v3": "large-v3",            # best quality, ~3 GB
@@ -158,6 +159,21 @@ class Transcriber:
         self.queue.put(jid)
         self.warm(job["model"])  # load the model while the audio downloads
         return dict(job)
+
+    def _load_note(self) -> str | None:
+        """Say why the wait is long: a model read from disk on a PC with little free memory
+        took 212 s on 2026-12-20 (5 s once loaded)."""
+        if self.model is not None and not self.load_lock.locked():
+            return None
+        try:
+            import psutil
+            pct = psutil.virtual_memory().percent
+        except Exception:  # noqa: BLE001
+            return None
+        if pct < 80:
+            return None
+        return (f"Your PC memory is {pct:.0f}% full, so loading the speech model can take a few minutes. "
+                "Closing other big apps makes it faster. Once loaded, it stays ready for 30 minutes.")
 
     def warm(self, name: str | None = None):
         """Start loading the speech model in the background, so it is ready when
@@ -345,7 +361,7 @@ class Transcriber:
                 if not self._wait_if_paused(jid):
                     continue
                 self._update(jid, audio=audio)
-                self._update(jid, stage="loading model", progress=0.1)
+                self._update(jid, stage="loading model", progress=0.1, note=self._load_note())
                 result = self._transcribe(jid, audio, job)
                 if self.get(jid)["status"] == "canceled":
                     continue
@@ -379,6 +395,8 @@ class Transcriber:
             self._update(jid, check="skipped")
             return
         self._update(jid, check="running", check_progress=0.0)
+        if second_ear.available():
+            return self._run_check_second_ear(jid, job, audio, cached)
         try:
             add_cuda_dll_dirs()
             from faster_whisper import WhisperModel, BatchedInferencePipeline
@@ -423,6 +441,52 @@ class Transcriber:
                 self.check_model = None
                 import gc
                 gc.collect()
+        except Exception as e:  # noqa: BLE001
+            self._update(jid, check="error", check_error=str(e)[:200])
+
+    def _run_check_second_ear(self, jid: str, job: dict, audio: str, cached: dict):
+        """Arabic double check with the second ear (CPU, no GPU model to load)."""
+        try:
+            with self.lock:
+                seg_words = (self.jobs.get(jid) or {}).get("_seg_words") or []
+            segs = cached.get("segments") or []
+            if len(seg_words) != len(segs):
+                self._update(jid, check="skipped")
+                return
+            state = {"why": None}
+
+            def stop():
+                if not self._wait_if_paused(jid) or (self.get(jid) or {}).get("check") == "stopped":
+                    state["why"] = "stopped"
+                elif not self.queue.empty():  # a new lesson waits: it goes first, the check later
+                    state["why"] = "later"
+                return state["why"] is not None
+
+            t0 = time.time()
+            other = second_ear.listen(audio, segs, stop=stop,
+                                      progress=lambda f: self._update(jid, check_progress=round(f, 3)))
+            if other is None:
+                if state["why"] == "later":
+                    self._update(jid, check="waiting", check_progress=0.0)
+                    self.checks.insert(0, jid)
+                else:
+                    self._update(jid, check="stopped")
+                return
+            for sg, ws in zip(segs, seg_words):
+                sg["_w"] = ws
+            # Settings measured on 7 real lessons (2026-12-20): only real words as alternatives,
+            # no marks for words the small model added or dropped (mostly its own mis-hearings).
+            # With the pass-1 marks this caught 9 of 9 wrong Quran words, with 4% false marks.
+            n = doubts.from_second_model(segs, other, fix=second_ear.spell, known=second_ear.known,
+                                         inserts=False, deletes=False)
+            total = doubts.finish(segs)
+            cached["segments"] = segs
+            cached["checked"] = {"model": second_ear.NAME, "disagreements": n, "marked": total,
+                                 "seconds": round(time.time() - t0, 1), "at": time.time()}
+            cache_path(job["video_id"]).write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+            self._update(jid, check="done", check_progress=1.0, doubts=total, _seg_words=None)
+            if not self.checks:
+                second_ear.unload()  # give the memory back until the next Arabic lesson
         except Exception as e:  # noqa: BLE001
             self._update(jid, check="error", check_error=str(e)[:200])
 
@@ -486,6 +550,8 @@ class Transcriber:
         common = dict(language=lang, beam_size=5, vad_filter=True, word_timestamps=True,
                       initial_prompt=" ".join(prompt_bits) or None)
         self._update(jid, stage="transcribing", model_used=job["model"])
+        if str((self.get(jid) or {}).get("note") or "").startswith("Your PC memory"):
+            self._update(jid, note=None)  # the model is loaded: the memory note no longer applies
         if load_settings().get("whisper_batched", True):
             segments, info = m["batched"].transcribe(audio, batch_size=8, **common)
         else:
@@ -510,7 +576,8 @@ class Transcriber:
         if arabic:
             doubts.from_low_probability(segs)
             doubts.from_mushaf(segs)
-        check = arabic and load_settings().get("arabic_double_check", True) and job["model"] != "large-v3"
+        check = arabic and load_settings().get("arabic_double_check", True) and (
+            second_ear.available() or job["model"] != "large-v3")
         if check:
             self._update(jid, _seg_words=[list(x.get("_w") or []) for x in segs])
         marked = doubts.finish(segs)

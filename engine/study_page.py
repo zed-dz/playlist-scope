@@ -393,7 +393,8 @@ def _doubt_note(doubts: dict, checked: dict | None, en: bool) -> str:
         how = ("استمع نموذجان للتفريغ؛ " if checked else "") + "الكلمة التي اختلفا فيها أو لم تتضح تحتها خط، وبجانبها الاحتمالات الأخرى بين «»."
         q = " الأخضر = اللفظ من المصحف (السطر فيه تلاوة آية)."
         txt = f"{_ar(n)} كلمة غير مؤكَّدة. {how}{q} استمع إلى السطر لتتأكد."
-    return f'<p class="note dbt-note"><span class="dbt">{"word" if en else "كلمة"}</span> {E(txt)}</p>'
+    sample = (f'{"Example" if en else "مثال"}: <span class="dbt">{"word" if en else "كلمة"}<small class="alts">«{"other" if en else "احتمال"}»</small></span>')
+    return f'<p class="note dbt-note">{E(txt)} {sample}</p>'
 
 
 def render_series(title: str, channel: str, rows: list[dict], token: str = "") -> str:
