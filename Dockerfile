@@ -13,6 +13,8 @@ RUN npm ci --ignore-scripts
 COPY index.html vite.config.js tailwind.config.js postcss.config.js ./
 COPY src ./src
 COPY public ./public
+# offline notes (src/lib/offlineStudy.js) bundle the engine's own study.py and study_page.py as text (?raw)
+COPY engine/study.py engine/study_page.py ./engine/
 RUN npx vite build
 
 FROM python:3.13-slim
