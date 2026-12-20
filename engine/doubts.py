@@ -1,0 +1,178 @@
+"""Mark the words the speech model is not sure about, with real alternatives.
+
+Whisper is often sure of a wrong word, so its own confidence is not enough.
+Three checks, each grounded in the audio or in the mushaf:
+
+1. "models"  - a second, different model (large-v3) listens to the same audio.
+               Where the two disagree, the word is doubtful and the other
+               model's words are the alternative.
+2. "low"     - the main model itself gave the word a low probability.
+3. "mushaf"  - the line is a recited ayah: a word that differs from the mushaf
+               gets the exact mushaf word (Uthmani) as the alternative.
+
+Each segment gets  seg["doubt"] = [{"i": token index in seg["text"].split(),
+"w": word, "alts": [..], "why": [..], "ref": "2:255"?}].  Nothing here
+changes the transcript text itself: the reader decides.
+"""
+from __future__ import annotations
+
+import difflib
+import re
+
+HARAKAT = re.compile(r"[ؐ-ًؚ-ٰٟۖ-ۭـ]")
+LOW_P = 0.45
+
+
+def norm(w: str) -> str:
+    """One word, spelling-tolerant: no tashkeel, one alif, ة=ه, ى=ي, no punctuation."""
+    w = HARAKAT.sub("", w or "")
+    w = re.sub("[إأآٱا]", "ا", w).replace("ى", "ي").replace("ة", "ه")
+    w = w.replace("ء", "").replace("ؤ", "و").replace("ئ", "ي").replace("ۥ", "").replace("ۦ", "")
+    return re.sub(r"[^\w]|_", "", w).lower()
+
+
+def _clean(w: str) -> str:
+    return re.sub(r"^[\s.,،؛;:!?؟«»\"']+|[\s.,،؛;:!?؟«»\"']+$", "", w or "")
+
+
+def _add(seg: dict, i: int, word: str, alts: list[str], why: str, ref: str | None = None):
+    lst = seg.setdefault("doubt", [])
+    cur = next((d for d in lst if d["i"] == i), None)
+    if cur is None:
+        cur = {"i": i, "w": _clean(word), "alts": [], "why": []}
+        lst.append(cur)
+    for a in alts:
+        a = _clean(a)
+        if a and norm(a) != norm(cur["w"]) and a not in cur["alts"] and len(cur["alts"]) < 3:
+            cur["alts"].append(a)
+    if why not in cur["why"]:
+        cur["why"].append(why)
+    if ref:
+        cur["ref"] = ref
+    lst.sort(key=lambda d: d["i"])
+
+
+def locate(segs: list[dict]) -> list[tuple[int, int]]:
+    """Flat word index -> (segment index, token index). Segments carry their
+    words in seg["_w"] (removed by finish())."""
+    out = []
+    for si, s in enumerate(segs):
+        acc = ""
+        for w in s.get("_w") or []:
+            out.append((si, len(acc.split())))
+            acc += w["word"]
+    return out
+
+
+def from_low_probability(segs: list[dict]):
+    for s in segs:
+        acc = ""
+        for w in s.get("_w") or []:
+            p = w.get("p")
+            if p is not None and p < LOW_P and len(norm(w["word"])) > 1:
+                _add(s, len(acc.split()), w["word"], [], "low")
+            acc += w["word"]
+
+
+def from_second_model(segs: list[dict], other_words: list[str]) -> int:
+    """Align the main words with the second model's words; mark each disagreement."""
+    pos = locate(segs)
+    main = [w for s in segs for w in (s.get("_w") or [])]
+    if not main or not other_words:
+        return 0
+    a = [norm(w["word"]) for w in main]
+    b = [norm(w) for w in other_words]
+    n = 0
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        alt = " ".join(_clean(w) for w in other_words[j1:j2]).strip()
+        if i1 == i2:  # the second model heard extra words here: attach them to the word before
+            if i1 == 0 or j2 - j1 > 3:  # a whole extra sentence is not a word doubt
+                continue
+            k = i1 - 1
+            si, ti = pos[k]
+            _add(segs[si], ti, main[k]["word"], [f'{_clean(main[k]["word"])} {alt}'], "models")
+            n += 1
+            continue
+        if i2 - i1 > 4:  # a long run of difference: a missed or extra sentence, not a word doubt
+            continue
+        for k in range(i1, i2):
+            si, ti = pos[k]
+            _add(segs[si], ti, main[k]["word"], [alt] if alt else ["(—)"], "models")
+            n += 1
+    return n
+
+
+def _mkey(w: str) -> str:
+    """Spelling skeleton for the mushaf compare: the Uthmani script often drops a
+    long alif (ٱلصَّٰدِقُونَ = الصادقون), so medial alifs are ignored."""
+    k = norm(w)
+    return k[:1] + k[1:].replace("ا", "") if k else ""
+
+
+def from_mushaf(segs: list[dict]) -> int:
+    """A line that recites Quran: words that differ from the mushaf get the exact mushaf word.
+    A spoken line can run over several ayahs, so each candidate ayah is read with its neighbours."""
+    try:
+        import study
+        book = study.mushaf()
+        if not book:
+            return 0
+    except Exception:  # noqa: BLE001
+        return 0
+    n = 0
+    for s in segs:
+        toks = s["text"].split()
+        if len(toks) < 4:
+            continue
+        a = [_mkey(t) for t in toks]
+        best = None
+        for su, ay in study._local_candidates(s["text"], limit=4):
+            ex, refs = [], []
+            for k in range(max(1, ay - 1), ay + 3):
+                for t in (book.get(f"{su}:{k}") or "").split():
+                    if _mkey(t):
+                        ex.append(t)
+                        refs.append(f"{su}:{k}")
+            if not ex:
+                continue
+            sm = difflib.SequenceMatcher(None, a, [_mkey(t) for t in ex], autojunk=False)
+            hit = sum(b.size for b in sm.get_matching_blocks())
+            if hit >= 4 and (best is None or hit > best[0]):
+                best = (hit, ex, refs, sm)
+        if not best:
+            continue
+        hit, ex, refs, sm = best
+        blocks = [b for b in sm.get_matching_blocks() if b.size]
+        lo, hi = blocks[0].a, blocks[-1].a + blocks[-1].size
+        if hit / max(1, hi - lo) < 0.6:  # too loose: this line is talk, not a recitation
+            continue
+        for op, i1, i2, j1, j2 in sm.get_opcodes():
+            # inside the recited part, or the word just before/after it (often the last word of the ayah)
+            if op != "replace" or i2 < lo or i1 > hi or (i2 - i1) > 3:
+                continue
+            same = (i2 - i1) == (j2 - j1)
+            for k in range(i1, i2):
+                # word for word when the spans match; else the mushaf word at the same place
+                jj = j1 + (k - i1)
+                if jj >= j2:
+                    break
+                alt = ex[jj] if (same or j2 - j1 > i2 - i1) else " ".join(ex[j1:j2])
+                if difflib.SequenceMatcher(None, a[k], _mkey(alt)).ratio() >= 0.5:
+                    _add(s, k, toks[k], [alt], "mushaf", refs[jj])
+                    n += 1
+    return n
+
+
+def finish(segs: list[dict]) -> int:
+    """Drop the internal word lists; return how many words are marked."""
+    total = 0
+    for s in segs:
+        s.pop("_w", None)
+        if s.get("doubt"):  # a disagreement only in spelling marks has nothing to offer: drop it
+            s["doubt"] = [d for d in s["doubt"] if d["alts"] or d["why"] != ["models"]]
+            if not s["doubt"]:
+                del s["doubt"]
+        total += len(s.get("doubt") or [])
+    return total

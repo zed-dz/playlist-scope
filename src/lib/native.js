@@ -66,6 +66,14 @@ export const native = {
   },
   watchDownload(id, onEvent) { handlers.set(`dl:${id}`, onEvent); return () => handlers.delete(`dl:${id}`); },
   cancelDownload(id) { N()?.cancelDownload?.(id); },
+  // Stop every phone job now running (speech-to-text, OCR, AI): used by the Stop button.
+  stopAll() {
+    for (const [job, h] of [...handlers.entries()]) {
+      if (String(job).startsWith('dl')) continue;  // model downloads have their own Stop
+      try { N()?.cancelJob?.(job); } catch { /* ignore */ }
+      h({ type: 'error', message: 'Stopped.' });
+    }
+  },
   deleteModel(id) { N()?.deleteModel?.(id); },
 
   // The phone is paired with a PC (it may be off right now).

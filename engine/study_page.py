@@ -12,6 +12,8 @@ from urllib.parse import quote
 
 E = html.escape
 
+from doubts import norm as _norm1  # noqa: E402
+
 TYPE = {
     "quran": ("آية", "q"), "hadith": ("حديث", "h"), "athar": ("أثر", "a"),
     "poem": ("شعر", "p"), "scholar": ("قول عالم", "s"),
@@ -126,7 +128,33 @@ def _quality(doc: dict, en: bool) -> str:
     return f'<p class="aiq">{E(txt)}</p>'
 
 
-def render(doc: dict, token: str = "", media_url: str = "") -> str:
+def _marked(text: str, dl: list[dict] | None, en: bool) -> str:
+    """The line with each doubtful word marked and its alternatives beside it, «a / b»."""
+    if not dl:
+        return E(text)
+    toks = text.split(" ")
+    at = {d["i"]: d for d in dl if 0 <= d.get("i", -1) < len(toks)}
+    out = []
+    for i, t in enumerate(toks):
+        d = at.get(i)
+        if d and _norm1(t) != _norm1(d.get("w", "")):  # the line was edited since: skip the mark
+            d = None
+        if not d:
+            out.append(E(t))
+            continue
+        why = d.get("why") or []
+        cls = "dbt q" if "mushaf" in why else "dbt"
+        tip = ("Unsure word" if en else "كلمة غير مؤكَّدة") + (
+            (" · mushaf " if en else " · المصحف ") + d["ref"] if d.get("ref") else "")
+        alts = d.get("alts") or []
+        alt = (f'<small class="alts">«{" / ".join(E(a) for a in alts)}»</small>' if alts else "")
+        out.append(f'<span class="{cls}" title="{E(tip)}">{E(t)}</span>{alt}')
+    return " ".join(out)
+
+
+def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None = None,
+           checked: dict | None = None) -> str:
+    doubts = doubts or {}
     lines = doc.get("lines") or []
     secs = doc.get("sections") or []
     ev = doc.get("evidence") or []
@@ -156,7 +184,7 @@ def render(doc: dict, token: str = "", media_url: str = "") -> str:
             n = ln["n"]
             kind = ev_lines.get(n)
             cls = f' class="m-{TYPE.get(kind, ("", "o"))[1]}"' if kind else ""
-            cur.append(f'<span id="l{n}"{cls} data-t="{ln.get("start") or ""}">{E(ln["text"])}</span>')
+            cur.append(f'<span id="l{n}"{cls} data-t="{ln.get("start") or ""}">{_marked(ln["text"], doubts.get(n), en)}</span>')
             if not timed or (len(cur) >= 6 and ln["text"].rstrip().endswith((".", "؟", "!", "،"))):
                 paras.append(" ".join(cur)); cur = []
         if cur:
@@ -228,6 +256,7 @@ def render(doc: dict, token: str = "", media_url: str = "") -> str:
 
 <section id="matn" class="matn-wrap"><h2>{L["matnt"] if timed else L["textt"]} <small>{L["matns"] if timed else L["texts"]}</small></h2>
 <p class="note">{L["matnnote"] if timed else ""} <mark class="m-q">{TYPE_EN["quran"] if en else "آية"}</mark> <mark class="m-h">{TYPE_EN["hadith"] if en else "حديث"}</mark> <mark class="m-s">{TYPE_EN["scholar"] if en else "قول عالم"}</mark>{(" " + L["tapnote"]) if timed and media_url else ""}</p>
+{_doubt_note(doubts, checked, en)}
 {"".join(matn)}</section>
 
 {'<section id="rev" class="card">' if has_rev else ""}
@@ -343,8 +372,28 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--verd);outline-offse
 html.en body{font:400 17.5px/1.75 "Source Serif 4",Georgia,serif}
 html.en h1,html.en h2{font-family:"Source Serif 4",Georgia,serif;letter-spacing:-.01em}
 html.en .matn p{text-align:left;line-height:1.8}
+.dbt{text-decoration:underline wavy #B4436C;text-decoration-thickness:1.5px;text-underline-offset:5px;cursor:help}
+.dbt.q{text-decoration-color:var(--verd)}
+.alts{font:500 .78em "IBM Plex Sans Arabic",sans-serif;color:#B4436C;margin-inline:3px;white-space:nowrap}
+.dbt.q+.alts{color:var(--verd);font-family:"Amiri Quran","Amiri",serif;font-size:.95em}
+.dbt-note{border-inline-start:3px solid #B4436C;padding-inline-start:10px}
 .aiq{margin:12px 0 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(201,162,92,.45);background:rgba(201,162,92,.10);font-size:.85rem;line-height:1.6}
 """
+
+
+def _doubt_note(doubts: dict, checked: dict | None, en: bool) -> str:
+    n = sum(len(v) for v in doubts.values())
+    if not n and not checked:
+        return ""
+    if en:
+        how = ("Two speech models listened; " if checked else "") + "a word they heard differently, or that sounded unclear, is underlined with the other possible words in «»."
+        q = " Green = the exact word from the mushaf (the line recites an ayah)."
+        txt = f"{n} unsure words. {how}{q} Listen to the line to decide."
+    else:
+        how = ("استمع نموذجان للتفريغ؛ " if checked else "") + "الكلمة التي اختلفا فيها أو لم تتضح تحتها خط، وبجانبها الاحتمالات الأخرى بين «»."
+        q = " الأخضر = اللفظ من المصحف (السطر فيه تلاوة آية)."
+        txt = f"{_ar(n)} كلمة غير مؤكَّدة. {how}{q} استمع إلى السطر لتتأكد."
+    return f'<p class="note dbt-note"><span class="dbt">{"word" if en else "كلمة"}</span> {E(txt)}</p>'
 
 
 def render_series(title: str, channel: str, rows: list[dict], token: str = "") -> str:

@@ -4,7 +4,7 @@ import StudyTools from './StudyTools.jsx';
 import { friendly } from './Toast.jsx';
 import { Storage } from '../lib/storage.js';
 import { native } from '../lib/native.js';
-import { subscribe, listNotes, onNotes, removeNote, addLink, addFiles, addMedia, remakeFull, dismiss, htmlKey, online as isOnline } from '../lib/phoneJobs.js';
+import { subscribe, listNotes, onNotes, removeNote, addLink, addFiles, addMedia, remakeFull, dismiss, stopJob, htmlKey, online as isOnline } from '../lib/phoneJobs.js';
 
 // Study without the PC: everything runs on this phone, with the cloud when there
 // is internet and the phone's own AI models when there is none.
@@ -155,7 +155,8 @@ export default function PhoneStudy({ toast }) {
         <small>{j.stage}</small>
         {j.progress != null && j.status === 'running' && <span className="tgx-meter" aria-hidden><i style={{ width: `${Math.round(j.progress * 100)}%` }} /></span>}
         {j.status === 'done' && j.row && <button className="tgx-pill done" onClick={() => setOpen(j.row)}>Read</button>}
-        {j.status === 'error' && <button className="btn-icon" aria-label="Dismiss" onClick={() => dismiss(j.id)}><Icon name="x" size={12} /></button>}
+        {(j.status === 'running' || j.status === 'waiting') && <button className="btn-icon" aria-label={`Stop ${j.title || ''}`} title="Stop" onClick={() => stopJob(j.id)}><Icon name="x" size={12} /></button>}
+        {(j.status === 'error' || j.status === 'stopped') && <button className="btn-icon" aria-label="Dismiss" onClick={() => dismiss(j.id)}><Icon name="trash" size={12} /></button>}
       </li>)}
     </ul>}
 

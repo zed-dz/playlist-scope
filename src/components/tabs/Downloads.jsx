@@ -161,7 +161,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
             <label className="text-xs" style={{ color: 'var(--text-2)' }}>Speech-to-text
               <select className="input-base mt-1" value={settings.whisper_backend || 'auto'} onChange={e => updateSetting({ whisper_backend: e.target.value })}>
                 <option value="auto">Auto (GPU if there is one, else cloud)</option>
-                <option value="local">This computer (Whisper large-v3)</option>
+                <option value="local">This computer (fast Whisper + Arabic double check)</option>
                 <option value="cloud">Cloud (Gemini, then Groq Whisper)</option>
               </select>
             </label>

@@ -171,13 +171,17 @@ function queue(title, source, work) {
   jobs = [{ id, title, source, stage: 'Waiting…', progress: null, status: 'waiting', made: Date.now() }, ...jobs];
   emit();
   chain = chain.then(async () => {
+    if (jobs.find(j => j.id === id)?.status === 'stopped') return;  // stopped while it waited
     upd(id, { status: 'running' });
-    const stage = (s, p = null) => upd(id, { stage: s, progress: p });
+    const stopped = () => jobs.find(j => j.id === id)?.status === 'stopped';
+    const stage = (s, p = null) => { if (stopped()) throw new Error('Stopped.'); upd(id, { stage: s, progress: p }); };
     try {
       const row = await work(id, stage);
+      if (stopped()) return;
       upd(id, { status: 'done', stage: row.skipped ? 'Phone busy: quick notes kept (full notes come when online)' : ({ quick: 'Quick notes (full notes come when online)', short: 'Notes by the phone AI' }[row.quality] || 'Full notes'), row });
       setTimeout(() => { jobs = jobs.filter(j => j.id !== id); emit(); }, 15000);
     } catch (e) {
+      if (stopped()) return;
       upd(id, { status: 'error', stage: e.message || String(e) });
     }
   });
@@ -185,6 +189,15 @@ function queue(title, source, work) {
 }
 
 export function dismiss(id) { jobs = jobs.filter(j => j.id !== id); emit(); }
+
+// Stop a job: a waiting one never starts; a running one stops its phone work now.
+export function stopJob(id) {
+  const j = jobs.find(x => x.id === id);
+  if (!j || !['waiting', 'running'].includes(j.status)) return;
+  const wasRunning = j.status === 'running';
+  upd(id, { status: 'stopped', stage: 'Stopped', progress: null });
+  if (wasRunning) native.stopAll();
+}
 
 // A link: YouTube (captions) or a web page. Both need the internet to fetch.
 export function addLink(url) {

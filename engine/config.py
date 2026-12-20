@@ -42,8 +42,9 @@ DEFAULT_SETTINGS = {
     "max_parallel_downloads": 3,
     "fragments_per_download": 8,
     "default_quality": "1080",
-    "whisper_model": "large-v3",
+    "whisper_model": "large-v3-turbo",  # fast first pass (~80x real time on an RTX 4070)
     "whisper_batched": True,
+    "arabic_double_check": True,  # Arabic: large-v3 listens again and marks every word the two models hear differently
     "auto_whisper": False,  # run Whisper automatically when YouTube only has auto-captions
     "auto_transcribe_downloads": False,  # transcribe every finished download
     "whisper_backend": "auto",  # auto | local (this PC's GPU/CPU) | cloud (Groq/Gemini speech APIs)

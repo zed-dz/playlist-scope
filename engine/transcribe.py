@@ -1,8 +1,18 @@
 """Whisper transcription on the local GPU (faster-whisper).
 
-Best accuracy for Arabic, English and French comes from Whisper large-v3.
-One GPU worker runs jobs one at a time (VRAM is shared); the model stays
-loaded between jobs and unloads after 10 idle minutes to give the GPU back.
+Two passes (measured 2026-12-20 on the RTX 4070, a 5-min Arabic lesson):
+  1. large-v3-turbo, batched: 3.5 s (~80x real time). The transcript and the
+     notes start from this pass, so a 1-hour lesson is ready in about 1 minute.
+  2. Arabic only, when the GPU is free: large-v3 listens again (about 45-85 s for
+     the same 5 min, in the background) and every word the two models hear
+     differently is marked as doubtful, with the other model's words as
+     alternatives (see doubts.py). A new lesson always goes first.
+     Words in a recited ayah are also checked against the mushaf.
+Loading a model reads 1.6-3 GB from disk. On 2026-12-20, with RAM ~90% full
+and the disk busy paging, that read ran at 4-8 MB/s (minutes). So models stay
+loaded 30 minutes, and the fast pass uses the smaller turbo model.
+One GPU worker runs jobs one at a time (VRAM is shared); models stay loaded
+between jobs and unload after 30 idle minutes to give the GPU back.
 """
 from __future__ import annotations
 
@@ -11,6 +21,7 @@ import re
 import threading
 import time
 import uuid
+from queue import Empty
 from pathlib import Path
 from queue import Queue
 from typing import Callable
@@ -20,6 +31,7 @@ import yt_dlp
 from config import AUDIO_CACHE, TRANSCRIPT_CACHE, add_cuda_dll_dirs, load_settings
 from media import base_opts, segments_text
 import cloud_stt
+import doubts
 
 MODELS = {
     "large-v3": "large-v3",            # best quality, ~3 GB
@@ -36,7 +48,7 @@ STYLE_PROMPTS = {
     "en": "Hello everyone. Here is an English transcript, with proper punctuation and capitalization.",
 }
 
-IDLE_UNLOAD_SEC = 600
+IDLE_UNLOAD_SEC = 1800  # 30 min: reloading a model from a busy disk can take minutes
 
 
 def cache_path(video_id: str) -> Path:
@@ -84,7 +96,8 @@ def split_by_words(words: list[dict], max_words: int = 16, max_sec: float = 7.0,
             text = "".join(w["word"] for w in cur).strip()
             text = re.sub(r"\s+", " ", text)
             if text:
-                lines.append({"start": round(cur[0]["start"], 2), "end": round(cur[-1]["end"], 2), "text": text})
+                lines.append({"start": round(cur[0]["start"], 2), "end": round(cur[-1]["end"], 2), "text": text,
+                              "_w": list(cur)})
         cur.clear()
 
     for w in words:
@@ -114,8 +127,12 @@ class Transcriber:
         self.jobs: dict[str, dict] = {}
         self.queue: Queue = Queue()
         self.lock = threading.RLock()
+        self.load_lock = threading.Lock()  # one model load at a time (warm-up + worker)
         self.model = None
         self.model_name = None
+        self.check_model = None      # large-v3, for the Arabic double check
+        self.checks: list[str] = []  # job ids whose transcript waits for the double check
+        self.parked: set[str] = set()  # paused jobs taken off the queue
         self.last_used = 0.0
         self.device = None
         self.on_done: Callable[[dict], None] | None = None
@@ -139,22 +156,90 @@ class Transcriber:
             }
             self.jobs[jid] = job
         self.queue.put(jid)
+        self.warm(job["model"])  # load the model while the audio downloads
         return dict(job)
+
+    def warm(self, name: str | None = None):
+        """Start loading the speech model in the background, so it is ready when
+        the audio is. Loading reads 1.6 GB from disk and can take minutes on a busy PC."""
+        if self.model is not None or self.load_lock.locked():
+            return
+        try:
+            if self._backend() != "local":
+                return
+        except Exception:
+            return
+
+        def go():
+            try:
+                self._load_model(name or "")
+                self.last_used = time.time()
+            except Exception:
+                pass
+        threading.Thread(target=go, daemon=True, name="whisper-warm").start()
 
     def get(self, jid: str) -> dict | None:
         with self.lock:
             j = self.jobs.get(jid)
-            return dict(j) if j else None
+            return {k: v for k, v in j.items() if not k.startswith("_")} if j else None
 
     def list(self) -> list[dict]:
         with self.lock:
-            return [{k: v for k, v in j.items() if k != "result"} for j in self.jobs.values()]
+            return [{k: v for k, v in j.items() if k != "result" and not k.startswith("_")} for j in self.jobs.values()]
 
     def cancel(self, jid: str):
         with self.lock:
             j = self.jobs.get(jid)
-            if j and j["status"] in ("queued", "running"):
+            if j and j["status"] in ("queued", "running", "paused"):
                 j["status"] = "canceled"
+            if j and j.get("check") in ("waiting", "running"):
+                j["check"] = "stopped"
+            self.parked.discard(jid)
+
+    def pause(self, jid: str):
+        """Hold a job. A running job stops at the next piece of audio and keeps its place."""
+        with self.lock:
+            j = self.jobs.get(jid)
+            if j and j["status"] in ("queued", "running"):
+                j["was"] = j["status"]
+                j["status"] = "paused"
+
+    def resume(self, jid: str):
+        with self.lock:
+            j = self.jobs.get(jid)
+            if not j or j["status"] != "paused":
+                return
+            if jid in self.parked:  # it never started: put it back in the line
+                self.parked.discard(jid)
+                j["status"] = "queued"
+                self.queue.put(jid)
+            else:
+                j["status"] = j.get("was") or "running"
+
+    def for_video(self, video_id: str) -> list[dict]:
+        with self.lock:
+            return [dict(j) for j in self.jobs.values() if j["video_id"] == video_id]
+
+    def forget(self, video_id: str):
+        """Stop every job of this video and drop it from the list."""
+        with self.lock:
+            ids = [k for k, j in self.jobs.items() if j["video_id"] == video_id]
+        for k in ids:
+            self.cancel(k)
+        with self.lock:
+            for k in ids:
+                self.jobs.pop(k, None)
+
+    def _wait_if_paused(self, jid: str) -> bool:
+        """Block while the job is paused. False when it was stopped meanwhile."""
+        while True:
+            j = self.get(jid)
+            if not j or j["status"] == "canceled":
+                return False
+            if j["status"] != "paused":
+                return True
+            self.last_used = time.time()  # keep the model loaded while paused
+            time.sleep(0.5)
 
     def status(self) -> dict:
         return {"loaded_model": self.model_name, "device": self.device,
@@ -175,6 +260,7 @@ class Transcriber:
                 if not busy:
                     self.model = None
                     self.model_name = None
+                    self.check_model = None
                     try:
                         import gc
                         gc.collect()
@@ -182,11 +268,19 @@ class Transcriber:
                         pass
 
     def _load_model(self, name: str, force_cpu: bool = False):
+        with self.load_lock:
+            return self._load_model_locked(name, force_cpu)
+
+    def _load_model_locked(self, name: str, force_cpu: bool = False):
         if name not in MODELS:
             name = load_settings().get("whisper_model", "large-v3")
             name = name if name in MODELS else "large-v3"
         if self.model is not None and self.model_name == name and not (force_cpu and self.device == "cuda"):
             return self.model
+        if self.check_model is not None:  # a different fast model: free the GPU first
+            self.check_model = None
+            import gc
+            gc.collect()
         add_cuda_dll_dirs()
         from faster_whisper import WhisperModel, BatchedInferencePipeline
         repo = MODELS.get(name, name)
@@ -214,7 +308,7 @@ class Transcriber:
         jid = job["id"]
 
         def hook(d):
-            if self.get(jid)["status"] == "canceled":
+            if not self._wait_if_paused(jid):
                 raise RuntimeError("canceled")
             if d.get("status") == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
@@ -231,15 +325,26 @@ class Transcriber:
 
     def _worker(self):
         while True:
-            jid = self.queue.get()
+            try:
+                jid = self.queue.get(timeout=2)
+            except Empty:
+                # nothing new to listen to: use the free GPU for the Arabic double check
+                if self.checks:
+                    self._run_check(self.checks.pop(0))
+                continue
             job = self.get(jid)
             if not job or job["status"] == "canceled":
+                continue
+            if job["status"] == "paused":
+                with self.lock:
+                    self.parked.add(jid)
                 continue
             self._update(jid, status="running", stage="audio", started=time.time())
             try:
                 audio = self._fetch_audio(job)
-                if self.get(jid)["status"] == "canceled":
+                if not self._wait_if_paused(jid):
                     continue
+                self._update(jid, audio=audio)
                 self._update(jid, stage="loading model", progress=0.1)
                 result = self._transcribe(jid, audio, job)
                 if self.get(jid)["status"] == "canceled":
@@ -248,8 +353,12 @@ class Transcriber:
                     # Silence or music only: say so instead of saving an empty
                     # transcript with a random language guess.
                     raise ValueError("No speech was found in this file.")
+                words2 = result.pop("_check_ready", None)
                 cache_path(job["video_id"]).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
                 self._update(jid, status="done", stage="done", progress=1.0, result=result, finished=time.time())
+                if words2 is not None:  # the Arabic double check runs when the GPU is free
+                    self._update(jid, check="waiting")
+                    self.checks.append(jid)
                 if self.on_done:
                     try:
                         self.on_done(self.get(jid))
@@ -258,6 +367,64 @@ class Transcriber:
             except Exception as e:
                 if self.get(jid)["status"] != "canceled":
                     self._update(jid, status="error", error=str(e)[:400])
+
+    def _run_check(self, jid: str):
+        """Arabic double check: large-v3 listens again; disagreements become marked words."""
+        job = self.get(jid)
+        if not job or job.get("check") != "waiting" or job["status"] != "done":
+            return
+        audio = job.get("audio")
+        cached = load_cached(job["video_id"])
+        if not audio or not Path(audio).exists() or not cached:
+            self._update(jid, check="skipped")
+            return
+        self._update(jid, check="running", check_progress=0.0)
+        try:
+            add_cuda_dll_dirs()
+            from faster_whisper import WhisperModel, BatchedInferencePipeline
+            if self.check_model is None:
+                # The fast model stays loaded, so a new lesson starts at once (reading a model
+                # from a busy disk took minutes on 2026-12-20). The check is slower with both
+                # models in 8 GB of VRAM, but it runs only when nothing else waits, and a new
+                # job stops it (it starts again later).
+                dev = self.device or "cuda"
+                m = WhisperModel(MODELS["large-v3"], device=dev, compute_type="float16" if dev == "cuda" else "int8")
+                self.check_model = BatchedInferencePipeline(model=m)
+            self.last_used = time.time()
+            segments, info = self.check_model.transcribe(audio, batch_size=8, language="ar", beam_size=5,
+                                                         vad_filter=True, word_timestamps=True)
+            other, dur = [], info.duration or 1
+            for sg in segments:
+                if not self._wait_if_paused(jid) or self.get(jid).get("check") == "stopped":
+                    self._update(jid, check="stopped")
+                    return
+                if not self.queue.empty():  # a new lesson waits: it goes first, the check later
+                    self._update(jid, check="waiting", check_progress=0.0)
+                    self.checks.insert(0, jid)
+                    return
+                other.extend(w.word for w in (sg.words or []))
+                self._update(jid, check_progress=round(min(1.0, sg.end / dur), 3))
+                self.last_used = time.time()
+            with self.lock:
+                seg_words = (self.jobs.get(jid) or {}).get("_seg_words") or []
+            segs = cached.get("segments") or []
+            if len(seg_words) != len(segs):
+                self._update(jid, check="skipped")
+                return
+            for s, ws in zip(segs, seg_words):
+                s["_w"] = ws
+            n = doubts.from_second_model(segs, other)
+            total = doubts.finish(segs)
+            cached["segments"] = segs
+            cached["checked"] = {"model": "large-v3", "disagreements": n, "marked": total, "at": time.time()}
+            cache_path(job["video_id"]).write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+            self._update(jid, check="done", check_progress=1.0, doubts=total, _seg_words=None)
+            if not self.checks:  # give the 3 GB of VRAM back until the next Arabic lesson
+                self.check_model = None
+                import gc
+                gc.collect()
+        except Exception as e:  # noqa: BLE001
+            self._update(jid, check="error", check_error=str(e)[:200])
 
     def _backend(self) -> str:
         """local = faster-whisper on this machine; cloud = Groq/Gemini speech APIs."""
@@ -281,6 +448,9 @@ class Transcriber:
                                    on_progress=lambda f: self._update(jid, progress=round(f, 3)),
                                    is_canceled=lambda: self.get(jid)["status"] == "canceled")
         segs = detect_hallucination_loops(res["segments"])
+        if res.get("lang") == "ar":
+            doubts.from_mushaf(segs)
+        doubts.finish(segs)
         return {
             "video_id": job["video_id"], "source": "whisper", "model": res["engine"], "device": "cloud",
             "lang": res["lang"], "lang_probability": None, "duration": round(res["duration"] or 0, 1),
@@ -303,6 +473,7 @@ class Transcriber:
             raise
 
     def _transcribe_once(self, jid: str, audio: str, job: dict) -> dict:
+        t0 = time.time()
         m = self._load_model(job["model"])
         self.last_used = time.time()
         lang = None if job["language"] == "auto" else job["language"]
@@ -314,7 +485,7 @@ class Transcriber:
             prompt_bits.append(title[:200])  # helps with names and product terms
         common = dict(language=lang, beam_size=5, vad_filter=True, word_timestamps=True,
                       initial_prompt=" ".join(prompt_bits) or None)
-        self._update(jid, stage="transcribing")
+        self._update(jid, stage="transcribing", model_used=job["model"])
         if load_settings().get("whisper_batched", True):
             segments, info = m["batched"].transcribe(audio, batch_size=8, **common)
         else:
@@ -324,16 +495,26 @@ class Transcriber:
         duration = info.duration or 1
         segs = []
         for s in segments:
-            if self.get(jid)["status"] == "canceled":
+            if not self._wait_if_paused(jid):
                 break
             if s.words:
-                segs.extend(split_by_words([{"start": w.start, "end": w.end, "word": w.word} for w in s.words]))
+                segs.extend(split_by_words([{"start": float(w.start), "end": float(w.end), "word": w.word,
+                                             "p": None if w.probability is None else round(float(w.probability), 3)}
+                                            for w in s.words]))
             elif s.text.strip():
                 segs.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()})
             self._update(jid, progress=round(0.1 + 0.9 * min(1.0, s.end / duration), 3))
             self.last_used = time.time()
         segs = detect_hallucination_loops(segs)
-        return {
+        arabic = (info.language or lang) == "ar"
+        if arabic:
+            doubts.from_low_probability(segs)
+            doubts.from_mushaf(segs)
+        check = arabic and load_settings().get("arabic_double_check", True) and job["model"] != "large-v3"
+        if check:
+            self._update(jid, _seg_words=[list(x.get("_w") or []) for x in segs])
+        marked = doubts.finish(segs)
+        out = {
             "video_id": job["video_id"],
             "source": "whisper",
             "model": job["model"],
@@ -344,4 +525,9 @@ class Transcriber:
             "segments": segs,
             "text": segments_text(segs),
             "created": time.time(),
+            "marked": marked,
+            "elapsed": round(time.time() - t0, 1),
         }
+        if check:
+            out["_check_ready"] = True
+        return out

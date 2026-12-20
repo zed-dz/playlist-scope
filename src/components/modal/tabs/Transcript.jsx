@@ -4,7 +4,7 @@ import { LANG_LABELS, langKey, isRTL } from '../../../lib/i18n.js';
 import { highlightMatches } from '../../../lib/markdown.jsx';
 import { activeIndex, download, fmtTime, parseTime, SOURCE_LABELS, timestampedText, toSRT, toVTT, transcriptText } from '../../../lib/transcript.js';
 import {
-  useEngine, startTranscription, transcribeJob, cancelTranscription, polishLines, translateLines,
+  useEngine, startTranscription, transcribeJob, cancelTranscription, pauseTranscription, transcriptFor, polishLines, translateLines,
 } from '../../../lib/engine.js';
 import { callClaude, parseJsonLoose } from '../../../lib/api.js';
 import { fetchFree, fetchViaSupadata, captionLang, setCaptionLang } from '../../../lib/ingest.js';
@@ -106,6 +106,22 @@ export default function TranscriptTab({
   }, [query, segments, second, hasSegments]);
 
   // ---------------------------------------------------------------- Whisper
+  const watchCheck = async (id, r) => {
+    for (let k = 0; k < 600; k++) {
+      await new Promise(res => setTimeout(res, 3000));
+      const s = await transcribeJob(id).catch(() => null);
+      if (!s || !['waiting', 'running'].includes(s.check)) {
+        if (s?.check === 'done') {
+          const t = await transcriptFor(video.id).catch(() => null);
+          if (t?.segments) {
+            onUpdate({ lang: t.lang, text: t.text, segments: t.segments, source: 'whisper', model: t.model, translations: {} });
+            toast.push(`Checked: ${s.doubts || 0} unsure word${s.doubts === 1 ? '' : 's'} marked`, { type: 'info' });
+          }
+        }
+        return;
+      }
+    }
+  };
   const runWhisper = async () => {
     try {
       const j = await startTranscription({ videoId: video.id, url: video.url, language: wLang, title: video.title });
@@ -120,6 +136,7 @@ export default function TranscriptTab({
           onUpdate({ lang: r.lang, text: r.text, segments: r.segments, source: 'whisper', model: r.model, translations: {} });
           setView('original');
           toast.push(`Transcribed: ${r.segments.length} lines (${LANG_LABELS[r.lang]?.label || r.lang})`, { type: 'success' });
+          if (s.check === 'waiting') watchCheck(j.id, r);  // Arabic: the second model marks unsure words
           break;
         }
         if (s.status === 'error' || s.status === 'canceled') {
@@ -300,7 +317,7 @@ ${timestampedText(base, 10, 90000)}`,
     setBusy(null);
   };
 
-  const whisperRunning = job && ['queued', 'running'].includes(job.status);
+  const whisperRunning = job && ['queued', 'running', 'paused'].includes(job.status);
   const busyLabel = { polish: 'Polishing with AI…', translate: 'Translating line by line…', skips: 'Looking for the intro, ads and outro…', share: 'Making the share page…' };
 
   if (!transcriptObj && !engine.online && !isYT) {
@@ -337,7 +354,12 @@ ${timestampedText(base, 10, 90000)}`,
               {LANGS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
             {whisperRunning ? (
-              <button className="btn-ghost text-xs" onClick={() => cancelTranscription(job.id)}><Icon name="x" size={12} /> Stop</button>
+              <>
+                <button className="btn-ghost text-xs" onClick={() => pauseTranscription(job.id, job.status === 'paused').then(r => r?.job && setJob?.(r.job)).catch(() => {})}>
+                  <Icon name={job.status === 'paused' ? 'play' : 'pause'} size={12} /> {job.status === 'paused' ? 'Resume' : 'Pause'}
+                </button>
+                <button className="btn-ghost text-xs" onClick={() => cancelTranscription(job.id)}><Icon name="x" size={12} /> Stop</button>
+              </>
             ) : (
               <button className="btn-primary text-xs" onClick={runWhisper} disabled={!!busy}>
                 <Icon name="mic" size={12} /> {transcriptObj?.source === 'whisper' ? 'Re-transcribe' : 'Transcribe with Whisper'}
@@ -348,7 +370,7 @@ ${timestampedText(base, 10, 90000)}`,
         {whisperRunning && (
           <div className="w-full">
             <div className="flex justify-between text-xs mb-1" style={{ color: 'var(--text-2)' }}>
-              <span>{job.status === 'queued' ? 'Waiting for the GPU…' : job.stage === 'audio' ? 'Getting the audio…' : job.stage === 'loading model' ? 'Loading Whisper large-v3…' : 'Transcribing…'}</span>
+              <span>{job.status === 'paused' ? 'Paused' : job.status === 'queued' ? 'Waiting for the GPU…' : job.stage === 'audio' ? 'Getting the audio…' : job.stage === 'loading model' ? 'Loading the speech model…' : 'Transcribing…'}</span>
               <span className="num">{Math.round((job.progress || 0) * 100)}%</span>
             </div>
             <div className="bar-track"><div className="bar-fill" style={{ width: `${(job.progress || 0) * 100}%` }} /></div>
@@ -525,7 +547,7 @@ ${timestampedText(base, 10, 90000)}`,
                     <div className={`tline ${i === active ? 'tline-active' : ''}`} onClick={() => onSeek(s.start)}>
                       <button className="tline-time num" onClick={(e) => { e.stopPropagation(); onSeek(s.start); }}>{fmtTime(s.start)}</button>
                       <span className="tline-body">
-                        <span className="tline-text" dir={showBoth ? 'auto' : undefined}>{query ? highlightMatches(s.text, query.trim()) : s.text}</span>
+                        <span className="tline-text" dir={showBoth ? 'auto' : undefined}>{query ? highlightMatches(s.text, query.trim()) : (s.doubt?.length && (showBoth || view === 'original') ? markDoubts(s.text, s.doubt) : s.text)}</span>
                         {second && <span className="tline-sub" dir="auto">{query ? highlightMatches(second[i]?.text || '', query.trim()) : second[i]?.text}</span>}
                       </span>
                       <button className={`tline-note-btn ${notes[k] ? 'has' : ''}`} aria-label="Add a note to this line" title="Note"
@@ -564,4 +586,20 @@ ${timestampedText(base, 10, 90000)}`,
       )}
     </div>
   );
+}
+
+
+// A word the speech models were not sure about: wavy underline, the other possible words in «».
+// Green = the exact word from the mushaf (the line recites an ayah).
+function markDoubts(text, doubt) {
+  const toks = text.split(' ');
+  const at = new Map(doubt.map(d => [d.i, d]));
+  return toks.map((t, i) => {
+    const d = at.get(i);
+    const sp = i ? ' ' : '';
+    if (!d) return sp + t;
+    const q = (d.why || []).includes('mushaf');
+    return <span key={i}>{sp}<span className={`tdbt${q ? ' q' : ''}`} title={q ? `Mushaf ${d.ref || ''}` : 'Unsure word'}>{t}</span>
+      {d.alts?.length ? <small className={`talts${q ? ' q' : ''}`}> «{d.alts.join(' / ')}»</small> : null}</span>;
+  });
 }

@@ -15,7 +15,10 @@ const STATE = {
   notes: { label: 'Writing notes', cls: 'run' },
   done: { label: 'Read', cls: 'done' },
   error: { label: 'Failed', cls: 'err' },
+  paused: { label: 'Paused', cls: 'wait' },
+  stopped: { label: 'Stopped', cls: 'err' },
 };
+const IDLE = ['done', 'error', 'stopped'];
 const SOURCES = [
   { id: 'all', label: 'All' },
   { id: 'youtube', label: 'YouTube', icon: 'youtube' },
@@ -66,6 +69,8 @@ export default function StudyTab({ toast, onGoTab }) {
     catch (e) { setErr(friendly(e.message)); }
   }, []);
   useEffect(() => { if (engine.online) refresh(); }, [engine.online, refresh]);
+  // The user is here to study: load the speech model now (it can take minutes on a busy PC).
+  useEffect(() => { if (engine.online) studyApi.warm(); }, [engine.online]);
   useEffect(() => {
     const onLink = (e) => {
       const d = e.detail; const url = typeof d === 'string' ? d : String(d?.url || '');
@@ -76,7 +81,7 @@ export default function StudyTab({ toast, onGoTab }) {
     return () => window.removeEventListener('ps-study-link', onLink);
   }, []);
 
-  const running = (items || []).some(it => it.status !== 'done' && it.status !== 'error') || jobs.some(j => j.status === 'running');
+  const running = (items || []).some(it => !IDLE.includes(it.status) || it.check) || jobs.some(j => j.status === 'running');
   useEffect(() => {
     if (!running) return;
     const t = setInterval(refresh, 4000);
@@ -142,6 +147,17 @@ export default function StudyTab({ toast, onGoTab }) {
     try { await studyApi.remake(it.video_id); toast?.push('Making the notes again…'); refresh(); }
     catch (e) { setErr(friendly(e.message)); }
   };
+  // pause / resume / stop / delete one lesson (its download, listening and notes together)
+  const control = async (it, action, files = false) => {
+    try {
+      const r = await studyApi.control(it.video_id, action, files);
+      const msg = { pause: 'Paused.', resume: 'Going on.', stop: 'Stopped. Tap “Try again” to start it again.',
+                    delete: `Deleted${r?.removed?.length ? ` (${r.removed.length} file${r.removed.length > 1 ? 's' : ''})` : ''}.` }[action];
+      toast?.push(msg, { type: action === 'delete' ? 'success' : 'info' });
+      await refresh();
+    } catch (e) { setErr(friendly(e.message)); }
+  };
+  const act = { onRemake: remake, onControl: control, toast };
 
   // series (playlist, book parts, Telegram series) become one card; the rest are single rows
   const view = useMemo(() => {
@@ -216,10 +232,12 @@ export default function StudyTab({ toast, onGoTab }) {
       </div>
       <ul className="tgx-series">
         {view.map(v => v.kind === 'series'
-          ? <Series key={`s:${v.name}`} g={v} open={openS === v.name} onToggle={() => setOpenS(o => o === v.name ? null : v.name)} onRemake={remake} />
-          : <li key={v.it.video_id} className="tgx-s stx-one"><Row it={v.it} onRemake={remake} /></li>)}
+          ? <Series key={`s:${v.name}`} g={v} open={openS === v.name} onToggle={() => setOpenS(o => o === v.name ? null : v.name)} act={act} />
+          : <li key={v.it.video_id} className="tgx-s stx-one"><Row it={v.it} act={act} /></li>)}
       </ul>
+      <TeachFinder toast={toast} sig={(items || []).filter(i => i.status === 'done').length} />
     </>}
+    <Folders toast={toast} />
     {items && items.length === 0 && !activeJobs.length && <p className="tgx-hint">Nothing yet. Paste a link above, or add a book or pictures. Your notes will be listed here.</p>}
   </section>;
 }
@@ -234,7 +252,7 @@ function Hero({ cloud }) {
   </header>;
 }
 
-function Series({ g, open, onToggle, onRemake }) {
+function Series({ g, open, onToggle, act }) {
   const done = g.rows.filter(r => r.status === 'done').length;
   const run = g.rows.filter(r => r.status !== 'done' && r.status !== 'error').length;
   const src = srcOf(g.rows[0]);
@@ -248,34 +266,138 @@ function Series({ g, open, onToggle, onRemake }) {
       {done > 0 && <a className="btn-ghost" href={studyApi.seriesUrl(g.name)} target="_blank" rel="noopener"><Icon name="book" size={14} /> Open the series</a>}
       <button className="btn-ghost" onClick={onToggle}>{open ? 'Hide parts' : 'Show parts'}</button>
     </div>
-    {open && <ol className="tgx-lessons">{g.rows.map(r => <li key={r.video_id}><Row it={r} onRemake={onRemake} inSeries /></li>)}</ol>}
+    {open && <ol className="tgx-lessons">{g.rows.map(r => <li key={r.video_id}><Row it={r} act={act} inSeries /></li>)}</ol>}
   </li>;
 }
 
-function Row({ it, onRemake, inSeries }) {
+function Row({ it, act, inSeries }) {
+  const [ask, setAsk] = useState(false);   // the delete question is open
   const st = STATE[it.status] || STATE.queued;
   const src = srcOf(it);
   const ar = isAr(it.title);
+  const live = !IDLE.includes(it.status);
+  const meta = it.status === 'error' ? <em>{it.error || 'Something went wrong.'}</em>
+    : it.status === 'done' ? <>{it.sections ? `${it.sections} sections` : ''}{it.evidence ? ` · ${it.evidence} quotes` : ''}{!inSeries && it.channel ? ` · ${it.channel}` : ''}
+        {it.check && <span className="stx-check"> · Checking unsure words{it.check_progress ? ` ${Math.round(it.check_progress * 100)}%` : '…'}</span>}</>
+    : it.status === 'listening' && it.progress ? `Listening · ${Math.round(it.progress * 100)}%` : st.label;
   const body = <>
     <span className="tgx-l-n" aria-hidden>{inSeries && it.lesson ? (ar ? arNum(it.lesson) : it.lesson) : <Icon name={ICON[src] || 'file'} size={13} />}</span>
     <span className="tgx-l-main">
       <span className="tgx-l-title" dir="auto">{it.title || it.video_id}</span>
-      <span className="tgx-l-meta">
-        {it.status === 'error' ? <em>{it.error || 'Something went wrong.'}</em>
-          : it.status === 'done' ? <>{it.sections ? `${it.sections} sections` : ''}{it.evidence ? ` · ${it.evidence} quotes` : ''}{!inSeries && it.channel ? ` · ${it.channel}` : ''}</>
-          : it.status === 'listening' && it.progress ? `Listening · ${Math.round(it.progress * 100)}%` : st.label}
-      </span>
+      <span className="tgx-l-meta">{meta}</span>
     </span>
   </>;
-  if (it.status === 'done') {
-    return <a className="tgx-l done" href={studyApi.pageUrl(it.video_id)} target="_blank" rel="noopener">
-      {body}<span className="tgx-pill done">Read</span>
-    </a>;
-  }
-  return <div className="tgx-l">
-    {body}
-    {it.status === 'error'
-      ? <button className="tgx-pill make" onClick={() => onRemake(it)}>Try again</button>
-      : <span className={`tgx-pill ${st.cls}`}>{st.label}</span>}
+  const share = async () => {
+    const url = studyApi.pageUrl(it.video_id);
+    try {
+      if (navigator.share) await navigator.share({ title: it.title || 'Study notes', url });
+      else { await navigator.clipboard.writeText(url); act.toast?.push?.('Link copied.'); }
+    } catch { /* closed the share sheet */ }
+  };
+  const tools = <span className="stx-ctl">
+    {(it.status === 'listening' || it.status === 'queued' || it.status === 'notes') &&
+      <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'pause')} aria-label="Pause" title="Pause"><Icon name="pause" size={14} /></button>}
+    {it.status === 'paused' &&
+      <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'resume')} aria-label="Resume" title="Resume"><Icon name="play" size={14} /></button>}
+    {live && <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'stop')} aria-label="Stop" title="Stop"><Icon name="x" size={14} /></button>}
+    {it.status === 'done' && <button type="button" className="stx-ic" onClick={share} aria-label="Share" title="Share"><Icon name="share" size={14} /></button>}
+    <button type="button" className="stx-ic del" onClick={() => setAsk(a => !a)} aria-expanded={ask} aria-label="Delete" title="Delete"><Icon name="trash" size={14} /></button>
+  </span>;
+  const confirm = ask && <div className="stx-ask" role="group" aria-label="Delete this lesson">
+    <p>Delete <b dir="auto">{it.title || it.video_id}</b>? This cannot be undone.</p>
+    <div>
+      <button type="button" className="btn-ghost" onClick={() => { setAsk(false); act.onControl(it, 'delete'); }}>Notes and transcript</button>
+      <button type="button" className="btn-ghost danger" onClick={() => { setAsk(false); act.onControl(it, 'delete', true); }}>Also the audio file</button>
+      <button type="button" className="btn-ghost" onClick={() => setAsk(false)}>Keep it</button>
+    </div>
   </div>;
+  if (it.status === 'done') {
+    return <div className="stx-wrap">
+      <div className="tgx-l done stx-rowd">
+        <a className="stx-open" href={studyApi.pageUrl(it.video_id)} target="_blank" rel="noopener">{body}<span className="tgx-pill done">Read</span></a>
+        {tools}
+      </div>
+      {confirm}
+    </div>;
+  }
+  return <div className="stx-wrap">
+    <div className="tgx-l">
+      {body}
+      {it.status === 'error' || it.status === 'stopped'
+        ? <button className="tgx-pill make" onClick={() => act.onRemake(it)}>Try again</button>
+        : <span className={`tgx-pill ${st.cls}`}>{st.label}</span>}
+      {tools}
+    </div>
+    {confirm}
+  </div>;
+}
+
+const KINDS = [
+  { id: '', label: 'Everything' }, { id: 'quran', label: 'Verses' }, { id: 'hadith', label: 'Hadith' },
+  { id: 'ruling', label: 'Rulings' }, { id: 'term', label: 'Terms' }, { id: 'benefit', label: 'Benefits' },
+  { id: 'question', label: 'Questions' }, { id: 'point', label: 'Key points' }, { id: 'line', label: 'Exact words' },
+];
+
+// Find & teach: every verse, hadith, ruling, term, benefit and question across all notes,
+// with search, so a student can find what to teach, share or revise.
+function TeachFinder({ toast, sig }) {
+  const [q, setQ] = useState('');
+  const [kind, setKind] = useState('');
+  const [res, setRes] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let on = true;
+    const t = setTimeout(() => studyApi.find(q.trim(), kind).then(r => on && setRes(r)).catch(() => on && setRes({ hits: [], counts: {}, total: 0 })), 250);
+    return () => { on = false; clearTimeout(t); };
+  }, [q, kind, open, sig]);
+  const copy = async (h) => {
+    const txt = `${h.text}${h.ref ? `\n— ${h.ref}` : ''}${h.extra ? `\n${h.extra}` : ''}\n(${h.title})`;
+    try { if (navigator.share) await navigator.share({ text: txt }); else { await navigator.clipboard.writeText(txt); toast?.push('Copied.'); } } catch {}
+  };
+  return <details className="stx-find" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary><Icon name="search" size={15} /> <b>Find &amp; teach</b><small>Verses, hadith, rulings, terms and questions from all your notes</small></summary>
+    <label className="sx-search"><Icon name="search" size={16} /><span className="sr-only">Search your notes</span>
+      <input type="search" dir="auto" value={q} onChange={e => setQ(e.target.value)} placeholder="Search a word, a topic, a verse…" /></label>
+    <div className="stx-filter" role="tablist" aria-label="What to find">
+      {KINDS.filter(k => !k.id || k.id !== 'line' || q.trim()).map(k =>
+        <button key={k.id || 'all'} role="tab" aria-selected={kind === k.id} className={kind === k.id ? 'on' : ''} onClick={() => setKind(k.id)}>
+          {k.label}{k.id && res?.counts?.[k.id] ? <span className="num">{res.counts[k.id]}</span> : null}
+        </button>)}
+    </div>
+    {!res ? <p className="tgx-hint">Looking…</p> : !res.hits.length ? <p className="tgx-hint">Nothing found{q ? ` for “${q}”` : ''}.</p> :
+      <ul className="stx-hits">{res.hits.map((h, i) => <li key={i} className={`k-${h.kind}`}>
+        <span className="stx-kind">{KINDS.find(k => k.id === h.kind)?.label}</span>
+        <p dir="auto" className="stx-hit-t">{h.text}</p>
+        {h.ref && <small dir="auto" className="stx-ref">{h.ref}</small>}
+        {h.extra && <p dir="auto" className="stx-hit-x">{h.extra}</p>}
+        <span className="stx-hit-a">
+          <a href={studyApi.pageUrl(h.video_id) + (h.line ? `#l${h.line}` : '')} target="_blank" rel="noopener" dir="auto">{h.title || 'Open'}</a>
+          <button type="button" className="stx-ic" onClick={() => copy(h)} aria-label="Share or copy" title="Share or copy"><Icon name="share" size={14} /></button>
+        </span>
+      </li>)}</ul>}
+    {res && res.total > res.hits.length && <p className="tgx-hint">Showing {res.hits.length} of {res.total}. Search to narrow it down.</p>}
+  </details>;
+}
+
+const fmtSize = (b) => b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b > 1e6 ? `${Math.round(b / 1e6)} MB` : b > 1e3 ? `${Math.round(b / 1e3)} KB` : `${b || 0} B`;
+
+// Where every file lives on the PC, with an Open button (on the PC itself).
+function Folders({ toast }) {
+  const [f, setF] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { if (open && !f) studyApi.folders().then(setF).catch(() => setF({ folders: [] })); }, [open, f]);
+  const go = async (key) => {
+    try { await studyApi.openFolder(key); } catch (e) { toast?.push(friendly(e.message), { type: 'error' }); }
+  };
+  return <details className="stx-find" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary><Icon name="folder" size={15} /> <b>Where your files are</b><small>Audio, transcripts and notes on your PC</small></summary>
+    {!f ? <p className="tgx-hint">Looking…</p> : <ul className="stx-folders">{f.folders.map(x => <li key={x.key}>
+      <span><b>{x.label}</b><code dir="ltr">{x.path}</code><small>{x.exists ? fmtSize(x.bytes) : 'Empty for now'}</small></span>
+      {f.can_open
+        ? <button type="button" className="btn-ghost" onClick={() => go(x.key)} disabled={!x.exists}><Icon name="folder" size={14} /> Open</button>
+        : <button type="button" className="btn-ghost" onClick={() => navigator.clipboard?.writeText(x.path).then(() => toast?.push('Path copied.'))}><Icon name="copy" size={14} /> Copy</button>}
+    </li>)}</ul>}
+    {f && !f.can_open && <p className="tgx-hint">Folders open on the PC itself. From the phone you can copy the path.</p>}
+  </details>;
 }

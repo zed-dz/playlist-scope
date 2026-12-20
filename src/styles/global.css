@@ -1163,3 +1163,43 @@
   .tgp-h { font-size: 1.4rem; }
   .tgp-pill { padding: 0 10px; font-size: .76rem; }
 }
+
+/* Study: one set of controls per lesson, Find & teach, folders */
+.stx-wrap + .stx-wrap, li + li > .stx-wrap { border-top: 1px solid var(--border); }
+.stx-wrap .tgx-l { border-top: 0 !important; }
+.stx-rowd { padding: 0 8px 0 0; }
+@media (max-width: 480px) { .stx-rowd .tgx-pill { display: none; } }
+.stx-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 12px 0 12px 8px; color: inherit; text-decoration: none; border-radius: 12px; }
+.stx-ctl { display: flex; gap: 2px; flex: none; }
+.stx-ic { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; border: 0; background: none; color: var(--text-2); cursor: pointer; }
+.stx-ic:hover, .stx-ic:focus-visible { background: var(--bg-2); color: var(--text-0); outline: none; }
+.stx-ic.del:hover, .stx-ic.del:focus-visible { color: var(--danger); }
+.stx-check { color: var(--accent-bright); }
+.stx-ask { margin: 0 8px 10px; padding: 12px; border-radius: 12px; border: 1px solid rgba(224, 123, 106, .45); background: rgba(224, 123, 106, .08); }
+.stx-ask p { margin: 0 0 10px; font-size: .9rem; }
+.stx-ask div { display: flex; flex-wrap: wrap; gap: 8px; }
+.stx-ask .danger { border-color: var(--danger); color: var(--danger); }
+.stx-find { margin-top: 18px; border: 1px solid var(--border); border-radius: 14px; padding: 4px 12px 12px; background: var(--bg-1); }
+.stx-find summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 52px; cursor: pointer; list-style: none; }
+.stx-find summary::-webkit-details-marker { display: none; }
+.stx-find summary small { flex-basis: 100%; margin: -6px 0 6px 23px; color: var(--text-2); font-size: .8rem; }
+.stx-find .sx-search { margin: 4px 0 10px; }
+.stx-hits { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.stx-hits li { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; background: var(--bg-0); }
+.stx-hits li.k-quran { border-inline-start: 3px solid var(--success); }
+.stx-hits li.k-hadith { border-inline-start: 3px solid var(--accent); }
+.stx-kind { font-size: .72rem; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.stx-hit-t { margin: 4px 0; font-family: 'Noto Naskh Arabic', serif; font-size: 1.05rem; line-height: 1.9; }
+.stx-hit-x { margin: 2px 0 0; color: var(--text-1); font-size: .88rem; line-height: 1.7; }
+.stx-ref { color: var(--success); }
+.stx-hit-a { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: .85rem; }
+.stx-hit-a a { color: var(--accent-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.stx-folders { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 8px; }
+.stx-folders li { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--border); }
+.stx-folders li > span { display: grid; gap: 2px; min-width: 0; }
+.stx-folders code { font-size: .74rem; color: var(--text-2); overflow-wrap: anywhere; }
+.stx-folders small { color: var(--text-2); font-size: .75rem; }
+.tdbt { text-decoration: underline wavy #e07ba0; text-underline-offset: 5px; text-decoration-thickness: 1.5px; cursor: help; }
+.tdbt.q { text-decoration-color: var(--success); }
+.talts { color: #e07ba0; font-size: .8em; white-space: nowrap; }
+.talts.q { color: var(--success); }

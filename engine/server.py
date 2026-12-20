@@ -29,7 +29,7 @@ from clips import ClipMaker  # noqa: E402
 from downloads import DownloadManager  # noqa: E402
 import llm  # noqa: E402
 import media  # noqa: E402
-from transcribe import MODELS, Transcriber, load_cached  # noqa: E402
+from transcribe import MODELS, Transcriber, cache_path, load_cached  # noqa: E402
 import cloud_stt  # noqa: E402
 import study  # noqa: E402
 
@@ -334,6 +334,12 @@ async def open_path(request: Request):
         if not raw:
             raise HTTPException(404, "file not found")
         p = Path(raw)
+    elif d.get("video_id"):
+        f = downloads.find_file(d["video_id"])
+        p = Path(f["filepath"]) if f else cache_path(d["video_id"])
+    elif d.get("folder"):
+        p = Path({x["key"]: x["path"] for x in _folders()}.get(d["folder"]) or config.load_settings()["download_dir"])
+        p.mkdir(parents=True, exist_ok=True)
     else:
         p = Path(config.load_settings()["download_dir"])
         p.mkdir(parents=True, exist_ok=True)
@@ -459,6 +465,41 @@ async def upload_file(request: Request):
     return {"video_id": video_id, "title": title, "kind": kind, "size": size, "job": job}
 
 
+def _folders() -> list[dict]:
+    dl = Path(config.load_settings()["download_dir"])
+    return [
+        {"key": "downloads", "label": "Your files (videos, audio, Telegram, uploads)", "path": str(dl)},
+        {"key": "telegram", "label": "Telegram audio", "path": str(dl / "Telegram")},
+        {"key": "uploads", "label": "Uploads (PDF, pictures, recordings)", "path": str(dl / "Uploads")},
+        {"key": "transcripts", "label": "Transcripts (word for word)", "path": str(config.TRANSCRIPT_CACHE)},
+        {"key": "notes", "label": "Study notes", "path": str(study.STUDY_DIR)},
+        {"key": "audio", "label": "Audio kept for listening (YouTube)", "path": str(config.AUDIO_CACHE)},
+    ]
+
+
+def _size(p: Path) -> int:
+    try:
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.is_dir() else (p.stat().st_size if p.exists() else 0)
+    except OSError:
+        return 0
+
+
+@app.post("/api/engine/warm")
+def engine_warm():
+    """The user opened the Add screen: start loading the speech model now, so a new
+    audio does not wait minutes for it. Nothing loads while the app is not in use."""
+    transcriber.warm()
+    return {"loaded": transcriber.model_name, "loading": transcriber.load_lock.locked()}
+
+
+@app.get("/api/engine/folders")
+def engine_folders(request: Request):
+    """Where the app keeps every file, with sizes. Opening a folder only works on the PC itself."""
+    can_open = config.HOST in LOCAL_HOSTS or _from_this_pc(request)
+    return {"can_open": can_open, "folders": [{**f, "bytes": _size(Path(f["path"])), "exists": Path(f["path"]).exists()}
+                                              for f in _folders()]}
+
+
 @app.get("/api/transcribe")
 def list_transcribe():
     return {"jobs": transcriber.list(), "status": transcriber.status()}
@@ -476,6 +517,15 @@ def get_transcribe(jid: str):
 def cancel_transcribe(jid: str):
     transcriber.cancel(jid)
     return {"ok": True}
+
+
+@app.post("/api/transcribe/{jid}/{action}")
+def transcribe_action(jid: str, action: str):
+    fn = {"pause": transcriber.pause, "resume": transcriber.resume, "stop": transcriber.cancel}.get(action)
+    if not fn:
+        raise HTTPException(400, "unknown action")
+    fn(jid)
+    return {"ok": True, "job": transcriber.get(jid)}
 
 
 @app.get("/api/transcript/{video_id}")
@@ -873,7 +923,8 @@ def study_list():
             rows[r["video_id"]] = r
     with study.queue.lock:
         pending = [(v, dict(i)) for v, i in study.queue.items.items() if i["status"] != "done"]
-    tjobs = {j["video_id"]: j for j in transcriber.list() if j["status"] in ("queued", "running", "error")}
+    tjobs = {j["video_id"]: j for j in transcriber.list() if j["status"] in ("queued", "running", "error", "paused")}
+    checks = {j["video_id"]: j for j in transcriber.list() if j.get("check") in ("waiting", "running")}
     for vid, it in pending:
         if vid in rows and it["status"] != "working":
             continue
@@ -881,6 +932,10 @@ def study_list():
         tj = tjobs.get(vid)
         if it["status"] == "error":
             status = "error"
+        elif it["status"] in ("paused", "stopped"):
+            status = it["status"]
+        elif tj and tj["status"] == "paused":
+            status = "paused"
         elif it["status"] == "working":
             status = "notes"
         elif tj and tj["status"] == "running":
@@ -896,6 +951,10 @@ def study_list():
                      "source": m.get("source") or "", "made": it.get("since"), "status": status,
                      "error": it.get("error") if status == "error" else ((tj or {}).get("error") if status == "error" else None),
                      "progress": (tj or {}).get("progress")}
+    for vid, cj in checks.items():  # notes are ready; the Arabic double check still runs
+        if vid in rows:
+            rows[vid]["check"] = cj["check"]
+            rows[vid]["check_progress"] = cj.get("check_progress")
     out = sorted(rows.values(), key=lambda r: -(r.get("made") or 0))
     return {"items": out, "jobs": [j for j in source_jobs.list() if time.time() - j["created"] < 6 * 3600]}
 
@@ -955,6 +1014,126 @@ async def study_add(request: Request):
     return {"ok": True, "video_id": vid}
 
 
+TEACH_KINDS = ("quran", "hadith", "ruling", "term", "benefit", "question", "point", "line")
+
+
+def _teach_items(d: dict):
+    """Everything in one note a student can teach, share or review, with where it is."""
+    for e in d.get("evidence") or []:
+        k = "quran" if e.get("type") == "quran" else "hadith" if e.get("type") in ("hadith", "athar") else "point"
+        txt = (e.get("exact") if e.get("verified") else "") or e.get("said") or ""
+        ref = f'{e.get("surah_name") or ""} {e.get("ayah_from") or ""}'.strip() if k == "quran" and e.get("verified") else (e.get("source") or "")
+        yield k, txt, (e.get("point") or ""), ref, e.get("line_from")
+    for r in d.get("rulings") or []:
+        if isinstance(r, dict):
+            yield "ruling", f'{r.get("issue", "")}: {r.get("ruling", "")}', r.get("evidence", ""), "", None
+    for t in d.get("terms") or []:
+        if isinstance(t, dict):
+            yield "term", t.get("term", ""), t.get("meaning", ""), "", None
+    for x in d.get("benefits") or []:
+        yield "benefit", str(x), "", "", None
+    for x in d.get("questions") or []:
+        yield "question", str(x), "", "", None
+    for x in d.get("key_points") or []:
+        yield "point", str(x), "", "", None
+
+
+@app.get("/api/study/find")
+def study_find(q: str = "", kind: str = "", limit: int = 60):
+    """Search every note: verses, hadith, rulings, terms, benefits, questions, key points
+    and (with a query) the word-for-word lines. kind narrows to one of TEACH_KINDS."""
+    from doubts import norm
+    words = [norm(w) for w in q.split() if norm(w)]
+    kinds = {kind} if kind in TEACH_KINDS else set(TEACH_KINDS)
+    if not words and kinds == set(TEACH_KINDS):
+        kinds.discard("line")
+    hits, counts = [], {}
+    for p in study.STUDY_DIR.glob("*.json"):
+        if p.name.startswith("_"):
+            continue
+        try:
+            d = __import__("json").loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        meta = {"video_id": d.get("video_id"), "title": d.get("title") or d.get("ai_title") or "", "series": d.get("series") or "",
+                "lesson": d.get("lesson"), "made": d.get("made") or 0}
+        items = list(_teach_items(d))
+        if words:
+            items += [("line", ln.get("text", ""), "", "", ln.get("n")) for ln in d.get("lines") or []]
+        for k, txt, extra, ref, line in items:
+            if not txt.strip():
+                continue
+            if words:
+                hay = " ".join(norm(w) for w in f"{txt} {extra}".split())
+                if not all(w in hay for w in words):
+                    continue
+            counts[k] = counts.get(k, 0) + 1
+            if k in kinds:
+                hits.append({**meta, "kind": k, "text": txt[:600], "extra": extra[:400], "ref": ref, "line": line})
+    order = {k: i for i, k in enumerate(TEACH_KINDS)}
+    hits.sort(key=lambda h: (order[h["kind"]], -h["made"], h.get("lesson") or 0))
+    return {"hits": hits[:max(1, min(300, limit))], "total": len(hits), "counts": counts}
+
+
+@app.post("/api/study/{video_id}/control")
+async def study_control(video_id: str, request: Request):
+    """One button set for any lesson: pause, resume, stop, or delete (notes, transcript,
+    and with files=true also the audio/video file this app downloaded for it)."""
+    d = await request.json()
+    action = d.get("action")
+    tjs = transcriber.for_video(video_id)
+    tg = _tg()
+    tgjs = [j for j in tg.list_jobs() if j.get("video_id") == video_id]
+    if action == "pause":
+        for j in tjs:
+            transcriber.pause(j["id"])
+        for j in tgjs:
+            tg.pause(j["id"])
+        study.queue.pause(video_id)
+    elif action == "resume":
+        for j in tjs:
+            transcriber.resume(j["id"])
+        for j in tgjs:
+            tg.resume(j["id"])
+        study.queue.resume(video_id)
+    elif action == "stop":
+        for j in tjs:
+            transcriber.cancel(j["id"])
+        for j in tgjs:
+            tg.cancel(j["id"])
+        study.queue.stop(video_id)
+    elif action == "delete":
+        removed = []
+        for j in tgjs:
+            tg.cancel(j["id"])
+        transcriber.forget(video_id)
+        study.queue.forget(video_id)
+        for p in (study.path(video_id), cache_path(video_id)):
+            if p.exists():
+                p.unlink()
+                removed.append(str(p))
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", video_id)[:120]
+        for p in config.AUDIO_CACHE.glob(f"{safe}.*"):
+            p.unlink(missing_ok=True)
+            removed.append(str(p))
+        if d.get("files"):
+            root = Path(config.load_settings()["download_dir"]).resolve()
+            while True:
+                f = downloads.find_file(video_id)
+                if not f:
+                    break
+                fp = Path(f["filepath"]).resolve()
+                if root in fp.parents:  # only files this app put in its own folder
+                    fp.unlink(missing_ok=True)
+                    removed.append(str(fp))
+                downloads.remove(f["id"])
+        _study_index.pop(study.path(video_id).name, None)
+        return {"ok": True, "removed": removed}
+    else:
+        raise HTTPException(400, "unknown action")
+    return {"ok": True}
+
+
 @app.get("/api/study/series.html")
 def study_series_page(series: str, request: Request):
     from fastapi.responses import HTMLResponse
@@ -978,7 +1157,10 @@ def study_html(video_id: str, request: Request):
     media = ""
     if downloads.find_file(video_id):
         media = f"/api/media/video/{video_id}" + (f"?token={token}" if token else "")
-    return HTMLResponse(study_page.render(doc, token=token, media_url=media))
+    tr = load_cached(video_id) or {}
+    segs = [x for x in (tr.get("segments") or []) if str(x.get("text", "")).strip()]
+    doubt = {i + 1: x["doubt"] for i, x in enumerate(segs) if x.get("doubt")}
+    return HTMLResponse(study_page.render(doc, token=token, media_url=media, doubts=doubt, checked=tr.get("checked")))
 
 
 @app.get("/api/study/{video_id}")

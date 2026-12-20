@@ -646,6 +646,25 @@ class StudyQueue:
                 return
             self.items[video_id] = {"meta": meta, "status": "waiting", "error": None, "since": time.time(), "tries": 0}
 
+    def _set(self, video_id: str, frm: tuple, to: str):
+        with self.lock:
+            it = self.items.get(video_id)
+            if it and it["status"] in frm:
+                it["status"] = to
+
+    def pause(self, video_id: str):
+        self._set(video_id, ("waiting",), "paused")
+
+    def resume(self, video_id: str):
+        self._set(video_id, ("paused", "stopped"), "waiting")
+
+    def stop(self, video_id: str):
+        self._set(video_id, ("waiting", "paused", "working"), "stopped")
+
+    def forget(self, video_id: str):
+        with self.lock:
+            self.items.pop(video_id, None)
+
     def state(self, video_id: str) -> dict | None:
         with self.lock:
             return dict(self.items[video_id]) if video_id in self.items else None
@@ -660,9 +679,13 @@ class StudyQueue:
                     if time.time() - it["since"] > 6 * 3600:
                         it.update(status="error", error="The audio was not written out in 6 hours.")
                     continue
+                if it["status"] != "waiting":  # paused or stopped meanwhile
+                    continue
                 it["status"] = "working"
                 try:
                     build(vid, it["meta"])
+                    if it["status"] == "stopped" or vid not in self.items:
+                        continue  # stopped or deleted while the AI wrote: keep nothing new
                     it["status"] = "done"
                 except Exception as e:  # noqa: BLE001
                     it["tries"] += 1

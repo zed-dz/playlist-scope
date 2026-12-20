@@ -498,6 +498,8 @@ class TG:
     def _worker(self, channel, items, jobs, language, transcriber, downloads):
         root = Path(config.load_settings()["download_dir"]) / "Telegram" / safe(channel.get("title") or str(channel["id"]), 60)
         for it, job in zip(items, jobs):
+            while job["status"] == "paused":
+                time.sleep(0.5)
             if job["status"] == "canceled":
                 continue
             try:
@@ -506,15 +508,26 @@ class TG:
                 ext = Path(it.get("file_name") or "").suffix or (".ogg" if it.get("kind") == "voice" else ".mp3")
                 dest = folder / f"{int(it['msg_id']):05d} - {safe(it.get('title') or '', 80)}{ext}"
                 if not (dest.exists() and dest.stat().st_size == (it.get("size") or -1)):
-                    job.update(status="running", stage="downloading")
-                    self._download(channel, it["msg_id"], dest, job)
+                    job.update(status="running" if job["status"] != "paused" else "paused", stage="downloading")
+                    while True:
+                        try:
+                            self._download(channel, it["msg_id"], dest, job)
+                            break
+                        except RuntimeError as e:
+                            if str(e) != "paused":
+                                raise
+                            while job["status"] == "paused":
+                                time.sleep(0.5)
+                            if job["status"] == "canceled":
+                                raise
                 job.update(file=str(dest), stage="transcribing", progress=0.0)
                 downloads.register_file(job["video_id"], str(dest), it.get("title") or dest.stem, "audio")
                 tj = transcriber.submit(job["video_id"], file=str(dest), language=language or "auto", title="")
                 job["transcribe_job"] = tj["id"]
                 job.update(status="done", stage="handed to Whisper", progress=1.0)
             except Exception as e:  # noqa: BLE001
-                job.update(status="error", error=str(e)[:300])
+                if job["status"] != "canceled":
+                    job.update(status="error", error=str(e)[:300])
 
     def _download(self, channel, msg_id, dest: Path, job: dict):
         part = dest.with_suffix(dest.suffix + ".part")
@@ -525,7 +538,13 @@ class TG:
             m = await c.get_messages(ent, ids=int(msg_id))
             if not m or not m.media:
                 raise RuntimeError("message has no file")
-            await c.download_media(m, file=str(part), progress_callback=lambda a, b: job.update(progress=round(a / max(1, b), 3)))
+            def prog(a, b):
+                if job["status"] == "paused":  # let go of the Telegram connection; start again on resume
+                    raise RuntimeError("paused")
+                if job["status"] == "canceled":
+                    raise RuntimeError("stopped")
+                job.update(progress=round(a / max(1, b), 3))
+            await c.download_media(m, file=str(part), progress_callback=prog)
         try:
             self.run(go(), 3600)
             part.replace(dest)
@@ -560,8 +579,20 @@ class TG:
     def cancel(self, jid: str):
         with self.lock:
             j = self.jobs.get(jid)
-            if j and j["status"] in ("queued",):
+            if j and j["status"] in ("queued", "running", "paused"):
                 j["status"] = "canceled"
+
+    def pause(self, jid: str):
+        with self.lock:
+            j = self.jobs.get(jid)
+            if j and j["status"] in ("queued", "running"):
+                j["was"], j["status"] = j["status"], "paused"
+
+    def resume(self, jid: str):
+        with self.lock:
+            j = self.jobs.get(jid)
+            if j and j["status"] == "paused":
+                j["status"] = j.get("was") or "queued"
 
 
 tg = TG()

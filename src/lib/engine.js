@@ -178,6 +178,8 @@ export async function startTranscription({ videoId, url, language = 'auto', mode
 
 export const transcribeJob = (id) => eFetch(`/api/transcribe/${id}`);
 export const cancelTranscription = (id) => eFetch(`/api/transcribe/${id}/cancel`, { method: 'POST' });
+export const transcriptFor = (videoId) => eFetch(`/api/transcript/${encodeURIComponent(videoId)}`);
+export const pauseTranscription = (id, resume = false) => eFetch(`/api/transcribe/${id}/${resume ? 'resume' : 'pause'}`, { method: 'POST' });
 export const listTranscriptions = () => eFetch('/api/transcribe');
 
 export async function polishLines(lines, title) {
@@ -272,6 +274,13 @@ export const studyApi = {
   job: (id) => eFetch(`/api/study/jobs/${encodeURIComponent(id)}`),
   add: (body) => eFetch('/api/study/add', { method: 'POST', body }),
   remake: (videoId) => eFetch(`/api/study/${encodeURIComponent(videoId)}/remake`, { method: 'POST' }),
+  // pause | resume | stop | delete (files: also the audio/video this app downloaded)
+  control: (videoId, action, files = false) => eFetch(`/api/study/${encodeURIComponent(videoId)}/control`, { method: 'POST', body: { action, files } }),
+  find: (q = '', kind = '') => eFetch(`/api/study/find?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(kind)}`),
+  folders: () => eFetch('/api/engine/folders'),
+  warm: () => eFetch('/api/engine/warm', { method: 'POST' }).catch(() => null),
+  openFolder: (folder) => eFetch('/api/open', { method: 'POST', body: { folder } }),
+  openFile: (video_id) => eFetch('/api/open', { method: 'POST', body: { video_id } }),
   pageUrl: (videoId) => withToken(`${ENGINE_BASE}/api/study/${encodeURIComponent(videoId)}.html`),
   seriesUrl: (name) => withToken(`${ENGINE_BASE}/api/study/series.html?series=${encodeURIComponent(name)}`),
 };
