@@ -19,6 +19,10 @@
 // Files on the phone are read with native.readChunk, so a big lecture never sits
 // in JS memory as one Blob. "/api/..." goes to the cloud via src/lib/apiBase.js.
 import { native } from './native.js';
+import { cloudToken } from './cloudEngine.js';
+
+// The owner's token lets the server use the free GPU (same quality as the PC).
+const owner = () => { const t = cloudToken(); return t ? { Authorization: `Bearer ${t}` } : {}; };
 
 const SMALL = 3.8 * 1024 * 1024;
 const WINDOW = 600;
@@ -83,11 +87,11 @@ const PIECE_BYTES = 3.4 * 1024 * 1024;
 const PIECE_SECONDS = 8 * 60;
 
 // One piece (raw bytes) -> segments in piece time.
-async function sendPiece(bytes, { name, mime, lang, engine = 'auto' }, signal) {
-  const q = new URLSearchParams({ op: 'piece', name, mime, engine, ...(lang ? { lang } : {}) });
+async function sendPiece(bytes, { name, mime, lang, seconds, engine = 'auto' }, signal) {
+  const q = new URLSearchParams({ op: 'piece', name, mime, engine, ...(lang ? { lang } : {}), ...(seconds ? { seconds: Math.ceil(seconds) } : {}) });
   for (let tries = 0; ; tries++) {
     try {
-      const r = await fetch(`/api/stt?${q}`, { method: 'POST', headers: { 'Content-Type': mime }, body: bytes, signal });
+      const r = await fetch(`/api/stt?${q}`, { method: 'POST', headers: { 'Content-Type': mime, ...owner() }, body: bytes, signal });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw Object.assign(new Error(j.error || `Cloud listening failed (${r.status}).`), { status: r.status });
       return j;
@@ -111,7 +115,8 @@ async function runPieces(pieces, total, opts, onProgress, signal) {
   for (let i = 0; i < pieces.length; i++) {
     const pc = pieces[i];
     onProgress?.(0.05 + 0.9 * (i / pieces.length), total ? `Listening ${Math.round((pc.start / total) * 100)}%` : `Listening · part ${i + 1} of ${pieces.length}`);
-    const j = await sendPiece(await pc.bytes(), { ...opts, name: pc.name, mime: pc.mime }, signal);
+    const j = await sendPiece(await pc.bytes(), { ...opts, lang: opts.lang || (lang !== 'auto' ? lang : undefined), name: pc.name, mime: pc.mime, seconds: pc.duration }, signal);
+    if (j.lang && j.lang !== 'auto' && lang === 'auto') lang = j.lang;
     if (!pc.duration) pc.duration = j.duration || 0;
     if (pieces[i + 1] && !pieces[i + 1].fixed) pieces[i + 1].start = pc.start + (pc.duration || 0);
     res.push(j);
@@ -119,6 +124,7 @@ async function runPieces(pieces, total, opts, onProgress, signal) {
   const dens = res.map((j, i) => (pieces[i].duration >= 60 ? charsOf(j) / pieces[i].duration : 0));
   const med = median(dens);
   for (let i = 0; i < pieces.length; i++) {
+    if (/^free-gpu/.test(res[i].model || '')) continue; // it already listened again to what it missed
     for (let t = 0; t < 2 && pieces[i].duration >= 60 && med && charsOf(res[i]) / pieces[i].duration < 0.75 * med; t++) {
       onProgress?.(0.96, `Listening again · part ${i + 1}`);
       const j2 = await sendPiece(await pieces[i].bytes(), { ...opts, name: pieces[i].name, mime: pieces[i].mime }, signal).catch(() => null);
@@ -334,12 +340,12 @@ async function sniff(src) {
   return 'other';
 }
 
-async function viaGroq(src, { name, mime, lang }, onProgress, signal) {
+async function viaGroq(src, { name, mime, lang, duration }, onProgress, signal) {
   onProgress?.(0.1, 'Sending the audio');
   const data = await src.read(0, src.size);
-  const q = new URLSearchParams({ op: 'groq', name: name || 'audio.m4a', mime: mime || 'application/octet-stream', ...(lang ? { lang } : {}) });
+  const q = new URLSearchParams({ op: 'groq', name: name || 'audio.m4a', mime: mime || 'application/octet-stream', ...(lang ? { lang } : {}), ...(duration ? { seconds: Math.ceil(duration) } : {}) });
   onProgress?.(0.35, 'Listening');
-  const r = await fetch(`/api/stt?${q}`, { method: 'POST', headers: { 'Content-Type': mime || 'application/octet-stream' }, body: data, signal });
+  const r = await fetch(`/api/stt?${q}`, { method: 'POST', headers: { 'Content-Type': mime || 'application/octet-stream', ...owner() }, body: data, signal });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Cloud listening failed (${r.status}).`), { status: r.status });
   onProgress?.(1, 'Done');
@@ -392,7 +398,7 @@ export async function cloudTranscribe(input, onProgress, { signal } = {}) {
   const { name = 'audio', mime = input.blob?.type || 'application/octet-stream', lang } = input;
   const src = sourceOf(input);
   if (src.size <= SMALL) {
-    try { return await viaGroq(src, { name, mime, lang }, onProgress, signal); }
+    try { return await viaGroq(src, { name, mime, lang, duration: Number(input.duration) || 0 }, onProgress, signal); }
     catch (e) { if (signal?.aborted || e.status === 403) throw e; /* else try Gemini */ }
   }
   let duration = Number(input.duration) || Number(src.info?.duration) || 0;

@@ -9,6 +9,8 @@ import { Storage } from './storage.js';
 import { native, blobToB64 } from './native.js';
 import { fetchSingleVideo } from './ingest.js';
 import { ocrImage } from './textTools.js';
+import { firstLink, isYouTubeLink, isVideoLink, siteName } from './links.js';
+import { grabFile, grabInCloud, canGrab } from './grab.js';
 
 export const INDEX = 'ps:study:cloud';
 export const htmlKey = (id) => `ps:study:doc:${id}`;
@@ -145,7 +147,7 @@ async function textFromPdf(file, stage) {
   return texts.filter(Boolean).join('\n\n');
 }
 
-async function transcript(input, stage) {
+export async function transcript(input, stage) {
   if (online()) {
     try {
       const { cloudTranscribe } = await import('./cloudStt.js');
@@ -204,20 +206,45 @@ export function stopJob(id) {
   if (wasRunning) native.stopAll();
 }
 
-// A link: YouTube (captions) or a web page. Both need the internet to fetch.
-export function addLink(url) {
-  if (/(youtube\.com|youtu\.be)\//i.test(url)) {
+// Any video link: get its sound, listen, write the notes.
+async function notesFromVideo(id, url, stage, known = {}) {
+  let tr, f = {};
+  if (canGrab()) {
+    f = await grabFile(url, stage);
+    tr = await transcript({ path: f.path, name: f.name, mime: f.mime, duration: f.duration }, stage);
+    native.deleteFile(f.path);
+  } else {
+    f = await grabInCloud(url, stage);
+    tr = f;
+  }
+  if (!(tr.text || '').trim()) throw new Error(`No speech was found in this ${siteName(url)} video.`);
+  const title = known.title || f.title || url;
+  const source = isYouTubeLink(url) ? 'youtube' : 'link';
+  const meta = { title, channel: known.channel || f.uploader || '', link: f.link || url, source };
+  return keep(id, await makeNotes({ ...tr, duration: f.duration || tr.duration }, meta, stage), { title, source });
+}
+
+// A link: a video from any site, or a web page. Both need the internet to fetch.
+export function addLink(raw) {
+  const url = firstLink(raw) || String(raw).trim();
+  if (isVideoLink(url) && !isYouTubeLink(url)) {
+    return queue(url, 'link', async (id, stage) => {
+      if (!online()) throw new Error('A video link needs the internet.');
+      return notesFromVideo(id, url, stage);
+    });
+  }
+  if (isYouTubeLink(url)) {
     return queue(url, 'youtube', async (id, stage) => {
       if (!online()) throw new Error('A YouTube video needs the internet.');
       stage('Getting the captions…');
       let v;
       for (let t = 0; t < 2; t++) {   // the free caption reader fails now and then: try twice
-        try { v = await fetchSingleVideo(url); break; } catch (e) { if (t) throw e; stage('Trying again…'); }
+        try { v = await fetchSingleVideo(url, { listen: false }); break; } catch (e) { if (t) throw e; stage('Trying again…'); }
       }
       const segs = (v.segments || []).filter(x => x.text?.trim());
       const meta = { title: v.title, channel: v.uploader, link: v.url || url, source: 'youtube' };
       const dur = v.duration_sec || (segs.length ? Math.round(segs[segs.length - 1].start + (segs[segs.length - 1].duration || 0)) : null);
-      if (segs.length < 3 && !(v.transcript || '').trim()) throw new Error('This video has no captions. Download the audio and add it as a file, or use the PC.');
+      if (segs.length < 3 && !(v.transcript || '').trim()) return notesFromVideo(id, v.url || url, stage, { title: v.title, channel: v.uploader });
       const res = await makeNotes({ segments: segs, text: v.transcript, duration: dur }, meta, stage);
       return keep(id, res, { title: v.title, source: 'youtube' });
     });
@@ -225,7 +252,12 @@ export function addLink(url) {
   return queue(url, 'web', async (id, stage) => {
     if (!online()) throw new Error('A web page needs the internet.');
     stage('Reading the page and writing the notes… (about 30 s)');
-    const res = { ...(await cloudNotes({ url })), quality: 'full' };
+    let res;
+    try { res = { ...(await cloudNotes({ url })), quality: 'full' }; }
+    catch (e) {   // almost no text on the page: maybe it is a video page
+      if (!canGrab()) throw e;
+      try { return await notesFromVideo(id, url, stage); } catch { throw e; }
+    }
     return keep(id, res, { source: 'web' });
   });
 }

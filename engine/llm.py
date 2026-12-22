@@ -203,6 +203,10 @@ def _claude_exe() -> str | None:
 def _sub_env() -> dict:
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+    if os.environ.get("PS_CLOUD"):  # a cloud engine has no sign-in of its own: the owner's plan key
+        tok = load_secrets().get("CLAUDE_CODE_OAUTH_TOKEN")
+        if tok:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = tok
     return env
 
 
@@ -221,7 +225,8 @@ def claude_sub_status(refresh: bool = False) -> dict:
             out = subprocess.run([exe, "auth", "status"], capture_output=True, timeout=30, env=_sub_env(),
                                  encoding="utf-8", errors="ignore").stdout
             st = json.loads(out[out.find("{"):]) if "{" in out else {}
-            if st.get("loggedIn") and st.get("authMethod") == "claude.ai":
+            if st.get("loggedIn") and (st.get("authMethod") == "claude.ai" or (
+                    os.environ.get("PS_CLOUD") and st.get("authMethod") == "oauth_token")):
                 val = {"ok": True, "why": "signed in with your Claude plan"}
             elif st.get("loggedIn"):
                 val = {"ok": False, "why": "Claude Code is signed in with an API key, not a plan"}

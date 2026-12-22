@@ -35,21 +35,8 @@ export const formatDateAgo = (iso) => {
 export const slugify = (s) =>
   (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 40);
 
-export const parseYouTubeUrl = (url) => {
-  if (!url) return null;
-  try {
-    const u = new URL(url.trim());
-    if (u.hostname.includes('youtu.be')) return { type: 'video', id: u.pathname.slice(1) };
-    if (u.searchParams.get('list')) {
-      const listId = u.searchParams.get('list');
-      const videoId = u.searchParams.get('v');
-      return { type: videoId ? 'playlist_with_video' : 'playlist', list: listId, id: videoId };
-    }
-    if (u.searchParams.get('v')) return { type: 'video', id: u.searchParams.get('v') };
-  } catch (e) { /* fall through */ }
-  return null;
-};
+export { parseYouTubeUrl } from './links.js';
 
-// Uploaded files (id "file-…") have no YouTube thumbnail: use a plain wave picture.
+// Only YouTube videos have a YouTube picture. Files and other sites (id "file-…", "vid-…") get a plain wave picture.
 const FILE_THUMB = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="#1c1815"/><g fill="#d4a373">' + [30, 60, 90, 50, 110, 70, 40, 95, 65, 35].map((h, i) => `<rect x="${70 + i * 18}" y="${90 - h / 2}" width="8" height="${h}" rx="4"/>`).join('') + '</g></svg>');
-export const thumb = (id, q = 'hq') => String(id || '').startsWith('file-') ? FILE_THUMB : `https://i.ytimg.com/vi/${id}/${q}default.jpg`;
+export const thumb = (id, q = 'hq') => !/^(?!vid-|file-)[\w-]{11}$/.test(String(id || '')) ? FILE_THUMB : `https://i.ytimg.com/vi/${id}/${q}default.jpg`;

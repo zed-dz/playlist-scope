@@ -36,7 +36,11 @@ from config import AUDIO_CACHE, TRANSCRIPT_CACHE, add_cuda_dll_dirs, load_settin
 from media import base_opts, segments_text
 import cloud_stt
 import doubts
+import free_gpu
+import gaps
+import media
 import second_ear
+from lines import split_by_words
 
 MODELS = {
     "large-v3": "large-v3",            # best quality, ~3 GB
@@ -84,47 +88,6 @@ def detect_hallucination_loops(segments: list[dict]) -> list[dict]:
             continue
         out.append(s)
     return out
-
-
-SENTENCE_END = re.compile(r"[.!?؟۔…]$")
-SOFT_BREAK = re.compile(r"[,،;:؛]$")
-
-
-def split_by_words(words: list[dict], max_words: int = 16, max_sec: float = 7.0, gap: float = 0.8) -> list[dict]:
-    """Batched Whisper returns ~30 s chunks. Re-cut them into subtitle-sized
-    lines using word timestamps: end a line at a full stop, at a pause, or
-    when it gets too long (soft-breaking at a comma when possible)."""
-    lines, cur = [], []
-
-    def flush():
-        if cur:
-            text = "".join(w["word"] for w in cur).strip()
-            text = re.sub(r"\s+", " ", text)
-            if text:
-                lines.append({"start": round(cur[0]["start"], 2), "end": round(cur[-1]["end"], 2), "text": text,
-                              "_w": list(cur)})
-        cur.clear()
-
-    for w in words:
-        if cur and (w["start"] - cur[-1]["end"]) > gap:
-            flush()
-        cur.append(w)
-        token = w["word"].strip()
-        dur = cur[-1]["end"] - cur[0]["start"]
-        if SENTENCE_END.search(token) and len(cur) >= 3:
-            flush()
-        elif len(cur) >= max_words or dur >= max_sec:
-            # back off to the last comma inside the line if there is one
-            cut = next((i for i in range(len(cur) - 1, 2, -1) if SOFT_BREAK.search(cur[i]["word"].strip())), None)
-            if cut is not None and cut < len(cur) - 1:
-                rest = cur[cut + 1:]
-                del cur[cut + 1:]
-                flush()
-                cur.extend(rest)
-            else:
-                flush()
-    flush()
-    return lines
 
 
 class Transcriber:
@@ -185,7 +148,7 @@ class Transcriber:
         if self.model is not None or self.load_lock.locked():
             return
         try:
-            if self._backend() != "local":
+            if self._backend() != "local" or self._use_free_gpu():
                 return
         except Exception:
             return
@@ -335,11 +298,17 @@ class Transcriber:
                 if total:
                     self._update(jid, progress=round(0.1 * d.get("downloaded_bytes", 0) / total, 3))
 
-        opts = base_opts(skip_download=False, format="bestaudio[ext=m4a]/bestaudio/best",
-                         outtmpl=str(out) + ".%(ext)s", noplaylist=True, progress_hooks=[hook],
+        opts = base_opts(skip_download=False, format=media.SOUND,
+                         outtmpl=str(out) + ".%(ext)s", noplaylist=True, playlist_items="1", progress_hooks=[hook],
                          concurrent_fragment_downloads=8)
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(job["url"], download=True)
+            if info and info.get("entries"):  # a post with several clips: the first one
+                info = next((e for e in info["entries"] if e), info)
+            if not info:
+                raise ValueError("This video is for adults only. Fahm does not open it.")
+            if media.no_sound(info):
+                raise ValueError("This video has no sound, so there are no words to write.")
             reqs = info.get("requested_downloads") or []
             return reqs[0]["filepath"] if reqs else ydl.prepare_filename(info)
 
@@ -517,6 +486,53 @@ class Transcriber:
             pass
         return "cloud" if cloud_stt.available() else "local"
 
+    @staticmethod
+    def _use_free_gpu() -> bool:
+        """The owner's free cloud GPU, only on a machine that has none."""
+        if not load_settings().get("free_gpu", True) or not free_gpu.available():
+            return False
+        try:
+            import ctranslate2
+            return ctranslate2.get_cuda_device_count() == 0
+        except Exception:  # noqa: BLE001
+            return True
+
+    def _transcribe_free_gpu(self, jid: str, audio: str, job: dict) -> dict:
+        t0 = time.time()
+        lang = None if job["language"] == "auto" else job["language"]
+        self._update(jid, stage="transcribing", model_used=job["model"])
+
+        def on_cpu(file, lng):
+            self._load_model(job["model"], force_cpu=True)
+            segments, info = self.model["batched"].transcribe(file, batch_size=8, beam_size=5, vad_filter=True, word_timestamps=True,
+                                                              language=lng, initial_prompt=self._prompt(job, lng))
+            segs = [{"start": s.start, "end": s.end, "text": s.text,
+                     "words": [[w.start, w.end, w.word, w.probability] for w in s.words or []]} for s in segments]
+            for ws in gaps.fill(self.model["base"], gaps.samples(file), gaps.flat(segs), info.language):
+                segs.append(gaps.as_segment(ws))
+            return {"segments": segs, "lang": info.language, "lang_probability": info.language_probability}
+
+        try:
+            res = free_gpu.listen(audio, lang, self._prompt(job, lang) or "", cpu=on_cpu,
+                                  progress=lambda f: self._update(jid, progress=round(0.1 + 0.9 * f, 3)),
+                                  note=lambda n: self._update(jid, note=n),
+                                  stop=lambda: not self._wait_if_paused(jid))
+        except InterruptedError:
+            raise RuntimeError("canceled") from None
+        segs = []
+        for s in res["segments"]:
+            if s["words"]:
+                segs.extend(split_by_words(s["words"]))
+            elif s["text"].strip():
+                segs.append({"start": round(s["start"], 2), "end": round(s["end"], 2), "text": s["text"].strip()})
+        segs.sort(key=lambda x: x["start"])
+        return self._finish(jid, job, segs, res["lang"], res["lang_probability"], res["duration"], "free-gpu", t0)
+
+    @staticmethod
+    def _prompt(job: dict, lang: str | None) -> str | None:
+        title = (job.get("title") or "").strip()  # helps with names and product terms
+        return " ".join(x for x in (STYLE_PROMPTS.get(lang or ""), title[:200]) if x) or None
+
     def _transcribe_cloud(self, jid: str, audio: str, job: dict) -> dict:
         lang = None if job["language"] == "auto" else job["language"]
         title = (job.get("title") or "").strip()
@@ -538,6 +554,11 @@ class Transcriber:
     def _transcribe(self, jid: str, audio: str, job: dict) -> dict:
         if self._backend() == "cloud":
             return self._transcribe_cloud(jid, audio, job)
+        if self._use_free_gpu():
+            try:
+                return self._transcribe_free_gpu(jid, audio, job)
+            except free_gpu.NoGpu as e:  # used up for today, or asleep: this machine does it
+                self._update(jid, progress=0.1, note=f"{str(e)[:1].upper()}{str(e)[1:]}. This computer listens instead: slower, same quality.")
         # CUDA DLL problems often show up only at the first inference, not at load.
         try:
             return self._transcribe_once(jid, audio, job)
@@ -555,14 +576,8 @@ class Transcriber:
         m = self._load_model(job["model"])
         self.last_used = time.time()
         lang = None if job["language"] == "auto" else job["language"]
-        title = (job.get("title") or "").strip()
-        prompt_bits = []
-        if lang and lang in STYLE_PROMPTS:
-            prompt_bits.append(STYLE_PROMPTS[lang])
-        if title:
-            prompt_bits.append(title[:200])  # helps with names and product terms
         common = dict(language=lang, beam_size=5, vad_filter=True, word_timestamps=True,
-                      initial_prompt=" ".join(prompt_bits) or None)
+                      initial_prompt=self._prompt(job, lang))
         self._update(jid, stage="transcribing", model_used=job["model"])
         if str((self.get(jid) or {}).get("note") or "").startswith("Your PC memory"):
             self._update(jid, note=None)  # the model is loaded: the memory note no longer applies
@@ -583,10 +598,23 @@ class Transcriber:
                                             for w in s.words]))
             elif s.text.strip():
                 segs.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()})
-            self._update(jid, progress=round(0.1 + 0.9 * min(1.0, s.end / duration), 3))
+            self._update(jid, progress=round(0.1 + 0.8 * min(1.0, s.end / duration), 3))
             self.last_used = time.time()
+        if (self.get(jid) or {}).get("status") != "canceled":
+            # fast mode drops whole sentences: listen again wherever there is speech and no text
+            self._update(jid, stage="looking for missed sentences")
+            heard = [w for x in segs for w in (x.get("_w") or [{"start": x["start"], "end": x["end"]}])]
+            for ws in gaps.fill(m["base"], gaps.samples(audio), heard, info.language or lang,
+                                stop=lambda: not self._wait_if_paused(jid)):
+                segs.extend(split_by_words(ws))
+                self.last_used = time.time()
+            segs.sort(key=lambda x: x["start"])
+        return self._finish(jid, job, segs, info.language, info.language_probability, duration, self.device, t0)
+
+    def _finish(self, jid: str, job: dict, segs: list[dict], lang: str | None, lang_p: float | None,
+                duration: float, device: str | None, t0: float) -> dict:
         segs = detect_hallucination_loops(segs)
-        arabic = (info.language or lang) == "ar"
+        arabic = lang == "ar"
         if arabic:
             doubts.from_low_probability(segs)
             doubts.from_mushaf(segs)
@@ -599,9 +627,10 @@ class Transcriber:
             "video_id": job["video_id"],
             "source": "whisper",
             "model": job["model"],
-            "device": self.device,
-            "lang": info.language,
-            "lang_probability": round(info.language_probability or 0, 3),
+            "device": device,
+            "gaps_checked": gaps.VERSION,
+            "lang": lang,
+            "lang_probability": round(lang_p or 0, 3),
             "duration": round(duration, 1),
             "segments": segs,
             "text": segments_text(segs),

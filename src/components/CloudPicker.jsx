@@ -1,11 +1,11 @@
-// "The PC is off" choice: same engine on a cloud GPU, on Vercel, or the phone alone.
+// "The PC is off" choice: the cloud engine with a free GPU, without one, or the phone alone.
 // The choice is remembered; next time the app goes there by itself.
 import { useEffect, useRef, useState } from 'react';
-import { startCloud, cloudToken, getPref, setPref } from '../lib/cloudEngine.js';
+import { startCloud, cloudInfo, cloudToken, getPref, setPref } from '../lib/cloudEngine.js';
 
 const CHOICES = [
-  { id: 'gpu', title: 'Cloud GPU', note: 'Same engine and quality as the PC. Fastest.' },
-  { id: 'sandbox', title: 'Vercel cloud', note: 'Same engine and quality. No GPU: a 1-hour lesson takes about 15 min.' },
+  { id: 'gpu', title: 'Cloud GPU (free)', note: 'Same quality as the PC. Fastest. When the free minutes of the day end, the cloud goes on without the GPU by itself.' },
+  { id: 'sandbox', title: 'Vercel cloud', note: 'Same quality, no GPU: a 1-hour lesson takes about 15 min.' },
   { id: 'phone', title: 'This phone only', note: 'Works offline. Lower quality: about 3x the transcript errors of the PC, simpler notes.' },
 ];
 
@@ -14,6 +14,7 @@ export default function CloudPicker() {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [info, setInfo] = useState('');
+  const [used, setUsed] = useState(null);
   const tried = useRef(false);
   const hasKey = !!cloudToken();
 
@@ -23,6 +24,12 @@ export default function CloudPicker() {
     if (id === 'phone') { setInfo('Phone mode: notes, recording and pictures work on this phone, offline.'); return; }
     try { await startCloud(id, setBusy); } catch (e) { setBusy(''); setErr(e.message || String(e)); }
   }
+
+  // What the cloud engine used of its monthly limit (it stops by itself at the limit).
+  useEffect(() => {
+    if (!hasKey) return;
+    cloudInfo().then(i => { if (i.sandbox?.spent != null) setUsed(i.sandbox); }).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The owner chose a cloud engine before: go there by itself, once per visit.
   useEffect(() => {
@@ -48,6 +55,7 @@ export default function CloudPicker() {
       {busy && <p className="text-sm" style={{ color: 'var(--text-1)' }} role="status">{busy}</p>}
       {info && <p className="text-sm" style={{ color: 'var(--text-1)' }}>{info}</p>}
       {err && <p className="text-sm" style={{ color: 'var(--danger)' }}>{err}</p>}
+      {used && <p className="text-xs" style={{ color: 'var(--text-3)' }}>Cloud used this month: ${used.spent.toFixed(2)} of ${used.cap}. It stops at the limit, so there is no extra bill.</p>}
       {!hasKey && <p className="text-xs" style={{ color: 'var(--text-3)' }}>Open the app once at home on the PC Wi-Fi: the phone then gets the cloud key by itself.</p>}
     </div>
   );

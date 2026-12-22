@@ -48,6 +48,7 @@ DEFAULT_SETTINGS = {
     "auto_whisper": False,  # run Whisper automatically when YouTube only has auto-captions
     "auto_transcribe_downloads": False,  # transcribe every finished download
     "whisper_backend": "auto",  # auto | local (this PC's GPU/CPU) | cloud (Groq/Gemini speech APIs)
+    "free_gpu": True,  # no GPU here: listen on the owner's free Hugging Face GPU first (free_gpu.py)
     "ai_backend": "auto",  # auto (free cloud keys, local last) | local (this PC's model first) | local_only
 }
 
@@ -146,7 +147,7 @@ def add_cuda_dll_dirs() -> None:
 import re as _re
 
 # Any KEY_NAME that looks like a provider key or engine setting is accepted.
-SECRET_RE = _re.compile(r"^(?:[A-Z0-9]+_API_KEY(?:_[A-Z0-9]+)?|GOOGLE_AI_KEY_\d+|LOCAL_LLM_URL|PS_ACCESS_TOKEN|YTDLP_PROXY|YTDLP_COOKIES_FILE|TELEGRAM_API_ID|TELEGRAM_API_HASH)$")
+SECRET_RE = _re.compile(r"^(?:[A-Z0-9]+_API_KEY(?:_[A-Z0-9]+)?|GOOGLE_AI_KEY_\d+|LOCAL_LLM_URL|PS_ACCESS_TOKEN|YTDLP_PROXY|YTDLP_COOKIES_FILE|TELEGRAM_API_ID|TELEGRAM_API_HASH|HF_TOKEN|FAHM_HF_SPACE|FAHM_EAR_KEY|CLAUDE_CODE_OAUTH_TOKEN)$")
 
 
 def _parse_env_file(path: Path) -> dict:
@@ -174,6 +175,7 @@ def load_secrets() -> dict:
         Path(os.environ["PS_SECRETS_FILE"]) if os.environ.get("PS_SECRETS_FILE") else None,
         WORK_ROOT / "claude-secrets" / "llm-provider-keys.txt",
         WORK_ROOT / "claude-secrets" / "llm-keys-extra.txt",
+        WORK_ROOT / "claude-secrets" / "fahm-hf-token.txt",  # the free cloud GPU (free_gpu.py)
         ENGINE_DIR / ".env",
     ]
     for f in files:

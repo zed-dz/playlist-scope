@@ -127,6 +127,9 @@ export const native = {
     if (modelId && N()?.sttWithModel) return run('stt', (job) => N().sttWithModel(job, path, lang, modelId), onProgress);
     return run('stt', (job) => N().stt(job, path, lang), onProgress);
   },
+  // The app has its own video reader (YouTube, TikTok, Instagram, Facebook, X… any link).
+  get canGrab() { return this.ok && typeof N().grab === 'function'; },
+  grab(url, onProgress) { return run('grab', (job) => N().grab(job, url), onProgress); },
   async pickMedia() { return run('pick', (job) => N().pickMedia(job)); },
   recordStart() {
     const job = newJob('rec');

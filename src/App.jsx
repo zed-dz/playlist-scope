@@ -100,7 +100,7 @@ function AppShell() {
     onHash();
     // Installed app: links shared to it (share sheet) and its shortcuts arrive as ?url= / ?text= / ?open=
     const q = new URLSearchParams(window.location.search);
-    const shared = [q.get('url'), q.get('text'), q.get('title')].join(' ').match(/https?:\/\/\S*(youtube\.com|youtu\.be)\S*/i)?.[0];
+    const shared = [q.get('url'), q.get('text'), q.get('title')].join(' ').match(/https?:\/\/\S*(youtube\.com|youtu\.be)\/\S*/i)?.[0];
     if (shared) { setAddUrl(shared); setAutoAdd(true); setAddOpen(true); }
     if (q.get('open') === 'watch') setWatchOpen(true);
     if (q.get('open') === 'library') setTab('library');

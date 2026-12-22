@@ -1,2 +1,4 @@
 httpx>=0.27
 trafilatura>=2.0
+yt-dlp[default]>=2026.12.12
+curl_cffi>=0.17

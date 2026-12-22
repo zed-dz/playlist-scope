@@ -682,7 +682,7 @@ class MainActivity : Activity() {
         }
 
         // ---------------------------------------------------------------- contract v2
-        @JavascriptInterface fun bridgeVersion(): Int = 3
+        @JavascriptInterface fun bridgeVersion(): Int = 4
 
         @JavascriptInterface fun models(): String = Models.list()
         @JavascriptInterface fun downloadModel(id: String) = Models.download(id)
@@ -695,6 +695,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun stt(job: String, path: String, lang: String) = Stt.run(job, path, lang, null)
         /** Same as stt, with a chosen model ("stt-whisper-small" | "stt-whisper-base"). */
         @JavascriptInterface fun sttWithModel(job: String, path: String, lang: String, modelId: String) = Stt.run(job, path, lang, modelId)
+        /** The sound of any video link. Event done {path,name,mime,title,uploader,duration,description,link,id,site}. */
+        @JavascriptInterface fun grab(job: String, url: String) = Grab.run(job, url)
         @JavascriptInterface fun cancelJob(job: String) { Hub.cancel(job) }
 
         @JavascriptInterface fun fileOpen(name: String): String = Files.fileOpen(name)

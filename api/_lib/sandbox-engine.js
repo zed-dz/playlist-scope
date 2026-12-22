@@ -1,6 +1,6 @@
 // The full Fahm engine (same code, same Whisper turbo, same checks, same packs) in a Vercel
-// Sandbox, for when the PC is off. No GPU there, so Whisper runs on 8 CPUs in float32
-// (same quality as the PC, slower). The sandbox is persistent: installed tools, models and
+// Sandbox, for when the PC is off. No GPU there: Whisper runs on the owner's free Hugging Face
+// GPU (engine/free_gpu.py), or here on the CPUs in float32 (same quality, slower). The sandbox is persistent: installed tools, models and
 // lessons stay in its snapshot between runs.
 import { Sandbox } from '@vercel/sandbox';
 
@@ -26,6 +26,28 @@ export const ENGINE_ENV = {
   UV_CACHE_DIR: `${ROOT}/cache/uv`,
   PATH: `${ROOT}/bin:/vercel/runtimes/node22/bin:/home/vercel-sandbox/.global/npm/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin`,
 };
+
+// Money guard. The Vercel plan includes a $20 monthly credit; this engine stops far below it, so
+// the owner never pays extra. Prices (iad1): vercel.com/docs/sandbox/pricing, read 2026-12-22.
+export const CAP_USD = Number(process.env.FAHM_VERCEL_CAP_USD) || 5;
+const CPU_HOUR = 0.128, GB_HOUR = 0.0212, H = 3600e3;
+export function sessionCost(s, now = Date.now()) {
+  if (!s.startedAt) return 0;
+  const hours = Math.max(0, ((s.stoppedAt || s.abortedAt || now) - s.startedAt) / H);
+  // a running session has no CPU figure yet: count the most it can be
+  const cpu = s.activeCpuDurationMs != null ? s.activeCpuDurationMs / H : hours * (s.vcpus || 8);
+  return cpu * CPU_HOUR + hours * ((s.memory || 0) / 1024) * GB_HOUR;
+}
+export async function spentThisMonth(sbx) {
+  const now = new Date();
+  const from = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  let usd = 0;
+  for await (const s of await sbx.listSessions({ limit: 50, sortOrder: 'desc' })) {
+    if ((s.stoppedAt || Date.now()) < from) break;
+    usd += sessionCost(s);
+  }
+  return Math.round(usd * 100) / 100;
+}
 
 const auth = () => (process.env.VERCEL_TOKEN
   ? { token: process.env.VERCEL_TOKEN, teamId: process.env.VERCEL_TEAM_ID, projectId: process.env.VERCEL_PROJECT_ID }
@@ -75,11 +97,16 @@ export async function health(url, token) {
 }
 
 // Resume the sandbox, start the engine if it is not running, wait until it answers.
-export async function start({ minutes = 60, token, waitSec = 90 } = {}) {
+// cpus: 8 when it must listen by itself, 4 when the free GPU listens (half the price).
+export async function start({ minutes = 60, token, waitSec = 90, cpus = 8 } = {}) {
   const sbx = await getSandbox();
   const url = sbx.domain(PORT);
   if (token && await health(url, token)) return { url, already: true };
-  await sbx.update({ timeout: minutes * 60 * 1000 }).catch(() => {});
+  const spent = await spentThisMonth(sbx);
+  if (spent >= CAP_USD) {
+    throw Object.assign(new Error(`The cloud engine reached its monthly limit ($${CAP_USD}), so you never pay extra. Use "This phone only" until the 1st.`), { status: 402 });
+  }
+  await sbx.update({ timeout: minutes * 60 * 1000, resources: { vcpus: cpus } });
   await sbx.runCommand({
     cmd: 'bash', args: ['-lc', `cd ${REPO} && exec ${VENV}/bin/python engine/server.py >> ${DATA}/engine.log 2>&1`],
     env: ENGINE_ENV, detached: true,
@@ -94,7 +121,12 @@ export async function start({ minutes = 60, token, waitSec = 90 } = {}) {
 
 export async function keepAlive(minutes = 30) {
   const sbx = await getSandbox();
-  await sbx.extendTimeout(minutes * 60 * 1000);
+  if (await spentThisMonth(sbx) >= CAP_USD) return { ok: false, cap: true };
+  // top up to `minutes` from now; extendTimeout adds, so never add more than what is missing
+  const s = sbx.currentSession();
+  const left = s.startedAt ? +s.startedAt + s.timeout - Date.now() : 0;
+  const add = minutes * 60 * 1000 - left;
+  if (add > 60e3) await sbx.extendTimeout(Math.round(add));
   return { ok: true };
 }
 
@@ -108,7 +140,7 @@ export async function status() {
   try {
     const sbx = await getSandbox();
     const s = sbx.currentSession?.();
-    return { exists: true, status: s?.status || sbx.status || 'unknown', url: sbx.domain(PORT) };
+    return { exists: true, status: s?.status || sbx.status || 'unknown', url: sbx.domain(PORT), spent: await spentThisMonth(sbx).catch(() => null), cap: CAP_USD };
   } catch (e) {
     return { exists: false, error: String(e.message || e).slice(0, 200) };
   }

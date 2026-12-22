@@ -14,7 +14,7 @@ Kotlin calls it with `web.evaluateJavascript("window.PSNativeEvent&&window.PSNat
 on the UI thread. `job` is the id the web app passed in.
 
 ## Version
-- `PSNative.bridgeVersion(): Int` -> 2 for this contract.
+- `PSNative.bridgeVersion(): Int` -> 4 for this contract (2 = models and jobs, 4 = `grab`).
 
 ## On-device models
 - `PSNative.models(): String` -> JSON array:
@@ -80,3 +80,8 @@ The service worker (`/sw.js`) may register; its fetches are answered from the bu
 Debug: `adb shell am start -n com.zeddz.playlistscope/.MainActivity --ez shell true` forces the bundled
 shell (`--ez shell false` goes back to normal). If an APK was built without `dist/`, it opens the cloud app instead. The web app calls the cloud API at
 `https://playlist-scope.vercel.app/api/...` when it runs from the bundled shell (absolute base URL).
+
+## Video links (bridge 4)
+- `PSNative.grab(job, url)` -> takes the sound of a video link (YouTube, TikTok, Instagram, Facebook, X and more)
+  with the phone's own internet. It uses yt-dlp inside the app, which updates itself. Events: `progress`,
+  `done` with the file path and the title, or `error {message}`. The code is in `Grab.kt`.

@@ -4,6 +4,7 @@ import Icon from '../Icon.jsx';
 import { useToast } from '../Toast.jsx';
 import { fetchSingleVideo, fetchPlaylist, buildPayloadFromVideos } from '../../lib/ingest.js';
 import { parseYouTubeUrl } from '../../lib/format.js';
+import { firstLink, isVideoLink, isYouTubeLink } from '../../lib/links.js';
 import { useEngine } from '../../lib/engine.js';
 
 const INGEST_URL = import.meta.env.VITE_INGEST_URL ||
@@ -39,6 +40,11 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
     const skipped = [];
     for (const tok of tokens) {
       const parsed = parseYouTubeUrl(tok);
+      if (!parsed?.id && isVideoLink(tok) && !isYouTubeLink(tok)) {
+        const url = firstLink(tok);
+        if (!seen.has(url)) { seen.add(url); out.push({ id: url, url }); }
+        continue;
+      }
       if (!parsed || (parsed.type !== 'video' && parsed.type !== 'playlist_with_video') || !parsed.id) {
         skipped.push(tok);
         continue;
@@ -270,16 +276,16 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
         {mode === 'video' && (
           <div className="space-y-3">
             <div>
-              <label className="text-xs uppercase tracking-wider mb-2 block" style={{ color: 'var(--text-3)' }}>YouTube video URL</label>
+              <label className="text-xs uppercase tracking-wider mb-2 block" style={{ color: 'var(--text-3)' }}>Video link (any site)</label>
               <input type="url" value={videoUrl} onChange={e => setVideoUrl(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=..." className="input-base font-mono"
+                placeholder="YouTube, TikTok, Instagram, Facebook, X…" className="input-base font-mono"
                 disabled={status === 'working'} />
             </div>
             <div className="text-xs flex items-start gap-2" style={{ color: 'var(--text-2)' }}>
               <Icon name="sparkles" size={14} className="mt-0.5 flex-shrink-0" />
               <span>{engine.online
-                ? 'The engine reads the real captions with timestamps (YouTube, Vimeo, X, TikTok… any site yt-dlp supports). No captions? Open the video and press "Transcribe with Whisper".'
-                : 'Reads the real YouTube captions with timestamps (free, a few seconds). If a video has no captions, Supadata and then an AI web search try next.'}</span>
+                ? 'Reads the captions with their times. No captions? It listens to the video and writes every word.'
+                : 'Works without the PC. YouTube captions take a few seconds. Other videos (Shorts, reels, TikTok…) are listened to and written out.'}</span>
             </div>
             {error && <div className="text-sm p-3 rounded" style={{ color: 'var(--danger)', background: 'rgba(224,123,106,0.08)' }}>{error}</div>}
             <button className="btn-primary w-full justify-center" onClick={handleAddVideo} disabled={!videoUrl.trim() || status === 'working'}>
@@ -292,7 +298,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
           <div className="space-y-3">
             <div>
               <label className="text-xs uppercase tracking-wider mb-2 block" style={{ color: 'var(--text-3)' }}>
-                YouTube video URLs — paste one per line (or comma-separated)
+                Video links from any site: paste one per line
               </label>
               <textarea
                 value={batchInput}

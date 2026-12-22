@@ -1,6 +1,6 @@
 // No-PC mode: when the PC is off, the phone can use a full engine in the cloud.
-//   gpu     = the same engine on a cloud GPU (Modal): fastest, same quality.
-//   sandbox = the same engine on Vercel (8 CPUs, no GPU): same quality, about 4x real time.
+//   gpu     = the engine on Vercel, listening on a free Hugging Face GPU: fastest, same quality.
+//   sandbox = the engine on Vercel, listening on its own 8 CPUs: same quality, slower.
 //   phone   = everything on the phone itself (offline models).
 // The cloud token comes from the PC once (Android keeps it); the website's /api/engine-cloud
 // wakes the sandbox engine and answers its address.
@@ -45,19 +45,16 @@ async function waitHealthy(url, token, sec, onStep) {
 export async function startCloud(kind, onStatus = () => {}) {
   const token = cloudToken();
   if (!token) throw new Error('Open the app once on the PC Wi-Fi first: the phone gets the cloud key from the PC.');
-  let url;
-  if (kind === 'gpu') {
-    onStatus('Waking the cloud GPU…');
-    url = (await cloudInfo()).gpu;
-    if (!url) throw new Error('The cloud GPU is not set up yet.');
-    if (!await waitHealthy(url, token, 240, () => onStatus('Starting the cloud GPU (first start takes 1–2 min)…'))) throw new Error('The cloud GPU did not answer.');
-  } else {
-    onStatus('Starting the cloud engine…');
-    const r = await api('POST', { action: 'start', minutes: 60 });
-    url = r.url;
-    if (!await waitHealthy(url, token, 120, () => onStatus('Starting the cloud engine…'))) throw new Error('The cloud engine did not answer.');
-  }
-  try { window.PSNative?.cloudUsed?.(kind); } catch { /* old app */ }
+  const gpu = kind === 'gpu';
+  onStatus('Starting the cloud engine…');
+  const { url } = await api('POST', { action: 'start', minutes: 30, gpu });
+  if (!await waitHealthy(url, token, 120, () => onStatus('Starting the cloud engine…'))) throw new Error('The cloud engine did not answer.');
+  await fetch(`${url}/api/engine/settings`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'x-ps-client': '1' },
+    body: JSON.stringify({ free_gpu: gpu }),
+  }).catch(() => {});
+  try { window.PSNative?.cloudUsed?.('sandbox'); } catch { /* old app */ }
   connectRemoteEngine(url, token);
 }
 
@@ -76,7 +73,7 @@ export function autoCloud() {
     const native = window.PSNative;
     if (!native?.isApp?.() || native.onPc?.()) return;
     const saved = localStorage.getItem('ps_engine_url') || '';
-    if (saved && !/\.(vercel\.run|modal\.run)$/.test(saved)) return;  // a server the owner typed
+    if (saved && !/\.vercel\.run$/.test(saved)) return;  // a server the owner typed
     const pref = getPref();
     if (!['gpu', 'sandbox'].includes(pref) || !cloudToken()) return;
     if (sessionStorage.getItem('ps_cloud_tried')) return;

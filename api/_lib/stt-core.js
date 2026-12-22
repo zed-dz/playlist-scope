@@ -27,6 +27,8 @@
 // Keys: GEMINI_API_KEY, GEMINI_API_KEY_2..9, GEMINI_API_KEY_OLD and the same for
 // GROQ_API_KEY (as in claude-proxy.js). Nothing else is needed.
 
+import { ear, earReady, isOwner } from './ear.js';
+
 const GEM = 'https://generativelanguage.googleapis.com';
 const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const GEM_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
@@ -352,6 +354,11 @@ export default async function handle(req) {
       const lang = u.searchParams.get('lang');
       const engine = u.searchParams.get('engine') || 'auto'; // auto | groq | gemini
       let r = null;
+      // The owner's phone: the free GPU first (same quality as the PC), then the services below.
+      if (engine === 'auto' && isOwner(req) && earReady()) {
+        r = await ear(buf, { name, mime, lang, seconds: u.searchParams.get('seconds') });
+        if (r.ok) return send(r);
+      }
       if (engine !== 'gemini' && GROQ_TYPES.test(mime)) {
         r = await groq(() => {
           const fd = new FormData();

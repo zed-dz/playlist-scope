@@ -32,6 +32,7 @@ import llm  # noqa: E402
 import media  # noqa: E402
 from transcribe import MODELS, Transcriber, cache_path, load_cached  # noqa: E402
 import cloud_stt  # noqa: E402
+import free_gpu  # noqa: E402
 import study  # noqa: E402
 
 VERSION = "4.0.0"
@@ -180,7 +181,8 @@ def health():
         "cloud_stt": cloud_stt.available(), "stt_backend": transcriber._backend(),
         "cloud_mode": bool(ACCESS_TOKEN), "is_local": config.HOST in LOCAL_HOSTS or config.LAN,
         "phone_mode": config.LAN,
-        "cloud": os.environ.get("PS_CLOUD", ""),  # "", "sandbox" (Vercel, CPU) or "gpu" (Modal)
+        "cloud": os.environ.get("PS_CLOUD", ""),  # "" on the PC, "sandbox" on Vercel
+        "free_gpu": free_gpu.status(),
     }
 
 
@@ -272,7 +274,7 @@ def _run_ingest(jid: str, url: str, max_videos: int, comments: int):
         if not job["cancel"].is_set():
             job.update(status="done", result=res)
     except Exception as e:
-        job.update(status="error", error=str(e).replace("ERROR: ", "")[:400])
+        job.update(status="error", error=media.why(e))
 
 
 @app.post("/api/ingest")

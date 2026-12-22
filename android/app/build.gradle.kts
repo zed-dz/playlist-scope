@@ -29,8 +29,8 @@ android {
         applicationId = "com.zeddz.playlistscope"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "3.0"
         // The Mi 9T and every phone this is for are 64-bit ARM; keeps the APK small.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -46,7 +46,8 @@ android {
     }
     sourceSets["main"].assets.srcDir(shellOut)
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
-    packaging { jniLibs { useLegacyPackaging = false } }
+    // The video reader (yt-dlp) runs real programs from the native library folder, so they must be unpacked.
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
@@ -57,6 +58,8 @@ dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
     implementation("cz.adaptech.tesseract4android:tesseract4android-openmp:4.9.0")
+    // yt-dlp + Python for the phone: gets the sound of any video link without a PC (Grab.kt).
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     // sherpa-onnx (offline Whisper + Silero VAD); the AAR is not on Maven, it sits in app/libs.
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
 }

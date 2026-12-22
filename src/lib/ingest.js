@@ -2,7 +2,9 @@ import { callClaudeWithSearch } from './api.js';
 import { parseYouTubeUrl } from './format.js';
 import { countUse } from './usage.js';
 import { langKey } from './i18n.js';
-import { engineState, engineIngest } from './engine.js';
+import { engineState, engineIngest, startTranscription, transcribeJob } from './engine.js';
+import { firstLink, isYouTubeLink, siteName } from './links.js';
+import { grabMedia } from './grab.js';
 
 // Repair JSON string-literal quoting when an LLM emits unescaped " inside a
 // string value. Heuristic: walk the input tracking whether we're inside a
@@ -68,13 +70,15 @@ function repairJsonStringQuotes(src) {
 //   3. Supadata (/api/transcript): fallback only, free tier (~100/month).
 //   4. AI web search: last resort, can be incomplete.
 export async function fetchSingleVideo(videoUrl, opts = {}) {
+  videoUrl = firstLink(videoUrl) || videoUrl;
   if (engineState.online) {
     const res = await engineIngest(videoUrl, { maxVideos: 1, comments: 25, onProgress: opts.onProgress });
-    if (res?.videos?.[0]) return res.videos[0];
+    if (res?.videos?.[0]) return opts.listen === false ? res.videos[0] : engineListen(res.videos[0], opts);
   }
+  if (!isYouTubeLink(videoUrl)) return listenToLink(videoUrl, opts);
   const parsed = parseYouTubeUrl(videoUrl);
   if (!parsed || (parsed.type !== 'video' && parsed.type !== 'playlist_with_video')) {
-    throw new Error('Not a valid YouTube video URL');
+    throw new Error('This YouTube link is not a video. Open the video, press Share, and copy that link.');
   }
   const videoId = parsed.id;
 
@@ -102,7 +106,17 @@ export async function fetchSingleVideo(videoUrl, opts = {}) {
     console.info('[ingest] Supadata skipped:', e?.message?.slice(0, 100));
   }
 
-  // === 3. LAST RESORT: AI web search. Keep the real details when we have them. ===
+  // === 3. No captions anywhere: get the sound and listen to it. ===
+  if (opts.listen !== false) {
+    try {
+      const v = await listenToLink(`https://www.youtube.com/watch?v=${videoId}`, opts);
+      return shapeBundle(videoId, { ...(details || v), title: details?.title || v.title, transcript: v.transcript, segments: v.segments, transcript_lang: v.transcript_lang, transcript_source: v.transcript_source });
+    } catch (e) {
+      console.info('[ingest] listening skipped:', e?.message?.slice(0, 100));
+    }
+  }
+
+  // === 4. LAST RESORT: AI web search. Keep the real details when we have them. ===
   try {
     const ai = await fetchViaSearch(videoId);
     if (!details) return ai;
@@ -113,6 +127,40 @@ export async function fetchSingleVideo(videoUrl, opts = {}) {
     if (details) return shapeBundle(videoId, details);
     throw e;
   }
+}
+
+// The PC (or cloud engine) read the link but there are no captions: listen to a short video right away.
+// A long one keeps going on the PC; its Transcript tab shows the progress.
+const LISTEN_NOW = 15 * 60;
+async function engineListen(v, { onProgress } = {}) {
+  if ((v.transcript || '').trim() || !v.url) return v;
+  let job;
+  try { job = await startTranscription({ videoId: v.id, url: v.url, title: v.title }); } catch { return v; }
+  if (v.duration_sec > LISTEN_NOW) return v;
+  while (['queued', 'running', 'paused'].includes(job.status)) {
+    onProgress?.({ done: 0, total: 1, current: `No captions. Listening… ${Math.round((job.progress || 0) * 100)}%` });
+    await new Promise(r => setTimeout(r, 1500));
+    try { job = await transcribeJob(job.id); } catch { return v; }
+  }
+  const r = job.result;
+  if (!r?.text) return v;
+  return { ...v, transcript: r.text, segments: r.segments || [], transcript_lang: r.lang || v.transcript_lang, content_lang: langKey(r.lang || v.content_lang), transcript_chars: r.text.length, transcript_source: 'whisper', duration_sec: v.duration_sec || Math.round(r.duration || 0) };
+}
+
+// No PC: the phone (or the cloud) gets the sound of any video link, then it is written out.
+export async function listenToLink(url, { onProgress } = {}) {
+  const say = (current) => onProgress?.({ done: 0, total: 1, current });
+  const m = await grabMedia(url, say);
+  const id = m.id;
+  const text = m.text || '';
+  if (!text.trim()) throw new Error(`No speech was found in this ${siteName(url)} video.`);
+  return {
+    ...shapeBundle(id, {
+      title: m.title, uploader: m.uploader, channel_url: '', duration_sec: Math.round(m.duration || 0), duration_hms: '',
+      description: m.description || '', transcript: text, segments: m.segments, transcript_lang: m.lang === 'auto' ? 'en' : m.lang, transcript_source: 'whisper',
+    }),
+    url: m.link || url,
+  };
 }
 
 // The caption language the user picked as default ('' = the video's own).
@@ -231,9 +279,9 @@ If you cannot find specific data, use null or empty arrays.`;
 // bundle shape consumed by the rest of the app.
 // When the reader gives no length, take it from the end of the last caption.
 function lengthOf(d) {
-  if (d.duration_sec > 0) return { sec: d.duration_sec, hms: d.duration_hms };
+  if (d.duration_sec > 0 && d.duration_hms) return { sec: d.duration_sec, hms: d.duration_hms };
   const last = d.segments?.[d.segments.length - 1];
-  const sec = Math.round(Number(last?.end) || ((Number(last?.start) || 0) + (Number(last?.duration ?? last?.dur) || 0)));
+  const sec = d.duration_sec || Math.round(Number(last?.end) || ((Number(last?.start) || 0) + (Number(last?.duration ?? last?.dur) || 0)));
   if (!sec) return { sec: 0, hms: d.duration_hms || '0:00' };
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60;
   return { sec, hms: h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}` };

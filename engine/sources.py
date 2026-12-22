@@ -311,15 +311,24 @@ class Sources:
 
     # ---- links
     def _link(self, job: dict, url: str, language: str):
-        if YT_RE.search(url):
-            return self._youtube(job, url, language)
+        import media
+        site_error = None
+        if media.is_video_site(url):
+            try:
+                return self._video(job, url, language)
+            except SourceError:
+                raise
+            except Exception as e:  # noqa: BLE001  maybe a post with only text: read it as a page below
+                site_error = media.why(e)
+                if YT_RE.search(url) or "adults" in site_error:
+                    raise SourceError(site_error)
         job["stage"] = "Opening the link…"
         try:
             r = httpx.get(url, headers=UA, follow_redirects=True, timeout=40)
         except httpx.HTTPError as e:
             raise SourceError(f"The link did not open ({type(e).__name__}). Check the internet and the address.")
         if r.status_code >= 400:
-            raise SourceError(f"The site answered {r.status_code}.")
+            raise SourceError(site_error or f"The site answered {r.status_code}.")
         ctype = r.headers.get("content-type", "").lower()
         name = Path(httpx.URL(str(r.url)).path).name or "page"
         if "pdf" in ctype or name.lower().endswith(".pdf"):
@@ -331,12 +340,13 @@ class Sources:
             return self._queue_media(job, _id("url", url), {"title": Path(name).stem, "link": url, "source": "link"},
                                      url=url, language=language)
         title, text = html_text(r.text, str(r.url))
-        if len(text) >= 600:
+        if len(text) >= 600 and not site_error:
             return self._queue_text(job, _id("web", url), title or url, paragraphs(text), "web", url,
                                     channel=httpx.URL(str(r.url)).host)
         # little text: maybe a video/audio page (yt-dlp knows 1000+ sites)
+        if site_error:
+            raise SourceError(site_error)
         job["stage"] = "Looking for audio on the page…"
-        import media
         try:
             info = media.extract(url, flat=True)
         except Exception:  # noqa: BLE001
@@ -346,9 +356,10 @@ class Sources:
                                             "channel": info.get("uploader") or "", "source": "link"},
                                  url=url, language=language)
 
-    def _youtube(self, job: dict, url: str, language: str):
+    def _video(self, job: dict, url: str, language: str):
+        """A video, reel, short, playlist or profile from any site."""
         import media
-        job["stage"] = "Reading the YouTube link…"
+        job["stage"] = "Reading the video link…"
         res = media.ingest(url, max_videos=200, comments=0,
                            on_progress=lambda p: job.update(stage=p.get("current") or job["stage"]))
         series = res.get("title") if res.get("kind") != "video" else ""
@@ -356,7 +367,9 @@ class Sources:
         for v in res["videos"]:
             meta = {"title": v["title"], "series": series, "lesson": v["index"] if series else None,
                     "channel": v.get("uploader") or "", "link": v["url"], "date": v.get("upload_date") or "",
-                    "source": "youtube"}
+                    "source": "youtube" if YT_RE.search(v["url"]) else "link"}
+            if v.get("_fetch_error") and len(res["videos"]) == 1:
+                raise SourceError(media.why(Exception(v["_fetch_error"])))
             vid = v["id"]
             if not load_cached(vid) and v.get("transcript_source") == "youtube_manual" and v.get("segments"):
                 # captions typed by the channel: exact already, no need to listen again

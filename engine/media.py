@@ -32,6 +32,7 @@ def base_opts(**extra) -> dict:
         "retries": 5,
         "extractor_retries": 3,
         "windowsfilenames": True,
+        "age_limit": 17,  # never open videos marked for adults only
     }
     if NODE:
         opts["js_runtimes"] = {"node": {"path": NODE}}
@@ -202,8 +203,69 @@ def hms(sec: float | int | None) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+# Sites whose links are a video or a sound, not a page to read (same list as src/lib/links.js).
+VIDEO_SITES = re.compile(
+    r"(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|fb\.com|x\.com|"
+    r"twitter\.com|vimeo\.com|dailymotion\.com|dai\.ly|reddit\.com|redd\.it|snapchat\.com|threads\.(net|com)|linkedin\.com|lnkd\.in|"
+    r"pinterest\.[a-z.]+|pin\.it|twitch\.tv|rumble\.com|bilibili\.(com|tv)|b23\.tv|soundcloud\.com|streamable\.com|odysee\.com|"
+    r"bitchute\.com|vk\.com|vkvideo\.ru|ok\.ru|rutube\.ru|likee\.video|kwai\.com|bsky\.app|tumblr\.com|9gag\.com|kick\.com|"
+    r"ted\.com|archive\.org|loom\.com|mixcloud\.com|podcasts\.apple\.com|douyin\.com|triller\.co)$", re.I)
+
+
+def is_video_site(url: str) -> bool:
+    m = re.match(r"https?://([^/:?#]+)", url.strip(), re.I)
+    return bool(m and VIDEO_SITES.search(m.group(1)))
+
+
+def is_youtube(info: dict) -> bool:
+    return str(info.get("extractor_key") or info.get("ie_key") or "Youtube").lower().startswith("youtube")
+
+
+def video_id(info: dict) -> str:
+    """YouTube keeps its own id. Other sites get vid-<site>-<id>: an Instagram id looks just like a YouTube id."""
+    vid = str(info.get("id") or "")
+    if is_youtube(info):
+        return vid
+    return "vid-" + re.sub(r"[^A-Za-z0-9_-]+", "_", f'{info.get("extractor_key") or info.get("ie_key")}-{vid}'.lower())[:90]
+
+
+def nice_title(info: dict) -> str:
+    """Social sites name a clip 'Video by someone', '12 reactions | …' or only hashtags: find real words."""
+    def words(t):
+        t = re.sub(r"^[\d.,]+[KMkm]?\s+(reactions|views|likes|comments)\b.{0,40}?\|\s*", "", t.strip())
+        return t if re.search(r"\w{2}", re.sub(r"#\S+", "", t)) else ""
+    t = (info.get("title") or "").strip()
+    if is_youtube(info):
+        return t or str(info.get("id") or "")
+    if not re.match(r"(Video|Reel|Post) by |^TikTok video", t, re.I) and words(t):
+        return words(t)
+    first = next((x for x in map(words, (info.get("description") or "").splitlines()) if len(x) >= 8), "")
+    who = info.get("uploader") or info.get("channel") or ""
+    return first[:100] or " · ".join(x for x in (info.get("extractor_key") or "Video", who) if x)
+
+
+# TikTok's own "audio" file is the music behind the clip, without the voice: never take it first.
+SOUND = "ba[ext=m4a][format_id!=audio]/ba[format_id!=audio]/b[height<=480]/w/b/ba"
+
+
+def no_sound(info: dict) -> bool:
+    return info.get("acodec") == "none" and info.get("vcodec") != "none"
+
+
+def why(e: Exception) -> str:
+    """yt-dlp's long error -> one sentence the owner can act on."""
+    s = str(e)
+    if re.search(r"no sound", s, re.I):
+        return "This video has no sound, so there are no words to write."
+    if re.search(r"age.?(limit|restrict)|confirm your age", s, re.I):
+        return "This video is for adults only. Fahm does not open it."
+    if re.search(r"log.?in|logged.?in|sign.?in|empty media|cookies|authentication|private|IP address is blocked|403|Unsupported URL", s, re.I):
+        return "The site did not give this video (private, or it wants a login). Save the video, then add the file here."
+    return "The video did not open: " + re.sub(r"^ERROR:\s*", "", s)[:200]
+
+
 def shape_video(info: dict, index: int, captions: dict, comments: list | None = None) -> dict:
-    vid = info.get("id")
+    vid = video_id(info)
     desc = info.get("description") or ""
     links = []
     for u in URL_RE.findall(desc):
@@ -216,7 +278,7 @@ def shape_video(info: dict, index: int, captions: dict, comments: list | None = 
         "index": index,
         "id": vid,
         "url": info.get("webpage_url") or f"https://www.youtube.com/watch?v={vid}",
-        "title": info.get("title") or vid,
+        "title": nice_title(info) or vid,
         "uploader": info.get("uploader") or info.get("channel") or "Unknown",
         "channel_url": info.get("channel_url") or info.get("uploader_url") or "",
         "duration_hms": hms(info.get("duration")),
@@ -262,6 +324,10 @@ def shape_comments(info: dict) -> list:
 def ingest_video(url: str, index: int = 1, comments: int = 25) -> dict:
     with yt_dlp.YoutubeDL(base_opts(**({"getcomments": True, "extractor_args": {"youtube": {"max_comments": [str(comments), str(comments), "0", "0"], "comment_sort": ["top"]}}} if comments else {}))) as ydl:
         info = ydl.extract_info(url, download=False)
+        if not info:  # yt-dlp skips a video over the age limit without an error
+            raise ValueError("age limit")
+        if info.get("entries"):  # a post with several clips: the first one
+            info = next((e for e in info["entries"] if e), info)
         caps = fetch_captions(info, ydl)
     return shape_video(info, index, caps, shape_comments(info) if comments else [])
 
@@ -298,7 +364,7 @@ def ingest(url: str, max_videos: int = 50, comments: int = 25,
             results[i] = ingest_video(vurl, i + 1, comments if total <= 10 else 0)
         except Exception as ex:  # keep the playlist going
             results[i] = {
-                **shape_video({"id": e["id"], "title": e.get("title"), "duration": e.get("duration"),
+                **shape_video({"id": e["id"], "ie_key": e.get("ie_key") or flat.get("extractor_key"), "title": e.get("title"), "duration": e.get("duration"),
                                "uploader": e.get("uploader") or e.get("channel")}, i + 1, {"segments": []}),
                 "_fetch_error": str(ex)[:300],
             }

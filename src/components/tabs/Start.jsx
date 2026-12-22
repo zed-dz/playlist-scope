@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Icon from '../Icon.jsx';
-import { parseYouTubeUrl, formatDateAgo } from '../../lib/format.js';
+import { formatDateAgo } from '../../lib/format.js';
+import { firstLink } from '../../lib/links.js';
 
 // The first screen: no built-in playlist. Paste any YouTube video or
 // playlist link and the app reads it; recent items reopen in one tap.
@@ -13,10 +14,9 @@ export default function StartView({ library, onStart, onOpen, onGoTab, onWatch, 
 
   const go = (e) => {
     e?.preventDefault();
-    const u = url.trim();
-    if (!u) return;
-    const p = parseYouTubeUrl(u);
-    if (!p && !/^https?:\/\//i.test(u)) { setErr('Paste a full link, for example https://www.youtube.com/watch?v=…'); return; }
+    if (!url.trim()) return;
+    const u = firstLink(url);
+    if (!u) { setErr('No link was found in this text. Copy the link of the video, then paste it here.'); return; }
     setErr('');
     onStart(u);
   };
@@ -29,17 +29,17 @@ export default function StartView({ library, onStart, onOpen, onGoTab, onWatch, 
           Any lesson. <span className="display-italic">Clear notes you can study.</span>
         </h2>
         <p className="start-sub">
-          Paste a YouTube link here, or add a file, a picture of a page, a web page or a Telegram lesson.
+          Paste a video link from any site (YouTube, TikTok, Instagram, Facebook, X…), or add a file, a picture of a page, a web page or a Telegram lesson.
           Fahm writes every word down, then makes notes, a summary and review questions. It works offline too.
         </p>
         <form className="start-form" onSubmit={go}>
           <input
-            type="url" inputMode="url" autoFocus
+            type="text" inputMode="url" autoFocus
             className="input-base start-input"
-            placeholder="https://www.youtube.com/watch?v=…  or  …/playlist?list=…"
+            placeholder="Paste any video, reel or playlist link"
             value={url}
             onChange={(e) => { setUrl(e.target.value); setErr(''); }}
-            aria-label="YouTube video or playlist link"
+            aria-label="Video, reel or playlist link"
           />
           <button className="btn-primary start-go" type="submit" disabled={!url.trim()}>
             <Icon name="sparkles" size={14} /> Read it
