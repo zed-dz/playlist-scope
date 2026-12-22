@@ -446,6 +446,38 @@ def proofread(pack: dict, report: dict) -> None:
     pack["tashkil"] = aitext.clean_tashkil(tashkil)
 
 
+CHECKED_HADITH = DATA_DIR / "checked_hadith.json"
+
+
+def _hadith_key(text) -> str:
+    """A hadith's letters only (no harakat, marks or spaces), first 40, to match the same text."""
+    t = HARAKAT.sub("", str(text or ""))
+    return re.sub(r"[^\u0621-\u064A]", "", t)[:40]
+
+
+def checked_hadith_keys() -> list[str]:
+    try:
+        items = json.loads(CHECKED_HADITH.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    return [k for k in (_hadith_key(x.get("text")) for x in items if isinstance(x, dict)) if len(k) >= 12]
+
+
+def mark_hadith_checked(text: str, source: str = "", by: str = "teacher") -> dict:
+    """The teacher graded this hadith as fine: later packs do not flag it again."""
+    try:
+        items = json.loads(CHECKED_HADITH.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        items = []
+    k = _hadith_key(text)
+    if len(k) < 12:
+        raise ValueError("the hadith text is too short to match")
+    if not any(_hadith_key(x.get("text")) == k for x in items):
+        items.append({"text": str(text).strip(), "source": str(source or "").strip(), "by": by, "at": time.time()})
+        CHECKED_HADITH.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True, "count": len(items)}
+
+
 def code_rules(pack: dict, report: dict) -> None:
     """Rules code can enforce exactly."""
     def fix(path, s):
@@ -461,7 +493,8 @@ def code_rules(pack: dict, report: dict) -> None:
             report["rules"]["digits_fixed"] += 1
         return t
     _walk(pack, fix)
-    # hadith: a source always; a grading outside al-Bukhari and Muslim
+    # hadith: a source always; a grading outside al-Bukhari and Muslim (unless the teacher checked it)
+    checked = checked_hadith_keys()
     for where, sec in [("nazim_intro", pack.get("nazim_intro") or {})] + [(s.get("heading", ""), s) for s in pack.get("sections") or []]:
         keep = []
         for h in sec.get("ahadith") or []:
@@ -469,6 +502,8 @@ def code_rules(pack: dict, report: dict) -> None:
             if not src:
                 report["hadith"].append(f"حذف حديث بلا مصدر: «{str(h.get('text'))[:60]}»")
                 h["text"] = ""
+            elif _hadith_key(h.get("text")) and any(k in _hadith_key(h.get("text")) or _hadith_key(h.get("text")) in k for k in checked):
+                report.setdefault("hadith_checked", []).append(f"«{str(h.get('text'))[:50]}» [{src}]")
             elif not re.search(r"البخاري|مسلم|متفق|صحيح|حسن", src):
                 report["hadith"].append(f"حديث خارج الصحيحين بلا حكم، يراجع: «{str(h.get('text'))[:50]}» [{src}]")
             keep.append(h)

@@ -1352,6 +1352,16 @@ async def pack_make(request: Request):
     return packs.add(src)
 
 
+@app.post("/api/hadith/checked")
+async def hadith_checked(request: Request):
+    """The teacher graded a hadith as fine: {text, source}. Later packs stop flagging it."""
+    d = await request.json()
+    try:
+        return lesson_pack.mark_hadith_checked(str(d.get("text") or ""), str(d.get("source") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/packs")
 def pack_list():
     return {"items": packs.list()}

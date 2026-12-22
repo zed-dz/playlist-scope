@@ -140,3 +140,16 @@ def test_tashkil_short_single_words_need_a_phrase():
                                {"word": "الدارقطني", "with": "الدَّارَقُطْنِيّ"}])
     out = aitext.apply_tashkil("<p>عن أبي هريرة وأبي بن كعب، رواه الدارقطني</p>", tk)
     assert out == "<p>عن أبي هريرة وأُبَيّ بن كعب، رواه الدَّارَقُطْنِيّ</p>"
+
+
+def test_teacher_checked_hadith_is_not_flagged(tmp_path, monkeypatch):
+    import lesson_pack
+    monkeypatch.setattr(lesson_pack, "CHECKED_HADITH", tmp_path / "checked.json")
+    pack = {"sections": [{"heading": "أ", "ahadith": [{"text": "أَنَا سَيِّدُ وَلَدِ آدَمَ وَلَا فَخْرَ", "source": "رواه الترمذي"}]}]}
+    rep = {"rules": {"tashkeel_removed": 0, "digits_fixed": 0}, "hadith": [], "names": []}
+    lesson_pack.code_rules(pack, rep)
+    assert len(rep["hadith"]) == 1
+    lesson_pack.mark_hadith_checked("أنا سيد ولد آدم ولا فخر", "رواه الترمذي")
+    rep = {"rules": {"tashkeel_removed": 0, "digits_fixed": 0}, "hadith": [], "names": []}
+    lesson_pack.code_rules(pack, rep)
+    assert rep["hadith"] == [] and len(rep["hadith_checked"]) == 1
