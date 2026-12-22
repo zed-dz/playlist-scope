@@ -23,6 +23,8 @@ export const ENGINE_ENV = {
   HF_HOME: `${ROOT}/cache/hf`,
   PLAYWRIGHT_BROWSERS_PATH: `${ROOT}/cache/pw`,
   PYTHONUNBUFFERED: '1',
+  UV_CACHE_DIR: `${ROOT}/cache/uv`,
+  PATH: `${ROOT}/bin:/vercel/runtimes/node22/bin:/home/vercel-sandbox/.global/npm/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin`,
 };
 
 const auth = () => (process.env.VERCEL_TOKEN
@@ -38,17 +40,21 @@ async function sh(sbx, script, { sudo = false, log } = {}) {
 }
 
 // Everything the engine needs, installed once (then kept by the snapshot).
+// The sandbox is Amazon Linux 2023 (dnf, Python 3.9), so Python 3.13 comes from uv and
+// ffmpeg is the static Linux build.
 export async function install(sbx, log) {
-  await sh(sbx, 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-ui-core >/dev/null', { sudo: true, log });
-  await sh(sbx, `mkdir -p ${DATA} ${ROOT}/cache && (test -d ${REPO} || git clone -q --depth 1 https://github.com/zed-dz/playlist-scope.git ${REPO})`, { log });
-  await sh(sbx, `python3 -m venv ${VENV} && ${VENV}/bin/pip install -q --upgrade pip && ${VENV}/bin/pip install -q -r ${REPO}/engine/requirements.txt`, { log });
+  await sh(sbx, 'dnf install -y -q git tar xz nss atk at-spi2-atk cups-libs libdrm libxkbcommon libXcomposite libXdamage libXrandr libXfixes mesa-libgbm pango alsa-lib libxshmfence google-noto-sans-fonts >/dev/null', { sudo: true, log });
+  await sh(sbx, `mkdir -p ${DATA} ${ROOT}/cache ${ROOT}/bin && (test -d ${REPO} || git clone -q --depth 1 https://github.com/zed-dz/playlist-scope.git ${REPO})`, { log });
+  await sh(sbx, `test -x ${ROOT}/bin/ffmpeg || (cd ${ROOT}/cache && curl -sSL -o ff.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz && tar -xJf ff.tar.xz && cp ffmpeg-*-static/ffmpeg ffmpeg-*-static/ffprobe ${ROOT}/bin/ && rm -rf ff.tar.xz ffmpeg-*-static)`, { log });
+  await sh(sbx, `test -x ${ROOT}/bin/uv || (curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=${ROOT}/bin UV_NO_MODIFY_PATH=1 sh)`, { log });
+  await sh(sbx, `test -x ${VENV}/bin/python || ${ROOT}/bin/uv venv -q --python 3.13 ${VENV}`, { log });
+  await sh(sbx, `${ROOT}/bin/uv pip install -q --python ${VENV}/bin/python -r ${REPO}/engine/requirements.txt`, { log });
   await sh(sbx, `${VENV}/bin/python -m playwright install chromium`, { log });
-  await sh(sbx, `${VENV}/bin/python -m playwright install-deps chromium || true`, { sudo: true, log });
   await sh(sbx, 'command -v claude || npm install -g -s @anthropic-ai/claude-code', { log });
 }
 
 export async function update(sbx, log) {
-  await sh(sbx, `cd ${REPO} && git fetch -q --depth 1 origin main && git reset -q --hard origin/main && ${VENV}/bin/pip install -q -r engine/requirements.txt`, { log });
+  await sh(sbx, `cd ${REPO} && git fetch -q --depth 1 origin main && git reset -q --hard origin/main && ${ROOT}/bin/uv pip install -q --python ${VENV}/bin/python -r engine/requirements.txt`, { log });
 }
 
 export async function getSandbox({ create = false } = {}) {
