@@ -118,3 +118,4 @@
 .lrn-links summary { min-height: 44px; display: flex; justify-content: space-between; align-items: center; margin: 0; } .lrn-links summary small { flex-basis: auto; margin: 0; } .lrn-links ul button { min-height: 44px; width: 100%; text-align: start; color: var(--accent-bright); background: none; border: 0; padding: 6px 8px; }
 .lrn-now { line-height: 1.9; padding: 10px 12px; border-radius: 10px; background: var(--bg-0); } .lrn-now small { color: var(--text-2); }
 @media (min-width: 720px) { .lrn-ch { grid-template-columns: 1fr 1fr; } }
+.sx-show{justify-content:center;text-align:center}
