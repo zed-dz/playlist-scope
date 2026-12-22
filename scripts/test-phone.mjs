@@ -1,0 +1,120 @@
+// Tests of the phone's own note jobs and of the cloud money guard. No internet, no phone.
+// Run from a folder that has node_modules:  node <repo>/scripts/test-phone.mjs
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const { build } = createRequire(path.join(process.cwd(), 'x.js'))('esbuild');
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+async function load(file, mocks) {
+  const r = await build({
+    entryPoints: [path.join(repo, file)], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'error', external: ['pdfjs-dist'],
+    define: { 'import.meta.env': '{}' },
+    plugins: [{ name: 'mock', setup(b) {
+      b.onResolve({ filter: /.*/ }, (a) => (a.kind !== 'entry-point' && mocks[a.path.split('/').pop()] ? { path: a.path.split('/').pop(), namespace: 'mock' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'mock' }, (a) => ({ contents: mocks[a.path] }));
+    } }],
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(r.outputFiles[0].text).toString('base64')}`);
+}
+const until = async (f, ms = 3000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error('timed out'); await new Promise(r => setTimeout(r, 10)); } };
+let n = 0;
+const test = async (name, f) => { await f(); n++; console.log('ok', name); };
+
+// ---------------------------------------------------------------- money guard
+const T = globalThis.__t = { session: {}, calls: [], sessions: [] };
+const eng = await load('api/_lib/sandbox-engine.js', { sandbox: `
+  const s = () => ({ currentSession: () => globalThis.__t.session, extendTimeout: async (ms) => globalThis.__t.calls.push(['extend', ms]),
+    stop: async () => { globalThis.__t.calls.push(['stop']); return { activeCpuUsageMs: 5 }; }, listSessions: async () => globalThis.__t.sessions });
+  export const Sandbox = { get: async () => s() };` });
+const H = 3600e3;
+await test('session cost', () => {
+  assert.equal(eng.sessionCost({}), 0);
+  const base = { startedAt: 0.5, stoppedAt: 0.5 + 2 * H, memory: 16384, vcpus: 8 };
+  assert.ok(Math.abs(eng.sessionCost({ ...base, activeCpuDurationMs: H }) - (0.128 + 2 * 16 * 0.0212)) < 1e-9);
+  assert.ok(Math.abs(eng.sessionCost(base) - (2 * 8 * 0.128 + 2 * 16 * 0.0212)) < 1e-9, 'no CPU figure: count the most');
+  assert.ok(Math.abs(eng.sessionCost({ startedAt: 1, memory: 0, vcpus: 4 }, 1 + H) - 4 * 0.128) < 1e-9, 'still running: until now');
+});
+await test('month total leaves out last month', async () => {
+  const now = Date.now();
+  T.sessions = [{ startedAt: now - H, stoppedAt: now, memory: 0, activeCpuDurationMs: 10 * H }, { startedAt: now - 70 * 24 * H, stoppedAt: now - 69 * 24 * H, memory: 0, activeCpuDurationMs: 99 * H }];
+  assert.equal(await eng.spentThisMonth({ listSessions: async () => T.sessions }), 1.28);
+});
+await test('keepalive: tops up a running engine, never wakes a stopped one, obeys the cap', async () => {
+  T.sessions = []; T.session = { status: 'running', startedAt: Date.now(), timeout: 10 * 60e3 };
+  assert.deepEqual(await eng.keepAlive(30), { ok: true });
+  assert.ok(Math.abs(T.calls[0][1] - 20 * 60e3) < 2000);
+  T.calls.length = 0; T.session.status = 'stopped';
+  assert.equal((await eng.keepAlive(30)).stopped, true);
+  T.session.status = 'running'; T.sessions = [{ startedAt: Date.now() - H, stoppedAt: Date.now(), memory: 0, activeCpuDurationMs: 50 * H }];
+  assert.equal((await eng.keepAlive(30)).cap, true);
+  assert.equal(T.calls.length, 0);
+});
+await test('stop: a stopped engine is not woken to be stopped', async () => {
+  T.session = { status: 'stopped' }; assert.equal((await eng.stop()).already, true); assert.equal(T.calls.length, 0);
+  T.session = { status: 'running' }; assert.equal((await eng.stop()).cpuMs, 5); assert.deepEqual(T.calls, [['stop']]);
+});
+
+// ---------------------------------------------------------------- phone jobs
+Object.assign(T, { store: new Map(), files: new Map([['/a.m4a', 9], ['/grab.m4a', 9]]), online: false, cloud: null, notes: 0, canGrab: true });
+globalThis.window = { addEventListener() {}, dispatchEvent() {} };
+Object.defineProperty(globalThis, 'navigator', { value: { get onLine() { return T.online; } }, configurable: true });
+const seg = (k, w) => Array.from({ length: k }, (_, i) => ({ start: i * 5, end: i * 5 + 5, text: `${w} ${i} ${w}` }));
+globalThis.fetch = async (url, o) => { assert.equal(url, '/api/study'); const b = JSON.parse(o.body); T.notes++; T.sent = b; return { ok: true, status: 200, json: async () => ({ html: 'full', doc: { title: b.title, lines: b.lines, provider: 'x' } }) }; };
+const P = await load('src/lib/phoneJobs.js', {
+  'storage.js': `const m = globalThis.__t.store; export const Storage = { get: async (k) => m.get(k) ?? null, set: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } };`,
+  'native.js': `const t = globalThis.__t; export const blobToB64 = 0; export const native = { ok: true, hasModel: (k) => k === 'stt', llmTooSlow: () => true, onShare() {}, stopAll() {},
+    fileInfo: (p) => (t.files.has(p) ? { size: t.files.get(p) } : {}), deleteFile: (p) => t.files.delete(p), stt: async () => ({ segments: t.phone, text: t.phone.map(s => s.text).join(' '), duration: 50, lang: 'ar' }) };`,
+  'ingest.js': 'export const fetchSingleVideo = 0;', 'textTools.js': 'export const ocrImage = 0;',
+  'grab.js': `export const canGrab = () => globalThis.__t.canGrab; export const grabInCloud = 0; export const grabFile = async () => ({ path: '/grab.m4a', name: 'grab.m4a', mime: 'audio/mp4', title: 'Reel', duration: 50 });`,
+  'cloudStt.js': `export const cloudTranscribe = async (a) => { globalThis.__t.heard = a; if (!globalThis.__t.cloud) throw new Error('cloud down'); return { segments: globalThis.__t.cloud, duration: 50, lang: 'ar' }; };`,
+  'offlineStudy.js': `export const quickNotes = async (tr, meta) => ({ html: 'quick', doc: { title: meta.title, lines: tr.segments, link: meta.link } });`,
+});
+const rows = () => P.listNotes();
+const idle = () => until(() => !window.psBusy());
+T.phone = seg(10, 'phone');
+
+await test('heard offline: the sound file is kept with the note', async () => {
+  P.addMedia({ path: '/a.m4a', name: 'a.m4a', mime: 'audio/mp4', title: 'Lesson' });
+  await idle();
+  const [r] = await rows();
+  assert.equal(r.quality, 'quick'); assert.deepEqual(r.audio, { path: '/a.m4a', name: 'a.m4a', mime: 'audio/mp4', duration: 50, own: false });
+  assert.ok(P.needsUpgrade(r));
+});
+await test('online, listening fails: full notes from the phone text, the sound stays for later', async () => {
+  T.online = true;
+  const [r] = await rows();
+  P.remakeFull(r); await idle();
+  const [x] = await rows();
+  assert.equal(x.id, r.id); assert.equal(x.quality, 'full'); assert.equal(x.audio.path, '/a.m4a'); assert.match(T.sent.lines[0].text, /^phone/);
+});
+await test('a cut-off answer never replaces the longer text', async () => {
+  assert.equal(P.fullEnough({ segments: seg(4, 'cloud') }, { lines: T.phone }), false);
+  assert.equal(P.fullEnough({ segments: seg(9, 'cloud') }, { lines: T.phone }), true);
+});
+await test('online, heard again: same note id, cloud words, the owner\'s file is not deleted', async () => {
+  T.cloud = seg(11, 'cloud');
+  const [r] = await rows();
+  P.remakeFull(r); await idle();
+  const list = await rows();
+  assert.equal(list.length, 1); assert.equal(list[0].id, r.id); assert.equal(list[0].audio, undefined); assert.equal(P.needsUpgrade(list[0]), false);
+  assert.match(T.sent.lines[0].text, /^cloud/); assert.ok(T.files.has('/a.m4a'));
+});
+await test('a video the app fetched: kept until heard again, then deleted', async () => {
+  T.cloud = null;                       // cloud listening is down: the phone listens
+  P.addLink('https://www.tiktok.com/@a/video/123'); await idle();
+  let [r] = await rows();
+  assert.equal(r.audio?.own, true); assert.ok(T.files.has('/grab.m4a'));
+  T.cloud = seg(10, 'cloud');
+  P.remakeFull(r); await idle();
+  [r] = await rows();
+  assert.equal(r.audio, undefined); assert.ok(!T.files.has('/grab.m4a'));
+});
+await test('a note removed while it waited does not come back', async () => {
+  const [r] = await rows();
+  P.remakeFull(r); await P.removeNote(r); await idle();
+  assert.ok(!(await rows()).some(x => x.id === r.id));
+});
+console.log(`${n} passed`);
+process.exit(0);

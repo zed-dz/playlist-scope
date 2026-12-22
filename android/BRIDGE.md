@@ -14,7 +14,9 @@ Kotlin calls it with `web.evaluateJavascript("window.PSNativeEvent&&window.PSNat
 on the UI thread. `job` is the id the web app passed in.
 
 ## Version
-- `PSNative.bridgeVersion(): Int` -> 4 for this contract (2 = models and jobs, 4 = `grab`).
+- `PSNative.bridgeVersion(): Int` -> 6 for this contract (2 = models and jobs, 4 = `grab`, 5 = `speak`, 6 = `kvGet`/`kvSet`).
+- `PSNative.kvGet(key): String`, `PSNative.kvSet(key, value): Boolean`: app files shared by the PC's page and
+  the bundled app (two origins, two browser storages). Keys: `ps:learn:pc`, `ps:learn:progress`.
 
 ## On-device models
 - `PSNative.models(): String` -> JSON array:
@@ -85,3 +87,7 @@ shell (`--ez shell false` goes back to normal). If an APK was built without `dis
 - `PSNative.grab(job, url)` -> takes the sound of a video link (YouTube, TikTok, Instagram, Facebook, X and more)
   with the phone's own internet. It uses yt-dlp inside the app, which updates itself. Events: `progress`,
   `done` with the file path and the title, or `error {message}`. The code is in `Grab.kt`.
+
+## Voice (bridge 5)
+- `PSNative.speak(job, text, lang, rate)` -> the phone's own voice reads the text; `done` when it ends or is stopped,
+  `error {message}` when the phone has no voice for the language. `PSNative.stopSpeak()` stops it. Code: `Speak.kt`.

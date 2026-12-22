@@ -45,7 +45,10 @@ export function onNotes(fn) { listSubs.add(fn); return () => listSubs.delete(fn)
 async function saveList(next) { await Storage.set(INDEX, next); listSubs.forEach(f => f(next)); }
 
 export async function removeNote(row) {
-  const next = (await listNotes()).filter(r => r.id !== row.id);
+  const all = await listNotes();
+  const old = all.find(r => r.id === row.id);
+  if (old?.audio?.own) native.deleteFile(old.audio.path);
+  const next = all.filter(r => r.id !== row.id);
   await saveList(next);
   await Storage.delete(htmlKey(row.id)); await Storage.delete(jsonKey(row.id));
 }
@@ -59,10 +62,13 @@ async function keep(id, res, extra) {
     series: extra.series || '', lesson: extra.lesson || null,
     sections: (d.sections || []).length, evidence: (d.evidence || []).length, summary: (d.summary || '').slice(0, 200),
     quality: res.quality, provider: d.provider || res.quality,
+    // heard by the phone's smaller model: the sound is kept so the cloud can listen again
+    ...(extra.audio ? { audio: extra.audio } : {}),
   };
   const prev = await listNotes();
   await saveList([row, ...prev.filter(r => r.id !== id)]);
   if (typeof res.after === 'function') res.after(id, extra);
+  if (needsUpgrade(row) && online()) setTimeout(upgradeAll, 60000);  // the internet came back (or failed) while it worked
   return row;
 }
 
@@ -168,8 +174,13 @@ export async function transcript(input, stage) {
     const left = f > 0.03 ? Math.round(((Date.now() - t0) / f) * (1 - f) / 60000) : null;
     stage(`Listening on the phone… ${Math.round(f * 100)}%${left != null ? ` · about ${left} min left` : ''}`, f);
   }, model);
-  return { segments: e.segments || [], text: e.text || '', duration: e.duration ?? null, lang: e.lang };
+  return { segments: e.segments || [], text: e.text || '', duration: e.duration ?? null, lang: e.lang, heardOn: 'phone' };
 }
+
+// The phone's own model makes more mistakes than the cloud's, so a note it heard keeps its sound file.
+// own: the app fetched this file itself and may delete it once the cloud has listened.
+export const soundToKeep = (tr, src, own = false) => (tr?.heardOn === 'phone' && src?.path
+  ? { path: src.path, name: src.name || 'audio', mime: src.mime || '', duration: tr.duration || src.duration || null, own } : undefined);
 
 // ------------------------------------------------------------ the runner
 let chain = Promise.resolve();   // one job at a time: the phone has little memory
@@ -208,20 +219,28 @@ export function stopJob(id) {
 
 // Any video link: get its sound, listen, write the notes.
 async function notesFromVideo(id, url, stage, known = {}) {
-  let tr, f = {};
+  let tr, f = {}, audio;
   if (canGrab()) {
     f = await grabFile(url, stage);
-    tr = await transcript({ path: f.path, name: f.name, mime: f.mime, duration: f.duration }, stage);
-    native.deleteFile(f.path);
+    try { tr = await transcript({ path: f.path, name: f.name, mime: f.mime, duration: f.duration }, stage); }
+    catch (e) { native.deleteFile(f.path); throw e; }   // failed or stopped: leave nothing behind
+    audio = soundToKeep(tr, f, true);
+    if (!audio) native.deleteFile(f.path);
   } else {
     f = await grabInCloud(url, stage);
     tr = f;
   }
-  if (!(tr.text || '').trim()) throw new Error(`No speech was found in this ${siteName(url)} video.`);
+  if (!(tr.text || '').trim()) {
+    if (audio) native.deleteFile(audio.path);
+    throw new Error(`No speech was found in this ${siteName(url)} video.`);
+  }
   const title = known.title || f.title || url;
   const source = isYouTubeLink(url) ? 'youtube' : 'link';
   const meta = { title, channel: known.channel || f.uploader || '', link: f.link || url, source };
-  return keep(id, await makeNotes({ ...tr, duration: f.duration || tr.duration }, meta, stage), { title, source });
+  let notes;
+  try { notes = await makeNotes({ ...tr, duration: f.duration || tr.duration }, meta, stage); }
+  catch (e) { if (audio) native.deleteFile(audio.path); throw e; }
+  return keep(id, notes, { title, source, audio });
 }
 
 // A link: a video from any site, or a web page. Both need the internet to fetch.
@@ -333,31 +352,60 @@ export function addMedia(input) {
     if (!(tr.text || '').trim() && !(tr.segments || []).length) throw new Error('No speech was found in this file.');
     const meta = { title, series: input.series || '', lesson: input.lesson ?? null, link: input.link || '', date: input.date || '', source: input.source || 'file' };
     const res = await makeNotes(tr, meta, stage);
-    return keep(id, res, { title, source: meta.source, series: meta.series, lesson: meta.lesson });
+    return keep(id, res, { title, source: meta.source, series: meta.series, lesson: meta.lesson, audio: soundToKeep(tr, src) });
   });
+}
+
+// Listen again with the cloud (the free GPU, the PC's model) to a note the phone heard by itself.
+// -> {segments, text, duration, lang}, or null when the sound is gone or the answer is not better.
+async function hearAgain(row, doc, stage) {
+  const a = row.audio;
+  if (!a?.path || !(Number(native.fileInfo(a.path)?.size) > 0)) return null;
+  stage('Listening again in the cloud, for fewer mistakes…');
+  const { cloudTranscribe } = await import('./cloudStt.js');
+  const tr = await cloudTranscribe(a, (p, label) => stage(label || `Listening again in the cloud… ${Math.round((p || 0) * 100)}%`, p));
+  return fullEnough(tr, doc) ? tr : null;
+}
+
+// A cut-off answer must never replace a longer text the phone already has.
+export function fullEnough(tr, doc) {
+  const len = (list) => (list || []).reduce((n, l) => n + String(l.text || '').trim().length, 0);
+  return len(tr?.segments) >= 0.6 * len(doc?.lines) && (tr?.segments || []).length >= 3;
 }
 
 // Make short (offline) notes again with the cloud, now that there is internet.
 export function remakeFull(row) {
   return queue(row.title, row.source, async (id, stage) => {
-    const doc = await Storage.get(jsonKey(row.id));
-    if (!doc?.lines?.length) throw new Error('The text of these notes was not kept. Add the source again.');
-    if (!online()) throw new Error('Connect to the internet to make full notes.');
-    stage('Writing full notes in the cloud…');
-    const lines = doc.lines.map(l => ({ start: l.start ?? null, text: l.text }));
-    const meta = { title: row.title, series: row.series, lesson: row.lesson, link: doc.link, source: row.source };
-    const res = { ...(await cloudNotes({ lines, title: row.title, duration: doc.duration, meta })), quality: 'full' };
-    await removeNote(row);
-    return keep(id, res, { title: row.title, source: row.source, series: row.series, lesson: row.lesson });
+    try {
+      const doc = await Storage.get(jsonKey(row.id));
+      if (!doc?.lines?.length) throw new Error('The text of these notes was not kept. Add the source again.');
+      if (!online()) throw new Error('Connect to the internet to make full notes.');
+      const now = (await listNotes()).find(r => r.id === row.id) || row;   // it may have changed while this waited
+      let heard = null, audio;
+      try { heard = await hearAgain(now, doc, stage); } catch (e) {
+        // no listening now (used up for today): full notes from the phone's text, and listen another day
+        if (e.message === 'Stopped.' || now.quality === 'full') throw e;
+        audio = now.audio;
+      }
+      stage('Writing full notes in the cloud…');
+      const lines = (heard ? heard.segments.filter(s => s.text?.trim()) : doc.lines).map(l => ({ start: l.start ?? null, text: l.text }));
+      const meta = { title: row.title, series: row.series, lesson: row.lesson, link: doc.link, source: row.source, channel: doc.channel || '', date: doc.date || '' };
+      const res = { ...(await cloudNotes({ lines, title: row.title, duration: heard?.duration || doc.duration, meta })), quality: 'full' };
+      if (!(await listNotes()).some(r => r.id === row.id)) throw new Error('These notes were removed.');
+      if (now.audio?.own && !audio) native.deleteFile(now.audio.path);
+      // same id: the review cards of these notes keep their progress
+      return keep(row.id, res, { title: row.title, source: row.source, series: row.series, lesson: row.lesson, audio });
+    } catch (e) { upgraded.delete(row.id); throw e; }   // try again the next time the internet comes back
   });
 }
 
-// Quick or phone-AI notes become full notes by themselves once the internet is back.
+// Notes made or heard on the phone become full notes by themselves once the internet is back.
+export const needsUpgrade = (row) => row.quality === 'quick' || row.quality === 'short' || !!row.audio;
 const upgraded = new Set();
 async function upgradeAll() {
   if (!online()) return;
   for (const row of await listNotes()) {
-    if ((row.quality === 'quick' || row.quality === 'short') && !upgraded.has(row.id)) {
+    if (needsUpgrade(row) && !upgraded.has(row.id)) {
       upgraded.add(row.id);
       remakeFull(row);
     }

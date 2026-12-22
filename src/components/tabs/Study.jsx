@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 import { friendly } from '../Toast.jsx';
 import { useEngine, studyApi, uploadForTranscription, fixStats } from '../../lib/engine.js';
-import PhoneStudy from '../PhoneStudy.jsx';
+import PhoneStudy, { Viewer } from '../PhoneStudy.jsx';
+import { listNotes } from '../../lib/phoneJobs.js';
 import LessonPacks from '../LessonPacks.jsx';
+import Learn from '../Learn.jsx';
 import Following from '../Following.jsx';
 
 // Study: one place to learn from anything. Paste a link (YouTube, Telegram,
@@ -58,6 +60,8 @@ export default function StudyTab({ toast, onGoTab }) {
   const engine = useEngine();
   const [link, setLink] = useState(() => { try { return localStorage.getItem('ps_study_link') || ''; } catch { return ''; } }); // the phone view reads it too, so it is cleared only when used
   const [items, setItems] = useState(null);
+  const [onPhone, setOnPhone] = useState(null);     // a lesson kept in this browser, opened from Learn
+  const closePhone = useCallback(() => setOnPhone(null), []);
   const [jobs, setJobs] = useState([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
@@ -226,6 +230,9 @@ export default function StudyTab({ toast, onGoTab }) {
       </li>)}
     </ul>}
 
+    {items && items.length > 0 && <Learn toast={toast} sig={String(items.filter(i => i.status === 'done').length)}
+      onOpen={async (id, line) => { const r = (await listNotes()).find(x => x.id === id); if (r) setOnPhone({ ...r, line }); }} />}
+    {onPhone && <Viewer row={onPhone} onClose={closePhone} />}
     {items && items.length > 0 && <>
       <div className="stx-filter" role="tablist" aria-label="Filter by source">
         {SOURCES.filter(s => s.id === 'all' || counts[s.id]).map(s =>

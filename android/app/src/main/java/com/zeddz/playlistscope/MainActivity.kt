@@ -682,7 +682,11 @@ class MainActivity : Activity() {
         }
 
         // ---------------------------------------------------------------- contract v2
-        @JavascriptInterface fun bridgeVersion(): Int = 4
+        @JavascriptInterface fun bridgeVersion(): Int = 6
+
+        /** Review progress and the small lesson copies: the same for the PC's page and the bundled app. */
+        @JavascriptInterface fun kvGet(key: String): String = Files.kvGet(key)
+        @JavascriptInterface fun kvSet(key: String, value: String): Boolean = Files.kvSet(key, value)
 
         @JavascriptInterface fun models(): String = Models.list()
         @JavascriptInterface fun downloadModel(id: String) = Models.download(id)
@@ -697,6 +701,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun sttWithModel(job: String, path: String, lang: String, modelId: String) = Stt.run(job, path, lang, modelId)
         /** The sound of any video link. Event done {path,name,mime,title,uploader,duration,description,link,id,site}. */
         @JavascriptInterface fun grab(job: String, url: String) = Grab.run(job, url)
+        /** Reads text aloud with the phone's voice. done = finished or stopped. */
+        @JavascriptInterface fun speak(job: String, text: String, lang: String, rate: Double) = Speak.say(job, text, lang, rate.toFloat())
+        @JavascriptInterface fun stopSpeak() = Speak.stop()
         @JavascriptInterface fun cancelJob(job: String) { Hub.cancel(job) }
 
         @JavascriptInterface fun fileOpen(name: String): String = Files.fileOpen(name)

@@ -22,6 +22,17 @@ object Files {
 
     fun safeName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().ifBlank { "file" }.take(120)
 
+    // Only these two: the page must not be able to fill the phone with other things.
+    private val KV = mapOf("ps:learn:pc" to "learn-pc.json", "ps:learn:progress" to "learn-progress.json")
+    @Synchronized fun kvGet(key: String): String = KV[key]?.let { File(Hub.app.filesDir, it) }?.takeIf { it.exists() }?.readText() ?: ""
+    @Synchronized fun kvSet(key: String, value: String): Boolean {
+        val f = File(Hub.app.filesDir, KV[key] ?: return false)
+        return try {
+            val tmp = File(f.path + ".tmp"); tmp.writeText(value)
+            tmp.renameTo(f)
+        } catch (_: Exception) { false }
+    }
+
     /** A new file in the media folder; never overwrites (adds -1, -2… before the extension). */
     fun newFile(name: String): File {
         val safe = safeName(name)

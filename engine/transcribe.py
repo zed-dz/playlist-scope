@@ -90,6 +90,27 @@ def detect_hallucination_loops(segments: list[dict]) -> list[dict]:
     return out
 
 
+fix_lock = threading.Lock()  # everyone who changes a finished transcript holds this
+
+
+def _seg_key(s: dict) -> str:
+    return json.dumps([s.get("text"), s.get("doubt") or []], ensure_ascii=False, sort_keys=True)
+
+
+def save_check(video_id: str, segs: list, before: list, checked: dict) -> int:
+    """Write the marks of the double check. The check takes minutes: a line the student fixed
+    meanwhile keeps the student's words. Returns how many marks there are now."""
+    with fix_lock:
+        now = load_cached(video_id)
+        old = (now or {}).get("segments") or []
+        if len(old) != len(segs):
+            raise RuntimeError("the transcript changed during the check")
+        now["segments"] = [new if _seg_key(o) == b else o for o, new, b in zip(old, segs, before)]
+        now["checked"] = {**checked, "marked": sum(len(s.get("doubt") or []) for s in now["segments"])}
+        cache_path(video_id).write_text(json.dumps(now, ensure_ascii=False), encoding="utf-8")
+        return now["checked"]["marked"]
+
+
 class Transcriber:
     def __init__(self):
         self.jobs: dict[str, dict] = {}
@@ -368,6 +389,7 @@ class Transcriber:
             self._update(jid, check="skipped")
             return
         self._update(jid, check="running", check_progress=0.0)
+        before = [_seg_key(s) for s in cached.get("segments") or []]
         if not second_ear.available() and second_ear.installable():
             # first Arabic lesson on this PC: fetch the second ear once (checked by sha256)
             self._update(jid, check_note="Getting the Arabic check model (one time, about 460 MB)…")
@@ -376,7 +398,7 @@ class Transcriber:
                 stop=lambda: (self.get(jid) or {}).get("check") == "stopped")
             self._update(jid, check_note=None, check_progress=0.0)
         if second_ear.available():
-            return self._run_check_second_ear(jid, job, audio, cached)
+            return self._run_check_second_ear(jid, job, audio, cached, before)
         if job["model"] == "large-v3":  # no second ear, and large-v3 cannot check itself
             self._update(jid, check="skipped")
             return
@@ -416,9 +438,8 @@ class Transcriber:
                 s["_w"] = ws
             n = doubts.from_second_model(segs, other)
             total = doubts.finish(segs, doubts.history())
-            cached["segments"] = segs
-            cached["checked"] = {"model": "large-v3", "disagreements": n, "marked": total, "at": time.time()}
-            cache_path(job["video_id"]).write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+            checked = {"model": "large-v3", "disagreements": n, "marked": total, "at": time.time()}
+            total = save_check(job["video_id"], segs, before, checked)
             self._update(jid, check="done", check_progress=1.0, doubts=total, _seg_words=None)
             if not self.checks:  # give the 3 GB of VRAM back until the next Arabic lesson
                 self.check_model = None
@@ -427,7 +448,7 @@ class Transcriber:
         except Exception as e:  # noqa: BLE001
             self._update(jid, check="error", check_error=str(e)[:200])
 
-    def _run_check_second_ear(self, jid: str, job: dict, audio: str, cached: dict):
+    def _run_check_second_ear(self, jid: str, job: dict, audio: str, cached: dict, before: list):
         """Arabic double check with the second ear (CPU, no GPU model to load)."""
         try:
             with self.lock:
@@ -463,10 +484,9 @@ class Transcriber:
             n = doubts.from_second_model(segs, other, fix=second_ear.spell, known=second_ear.known,
                                          inserts=False, deletes=False)
             total = doubts.finish(segs, doubts.history())
-            cached["segments"] = segs
-            cached["checked"] = {"model": second_ear.NAME, "disagreements": n, "marked": total,
+            checked = {"model": second_ear.NAME, "disagreements": n, "marked": total,
                                  "seconds": round(time.time() - t0, 1), "at": time.time()}
-            cache_path(job["video_id"]).write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+            total = save_check(job["video_id"], segs, before, checked)
             self._update(jid, check="done", check_progress=1.0, doubts=total, _seg_words=None)
             if not self.checks:
                 second_ear.unload()  # give the memory back until the next Arabic lesson

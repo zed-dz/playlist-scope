@@ -293,6 +293,8 @@ def _render_raw(doc: dict, token: str = "", media_url: str = "", doubts: dict | 
     fx_keep, fx_none, fx_fail, fx_before = (json.dumps(x, ensure_ascii=False) for x in (
         ("Keep «%s»", "No word here", "Not saved. Check the PC is on.", "your pick before") if en else
         ("أبقِ «%s»", "لا كلمة هنا", "لم يُحفظ. تأكّد أن الحاسوب يعمل.", "اخترتَها من قبل")))
+    keep_words = json.dumps(["Save this line", "Saved", "Not saved. Check the PC is on."] if en else
+                            ["احفظ هذا السطر", "حُفظ", "لم يُحفظ. تأكّد أن الحاسوب يعمل."], ensure_ascii=False)
     return f"""<!doctype html><html lang="{ui}" dir="{"ltr" if en else "rtl"}" class="{"en" if en else "ar"}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1C2421">
@@ -370,10 +372,27 @@ document.addEventListener('keydown',function(e){{if(e.key==='Escape'&&!fx.hidden
 if(d&&(e.key==='Enter'||e.key===' ')){{e.preventDefault();open(d);}}}});
 document.getElementById('fx-x').onclick=close;}})();
 </script>
+<button type="button" id="keep" class="keep" hidden aria-live="polite"></button>
+<script>
+(function(){{var b=document.getElementById('keep'),cur=null,t=0,p=location.pathname,k='/api/study/',W={keep_words};
+var vid=p.indexOf(k)===0&&p.slice(-5)==='.html'?p.slice(k.length,-5):'',tok=new URLSearchParams(location.search).get('token')||'',inApp=window.parent!==window;
+if(!inApp&&(!vid||location.protocol==='file:'))return;
+document.addEventListener('click',function(e){{if(e.target===b||e.target.closest('.dbt[data-l],a,button'))return;var s=e.target.closest('.matn span[id^="l"]');
+if(cur)cur.classList.remove('sel');if(!s||String(getSelection()).length){{b.hidden=true;cur=null;return;}}cur=s;s.classList.add('sel');b.textContent=W[0];b.hidden=false;clearTimeout(t);t=setTimeout(function(){{b.hidden=true;}},9000);}});
+b.onclick=function(){{if(!cur)return;var c=cur.cloneNode(true);c.querySelectorAll('.alts').forEach(function(x){{x.remove();}});var m={{line:+cur.id.slice(1),text:c.textContent.trim()}};
+function ok(){{b.textContent=W[1];clearTimeout(t);t=setTimeout(function(){{b.hidden=true;}},1500);}}
+if(!vid){{parent.postMessage({{fahmMark:m}},'*');ok();return;}}
+m.id=decodeURIComponent(vid);m.title=document.title;b.textContent='…';
+fetch('/api/learn/mark'+(tok?'?token='+encodeURIComponent(tok):''),{{method:'POST',headers:{{'Content-Type':'application/json','x-ps-client':'1'}},body:JSON.stringify(m)}})
+.then(function(r){{if(!r.ok)throw 0;ok();}}).catch(function(){{b.textContent=W[2];}});}};}})();
+</script>
 </body></html>"""
 
 
 CSS = r"""
+.keep{position:fixed;z-index:9;inset-inline:0;margin:auto;width:max-content;max-width:90vw;bottom:calc(84px + env(safe-area-inset-bottom));min-height:48px;padding:0 22px;border:0;border-radius:99px;
+background:#1C2421;color:#EEF0EA;font:600 15px/1 "IBM Plex Sans Arabic",sans-serif;box-shadow:0 6px 22px rgba(0,0,0,.28);cursor:pointer}.keep[hidden]{display:none}
+.matn span.sel{background:var(--verd-soft);border-radius:4px}@media print{.keep{display:none}}
 .rs h3{font-size:1rem;margin:18px 0 8px;color:var(--gold,#c9a96a)}.rs h3 small,.rs h2 small{font-weight:400;opacity:.7;font-size:.75em}
 .rs-q{border-inline-start:3px solid var(--gold,#c9a96a);padding:6px 12px;margin:8px 0;background:rgba(201,169,106,.06);border-radius:6px}
 .rs-ab{font-size:.85em;opacity:.75;margin:0 0 4px}.rs-t{font-family:'Noto Naskh Arabic',serif;font-size:1.05em;line-height:2;margin:0}

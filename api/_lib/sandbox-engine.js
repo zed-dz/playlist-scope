@@ -124,6 +124,8 @@ export async function keepAlive(minutes = 30) {
   if (await spentThisMonth(sbx) >= CAP_USD) return { ok: false, cap: true };
   // top up to `minutes` from now; extendTimeout adds, so never add more than what is missing
   const s = sbx.currentSession();
+  // it stopped itself (nobody used it): a page left open must not wake it or bill it
+  if (s.status && s.status !== 'running') return { ok: false, stopped: true };
   const left = s.startedAt ? +s.startedAt + s.timeout - Date.now() : 0;
   const add = minutes * 60 * 1000 - left;
   if (add > 60e3) await sbx.extendTimeout(Math.round(add));
@@ -132,6 +134,8 @@ export async function keepAlive(minutes = 30) {
 
 export async function stop() {
   const sbx = await getSandbox();
+  const st = sbx.currentSession?.()?.status;
+  if (st && !['running', 'pending'].includes(st)) return { ok: true, already: true };
   const r = await sbx.stop();
   return { ok: true, cpuMs: r?.activeCpuUsageMs ?? null };
 }

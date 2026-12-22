@@ -23,16 +23,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi import Body, FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
 
 import config  # noqa: E402
 from clips import ClipMaker  # noqa: E402
 from downloads import DownloadManager  # noqa: E402
 import llm  # noqa: E402
 import media  # noqa: E402
+import transcribe  # noqa: E402
 from transcribe import MODELS, Transcriber, cache_path, load_cached  # noqa: E402
 import cloud_stt  # noqa: E402
 import free_gpu  # noqa: E402
+import idle_stop  # noqa: E402
 import study  # noqa: E402
 
 VERSION = "4.0.0"
@@ -91,7 +93,8 @@ async def guard(request: Request, call_next):
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/api/"):
         if request.headers.get("x-ps-client") != "1":
             return JSONResponse({"error": {"type": "forbidden", "message": "missing client header"}}, status_code=403)
-    return await call_next(request)
+    with idle_stop.use(request.url.path):
+        return await call_next(request)
 
 
 # The phone app's visits: when it comes back after a gap (screen off, Wi-Fi lost, app in
@@ -213,6 +216,23 @@ def cloud_export(since: float = 0):
     return Response(cloud_sync.export_zip(since), media_type="application/zip")
 
 
+def _busy() -> bool:
+    """Is any job still going? (a cloud engine does not stop itself in the middle of work)"""
+    def going(rows):   # waiting for words that nobody writes any more (the link failed) is not work
+        return [r for r in rows if r.get("status") != "waiting" or (
+            (v := r.get("video_id") or (r.get("src") or {}).get("video_id")) and cache_path(v).exists())]
+    notes = [{"video_id": v, **i} for v, i in list(study.queue.items.items())] if study.queue else []
+    return bool(study._recap_busy) or idle_stop.working(
+        transcriber.list(), downloads.list(), list(clips.jobs.values()), list(ingest_jobs.values()), source_jobs.list(),
+        going(packs.list()) if packs else [], going(notes),
+        _tg().list_jobs() if "telegram_src" in sys.modules else [])
+
+
+@app.get("/api/cloud/idle")
+def cloud_idle():
+    return idle_stop.state(_busy)
+
+
 @app.post("/api/cloud/pull")
 def cloud_pull(data: dict = Body(default={})):
     """On the PC: copy in the lessons the phone made on a cloud engine while the PC was off."""
@@ -222,7 +242,10 @@ def cloud_pull(data: dict = Body(default={})):
         raise HTTPException(400, "no cloud engine is set up on this PC")
     which = data.get("which") if data.get("which") in ("gpu", "sandbox") else "sandbox"
     try:
-        return cloud_sync.pull(which, link["site"], link["token"])
+        res = cloud_sync.pull(which, link["site"], link["token"])
+        if packs:
+            packs.adopt()
+        return res
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"cloud pull failed: {str(e)[:200]}")
 
@@ -1237,7 +1260,71 @@ def fixes_stats():
             "recent": [{k: r.get(k) for k in ("video_id", "heard", "pick", "kept", "why", "at")} for r in rows[-12:][::-1]]}
 
 
-_fix_lock = threading.Lock()
+@app.post("/api/pack/{pid}/rerender")
+def pack_rerender(pid: str):
+    """Look up the hadith gradings again and redraw a finished pack (no AI)."""
+    if not re.fullmatch(r"[\w-]{1,60}", pid) or not (lesson_pack.PACK_DIR / pid / "pack.json").exists():
+        raise HTTPException(404, "no pack")
+    return lesson_pack.rerender(pid)
+
+
+# ------------------------------------------------------------ learn: review, tests, ask, saved lines
+@app.get("/api/learn/notes")
+def learn_notes():
+    """A small copy of every note (no word-for-word text): the app makes cards and tests from it."""
+    import learn
+    docs = learn.all_light()
+    learn.warm()
+    return {"docs": docs}
+
+
+@app.get("/api/learn/passages")
+def learn_passages(q: str, ids: str = "", k: int = 14):
+    import learn
+    return {"hits": learn.passages(q, {x for x in ids.split(",") if x} or None, max(1, min(40, k)))}
+
+
+@app.get("/api/learn/progress")
+def learn_progress():
+    import learn
+    return learn.load_review()
+
+
+@app.post("/api/learn/progress")
+async def learn_progress_save(request: Request):
+    import learn
+    d = await request.json()
+    if not isinstance(d, dict):
+        raise HTTPException(400, "Bad progress.")
+    return learn.save_review(d)
+
+
+@app.post("/api/learn/say")
+async def learn_say(request: Request):
+    d = await request.json()
+    text = str(d.get("text") or "").strip()
+    if not text or len(text) > 4000:
+        return JSONResponse({"error": "Send 1 to 4000 letters."}, status_code=400)
+    try:
+        import anyio
+        import speak
+        wav = await anyio.to_thread.run_sync(lambda: speak.say(text, float(d.get("rate") or 1)))
+    except Exception as e:  # no piper in the cloud install, or no internet for the first fetch
+        return JSONResponse({"error": f"The voice is not ready: {type(e).__name__}"}, status_code=503)
+    return Response(wav, media_type="audio/wav")
+
+
+@app.post("/api/learn/mark")
+async def learn_mark(request: Request):
+    import learn
+    d = await request.json()
+    try:
+        return learn.mark(str(d["id"])[:120], int(d["line"]), str(d.get("text") or ""), str(d.get("title") or ""), bool(d.get("off")))
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(400, "Bad line.")
+
+
+_fix_lock = transcribe.fix_lock  # the double check writes the same file
 
 
 @app.post("/api/transcript/{video_id}/fix")
@@ -1641,6 +1728,7 @@ def main():
     if config.LAN:
         for ip in lan_ips():
             print(f"  Phone (same Wi-Fi): http://{ip}:{config.PORT}/  (secret link: Settings > Phone)", flush=True)
+    idle_stop.start(_busy, ACCESS_TOKEN)
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")
 
 

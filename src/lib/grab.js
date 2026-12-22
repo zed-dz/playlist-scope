@@ -43,5 +43,6 @@ export async function grabInCloud(url, say) {
   const r = await fetch('/api/grab', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify({ url }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw grabError(url, j?.error?.message || `The cloud answered ${r.status}.`);
+  if (!(j.text || '').trim()) throw new Error(`No speech was found in this ${siteName(url)} video.`);
   return j;
 }

@@ -52,6 +52,11 @@ def _saw(t: str) -> str:
     return t.replace("ﷺ", S)
 
 
+def had_src(x: dict) -> str:
+    """A hadith's source, with al-Tirmidhi's own grading when it was found (hadith_check.py)."""
+    return "، ".join(t for t in (str(x.get("source") or ""), str(x.get("grade") or "")) if t)
+
+
 # ------------------------------------------------------------ inline marks
 def inline(text: str, sec: dict, deck: bool = False) -> str:
     """Escape the text, then turn the marks into the reference's spans."""
@@ -75,8 +80,8 @@ def inline(text: str, sec: dict, deck: bool = False) -> str:
             return ""
         x = ahadith[i]
         if deck:
-            return f'«{esc(x.get("text"))}» [{esc(x.get("source"))}]'
-        return f'<span class="h">«{esc(x.get("text"))}»</span> <span class="ref">[{esc(x.get("source"))}]</span>'
+            return f'«{esc(x.get("text"))}» [{esc(had_src(x))}]'
+        return f'<span class="h">«{esc(x.get("text"))}»</span> <span class="ref">[{esc(had_src(x))}]</span>'
 
     t = re.sub(r"\[\[(qb|q):(\d+)\]\]", q, t)
     t = re.sub(r"\[\[h:(\d+)\]\]", h, t)
@@ -474,7 +479,7 @@ def deck(p: dict) -> str:
         hd = s.get("ahadith") or []
         hi = sl.get("hadith")
         if isinstance(hi, int) and 1 <= hi <= len(hd):
-            extra += _had(hd[hi - 1].get("text", ""), hd[hi - 1].get("source", ""), "anim" + D[2])
+            extra += _had(hd[hi - 1].get("text", ""), had_src(hd[hi - 1]), "anim" + D[2])
         if sl.get("chips"):
             extra += '<div class="chips anim' + D[3] + '">' + "".join(f'<p class="chip">{esc(c)}</p>' for c in sl["chips"]) + "</div>"
         pch = chunks(pts, 4)

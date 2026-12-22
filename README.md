@@ -109,6 +109,16 @@ docker run -d --restart unless-stopped -p 8775:8775 -v ps-data:/data \
 
 Run everything on your PC (free captions from a home connection): `npm run build && npm run local` → http://localhost:4180
 
+## Learn (added 2026-12-22)
+
+On the Study screen, on the PC and on the phone. Cards and tests are made by code from the notes, never by an AI.
+
+- **Review**: spaced repetition (FSRS) over terms, questions and verses. PC and phone share the progress.
+- **Practice test**: 10 questions; you can stop and go on later, or take only your mistakes.
+- **Ask your notes**: every sentence of the answer names its line. When scholars differ, it gives each view it finds.
+- **Listen**: a voice reads the notes (phone voice, or Piper on a computer without an Arabic voice). It never reads verses.
+- **Saved lines**, **Linked lessons**, and exports to **Anki** and **Obsidian**.
+
 ## How AI features work
 
 The app uses a **two-source architecture** to fetch video data:

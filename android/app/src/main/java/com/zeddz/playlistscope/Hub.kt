@@ -19,7 +19,7 @@ object Hub {
     lateinit var app: Context
         private set
 
-    private val main = Handler(Looper.getMainLooper())
+    internal val main = Handler(Looper.getMainLooper())
     /** Set by MainActivity: runs one JS statement in the page. Null while no page is open. */
     @Volatile var sink: ((String) -> Unit)? = null
     /** done/error events that arrived while no page was open; flushed when a page loads. */

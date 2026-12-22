@@ -69,7 +69,7 @@ export const native = {
   // Stop every phone job now running (speech-to-text, OCR, AI): used by the Stop button.
   stopAll() {
     for (const [job, h] of [...handlers.entries()]) {
-      if (String(job).startsWith('dl')) continue;  // model downloads have their own Stop
+      if (!/^(stt|ocr|llm|grab):/.test(job)) continue;  // a recording, a voice and a model download have their own Stop
       try { N()?.cancelJob?.(job); } catch { /* ignore */ }
       h({ type: 'error', message: 'Stopped.' });
     }
@@ -130,6 +130,10 @@ export const native = {
   // The app has its own video reader (YouTube, TikTok, Instagram, Facebook, X… any link).
   get canGrab() { return this.ok && typeof N().grab === 'function'; },
   grab(url, onProgress) { return run('grab', (job) => N().grab(job, url), onProgress); },
+  // The phone's own voice (offline when the Arabic voice is installed in Android).
+  get canSpeak() { return this.ok && typeof N().speak === 'function'; },
+  speak(text, lang, rate = 1) { return run('say', (job) => N().speak(job, text, lang, rate)); },
+  stopSpeak() { try { N()?.stopSpeak?.(); } catch { /* an older app */ } },
   async pickMedia() { return run('pick', (job) => N().pickMedia(job)); },
   recordStart() {
     const job = newJob('rec');

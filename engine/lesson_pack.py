@@ -6,7 +6,7 @@ Pipeline (BRIEF-lesson-pack-autopilot.md):
   3. structure pass (AI)          -> pack JSON
   4. proofread pass (AI, separate) -> list of corrections, applied by code -> fixed JSON
      + rules checked by code: Western digits, no tashkeel outside Quran/hadith,
-       hadith sources and gradings, contemporary names
+       hadith sources and gradings (hadith_check.py: printed gradings, cited), contemporary names
   5. Quran check (code, never AI): every ayah from the mushaf JSON (semarketir/quranjson)
   6. matn check: verses against a printed source (the given PDF, else the Shamela
      books in the Dalail library); a verse found nowhere is marked unverified
@@ -27,6 +27,7 @@ from pathlib import Path
 import httpx
 
 import aitext
+import hadith_check
 import llm
 import pack_office
 import pack_render
@@ -645,6 +646,18 @@ def _lines(vid: str) -> tuple[list[dict], dict]:
     return study._lines(tr), tr
 
 
+def _grades_html(rep: dict) -> str:
+    """Every grading as printed, with its book and a link. Scholars who differ are all shown."""
+    e, out = pack_render.esc, []
+    for h in rep.get("hadith_grades") or []:
+        gs = "".join(f'<li>{e(hadith_check.line(g))}' + (f' <a href="{e(g["url"])}">المصدر</a>' if g.get("url") else "") + "</li>" for g in h["gradings"])
+        tag = " — <b>اختلفت الأحكام عليه، تراجع كلها</b>" if h.get("differ") else ""
+        out.append(f"<li>«{e(h['text'])}» [{e(h['source'])}]{tag}<ul>{gs}</ul></li>")
+    if rep.get("hadith_offline"):
+        out.append("<li>لم تتم مراجعة بعض الأحاديث: تعذر الاتصال بالمكتبة.</li>")
+    return "".join(out) or "<li>لا شيء</li>"
+
+
 def _report_html(pack: dict, rep: dict, checks: dict) -> str:
     e = pack_render.esc
     rows = "".join(f"<tr><td>{e(c['before'])}</td><td>{e(c['after'])}</td><td>{e(c['why'])}</td><td>{c['applied']}</td></tr>"
@@ -668,6 +681,7 @@ td{{border-bottom:1px solid #A7BBA8;padding:6px;vertical-align:top}}.ok{{color:#
 <h2>القرآن</h2><ul>{lst(rep['quran'])}</ul>
 <h2>المتن</h2><ul>{lst(rep['matn'])}</ul>
 <h2>الأحاديث</h2><ul>{lst(rep['hadith'])}</ul>
+<h2>أحكام أهل العلم على الأحاديث (منقولة من الكتب)</h2><ul>{_grades_html(rep)}</ul>
 <h2>أسماء المعاصرين</h2><ul>{lst(rep['names'])}</ul>
 <h2>الفحص البصري</h2><ul>{lst(checks.get('flags') or [])}</ul>
 <p>صورة كل الصفحات: contact.jpg</p></body></html>"""
@@ -695,6 +709,7 @@ def build(pid: str, src: dict, note=lambda s: None) -> dict:
     except (llm.ProviderError, ValueError) as e:
         rep["corrections"].append({"before": "-", "after": "-", "why": f"لم يتم التدقيق الآلي: {e}"[:200], "applied": 0})
     code_rules(pack, rep)
+    hadith_check.apply(pack, rep, note)
     note("الآيات من المصحف")
     fill_quran(pack, rep)
     ayat_said_check(pack, lines, rep)
@@ -716,8 +731,23 @@ def build(pid: str, src: dict, note=lambda s: None) -> dict:
     if res and not res.get("items"):
         res = None
     pack["research"] = res
+    return render(pid, pack, rep, meta["title"], note)
+
+
+def rerender(pid: str, note=lambda s: None) -> dict:
+    """Look up the hadith gradings again and draw the files of a finished pack. No AI."""
+    out = PACK_DIR / pid
+    pack = json.loads((out / "pack.json").read_text(encoding="utf-8"))
+    rep = json.loads((out / "result.json").read_text(encoding="utf-8"))["report"]
+    hadith_check.apply(pack, rep, note)
+    return render(pid, pack, rep, pack.get("title") or "", note)
+
+
+def render(pid: str, pack: dict, rep: dict, title: str = "", note=lambda s: None) -> dict:
+    """pack JSON -> deck, guidebook (PDF + Word), checks and report."""
+    out = PACK_DIR / pid
     (out / "pack.json").write_text(json.dumps(pack, ensure_ascii=False, indent=1), encoding="utf-8")
-    name = pack_office.safe_name(pack.get("title") or meta["title"])
+    name = pack_office.safe_name(pack.get("title") or title)
     note("رسم الشرائح")
     deck_html = out / "deck.html"
     deck_html.write_text(pack_render.deck(pack), encoding="utf-8")
@@ -776,6 +806,18 @@ class PackJobs:
                 self.jobs[j["id"]] = j
             except (OSError, ValueError):
                 continue
+
+    def adopt(self):
+        """Lesson packs copied from the cloud engine: show them without a restart."""
+        for f in PACK_DIR.glob("*/job.json"):
+            try:
+                j = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            with self.lock:
+                mine = self.jobs.get(j.get("id"))
+                if j.get("id") and j.get("status") not in ("waiting", "working") and (not mine or mine["status"] not in ("waiting", "working")):
+                    self.jobs[j["id"]] = j
 
     def _save(self, j: dict):
         d = PACK_DIR / j["id"]

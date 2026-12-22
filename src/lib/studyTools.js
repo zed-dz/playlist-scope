@@ -1,12 +1,8 @@
-// Study tools over the notes kept on this phone: review cards (spaced repetition with FSRS),
-// search across every note, and one PDF book from a whole series. All of it works offline.
-import { fsrs, createEmptyCard, Rating } from 'ts-fsrs';
+// Study tools over the notes kept on this phone: search across every note, and one PDF book
+// from a whole series. All of it works offline. Review cards and tests are in learn.js.
 import MiniSearch from 'minisearch';
 import { Storage } from './storage.js';
 import { listNotes, jsonKey, htmlKey } from './phoneJobs.js';
-
-const CARDS = 'ps:review:cards';
-const F = fsrs({ enable_fuzz: true });
 
 // ------------------------------------------------------------ Arabic-aware words
 const DIAC = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
@@ -16,10 +12,8 @@ export function normWord(w) {
 }
 const words = (t) => String(t || '').split(/[^\p{L}\p{N}]+/u).map(normWord).filter(w => w.length > 1);
 
-// ------------------------------------------------------------ cards
-// A card is made from the notes themselves: each term (term → meaning) and each review
-// question (question → the lines of the lesson that answer it best).
-function bestLines(question, lines, k = 2) {
+// The lines of the lesson that answer a review question best.
+export function bestLines(question, lines, k = 2) {
   const q = new Set(words(question));
   if (!q.size || !lines?.length) return [];
   const scored = lines.map((l, i) => {
@@ -28,77 +22,6 @@ function bestLines(question, lines, k = 2) {
     return { i, s: hit / Math.sqrt(w.length + 3) };
   }).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, k).sort((a, b) => a.i - b.i);
   return scored.map(x => lines[x.i]);
-}
-
-export function cardsFromDoc(noteId, doc) {
-  const out = [];
-  const lines = Array.isArray(doc?.lines) ? doc.lines : [];
-  for (const t of doc?.terms || []) {
-    const term = typeof t === 'string' ? t : t?.term;
-    const meaning = typeof t === 'string' ? '' : t?.meaning;
-    if (term && meaning) out.push({ id: `${noteId}:t:${normWord(term).slice(0, 40)}`, noteId, kind: 'term', front: term, back: meaning });
-  }
-  (doc?.questions || []).forEach((q, i) => {
-    const text = typeof q === 'string' ? q : q?.q || q?.question;
-    if (!text) return;
-    const ans = bestLines(text, lines);
-    if (!ans.length) return;
-    out.push({ id: `${noteId}:q:${i}`, noteId, kind: 'question', front: text, back: ans.map(l => l.text).join(' … '), at: ans[0]?.n ?? null });
-  });
-  return out;
-}
-
-async function loadCards() { const v = await Storage.get(CARDS); return v && typeof v === 'object' ? v : {}; }
-async function saveCards(all) { await Storage.set(CARDS, all); }
-
-const revive = (c) => ({ ...c, due: new Date(c.due), last_review: c.last_review ? new Date(c.last_review) : undefined });
-
-// Add cards for new notes, drop cards of removed notes. Keeps the progress of existing cards.
-export async function syncCards() {
-  const notes = await listNotes();
-  const all = await loadCards();
-  const keep = new Set(notes.map(n => n.id));
-  for (const id of Object.keys(all)) if (!keep.has(all[id].noteId)) delete all[id];
-  for (const n of notes) {
-    const doc = await Storage.get(jsonKey(n.id));
-    for (const c of cardsFromDoc(n.id, doc)) {
-      if (all[c.id]) { all[c.id] = { ...all[c.id], front: c.front, back: c.back, at: c.at, title: n.title }; continue; }
-      all[c.id] = { ...c, title: n.title, card: createEmptyCard(new Date()) };
-    }
-  }
-  await saveCards(all);
-  return all;
-}
-
-export async function dueCards(at) {
-  const all = await syncCards();
-  const now = at || new Date(); // after the sync, so new cards count as due
-  const list = Object.values(all);
-  const due = list.filter(c => new Date(c.card.due) <= now)
-    .sort((a, b) => new Date(a.card.due) - new Date(b.card.due));
-  return { due, total: list.length };
-}
-
-export const GRADES = [
-  { r: Rating.Again, label: 'Again' }, { r: Rating.Hard, label: 'Hard' },
-  { r: Rating.Good, label: 'Good' }, { r: Rating.Easy, label: 'Easy' },
-];
-
-// When each grade would show the card again ("10 min", "3 d").
-export function previewIntervals(c, now = new Date()) {
-  const s = F.repeat(revive(c.card), now);
-  const fmt = (d) => { const m = Math.round((d - now) / 60000); return m < 60 ? `${Math.max(1, m)} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
-  return Object.fromEntries(GRADES.map(g => [g.r, fmt(s[g.r].card.due)]));
-}
-
-export async function grade(cardId, rating, now = new Date()) {
-  const all = await loadCards();
-  const c = all[cardId];
-  if (!c) return null;
-  const { card } = F.next(revive(c.card), now, rating);
-  all[cardId] = { ...c, card };
-  await saveCards(all);
-  return all[cardId];
 }
 
 // ------------------------------------------------------------ search

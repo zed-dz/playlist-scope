@@ -254,7 +254,7 @@ export default function AddModal({ onClose, onAdd, defaultTab = 'video', initial
           <button onClick={() => onClose(null)} className="btn-icon"><Icon name="x" /></button>
         </div>
         <p className="text-sm mb-5" style={{ color: 'var(--text-2)' }}>
-          Paste any YouTube video or playlist link. You can also paste many links at once, or upload a JSON bundle.
+          Paste a video link from any site (YouTube, TikTok, Instagram, Facebook, X…) or a YouTube playlist. You can also paste many links at once, or upload a JSON bundle.
         </p>
         {engine.online ? (
           <div className="text-xs mb-4 p-2 rounded" style={{ color: 'var(--text-1)', background: 'rgba(132,204,138,0.08)', border: '1px solid rgba(132,204,138,0.25)' }}>

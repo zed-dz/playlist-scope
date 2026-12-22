@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import StudyTools from './StudyTools.jsx';
+import Learn from './Learn.jsx';
+import { saveProgress } from '../lib/learn.js';
 import { friendly } from './Toast.jsx';
 import { Storage } from '../lib/storage.js';
 import { native } from '../lib/native.js';
@@ -162,6 +164,7 @@ export default function PhoneStudy({ toast }) {
       </li>)}
     </ul>}
 
+    <Learn toast={toast} sig={(list || []).map(r => `${r.id}:${r.made}`).join('|')} onOpen={(id, line) => { const r = (list || []).find(x => x.id === id); if (r) setOpen({ ...r, line }); }} />
     {list && list.length > 0 && <>
       <StudyTools list={list} onOpen={setOpen} toast={toast} />
       <h3 className="stx-sub">On this phone</h3>
@@ -280,6 +283,14 @@ export function Viewer({ row, onClose, html: given }) {
     document.body.style.overflow = 'hidden';
     return () => { window.removeEventListener('keydown', k); document.body.style.overflow = ''; };
   }, [onClose]);
+  // "Save" on a line of the page (engine/study_page.py) arrives here.
+  useEffect(() => {
+    const f = (e) => {
+      const m = e.source === frame.current?.contentWindow && e.data?.fahmMark;
+      if (m && Number.isInteger(m.line)) saveProgress({ marks: { [`${row.id}:${m.line}`]: { at: Date.now(), id: row.id, line: m.line, text: String(m.text).slice(0, 1500), title: row.title, off: false } } });
+    };
+    window.addEventListener('message', f); return () => window.removeEventListener('message', f);
+  }, [row.id, row.title]);
   const print = () => { if (!native.printToPdf(html, row.title)) frame.current?.contentWindow?.print(); };
   return <div className="stx-viewer" role="dialog" aria-modal="true" aria-label={row.title}>
     <div className="stx-viewer-bar">
@@ -287,6 +298,6 @@ export function Viewer({ row, onClose, html: given }) {
       <span className="stx-viewer-t" dir="auto">{row.title}</span>
       <button className="btn-ghost" onClick={print} disabled={!html}><Icon name="download" size={14} /> PDF</button>
     </div>
-    {html && <iframe ref={frame} title={row.title} srcDoc={html} sandbox="allow-scripts allow-modals allow-same-origin allow-popups" />}
+    {html && <iframe ref={frame} title={row.title} onLoad={() => { if (row.line) frame.current?.contentDocument?.getElementById(`l${row.line}`)?.scrollIntoView({ block: 'center' }); }} srcDoc={html} sandbox="allow-scripts allow-modals allow-same-origin allow-popups" />}
   </div>;
 }

@@ -99,12 +99,13 @@ async function readError(response) {
   return parts.join(' ');
 }
 
-export async function callClaude({ prompt, maxTokens = 2000, tools = null, mcp_servers = null, system = null, signal = null }) {
+export async function callClaude({ task = null, prompt, maxTokens = 2000, tools = null, mcp_servers = null, system = null, signal = null }) {
   const body = {
     max_tokens: maxTokens,
     messages: [{ role: 'user', content: prompt }],
   };
   if (system) body.system = system;
+  if (task && (ENGINE_BASE === '' || engineState.online)) body.task = task;   // the PC picks the model per task
   if (tools) body.tools = tools;
   if (mcp_servers) body.mcp_servers = mcp_servers;
 

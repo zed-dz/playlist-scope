@@ -67,6 +67,7 @@ TASKS = {
     "ocr":       {"label": "Reading pictures and scans", "wq": 2.5, "ws": 1.0, "wc": 1.0, "arabic": True, "min_q": 6, "long": True, "vision": True},
     "polish":    {"label": "Cleaning transcript lines", "wq": 1.5, "ws": 1.5, "wc": 2.0, "arabic": True, "min_q": 5, "long": True},
     "translate": {"label": "Translation", "wq": 2.0, "ws": 1.2, "wc": 1.5, "arabic": True, "min_q": 6, "long": True},
+    "ask":       {"label": "Answers from your own notes", "wq": 3.0, "ws": 1.2, "wc": 0.8, "arabic": True, "min_q": 8, "long": False},
     "chat":      {"label": "Questions and quick answers", "wq": 1.2, "ws": 2.0, "wc": 2.0, "arabic": False, "min_q": 5, "long": False},
 }
 DEFAULT_TASK = "chat"
