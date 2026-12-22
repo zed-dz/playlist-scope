@@ -109,6 +109,12 @@ docker run -d --restart unless-stopped -p 8775:8775 -v ps-data:/data \
 
 Run everything on your PC (free captions from a home connection): `npm run build && npm run local` → http://localhost:4180
 
+## Video links and the phone alone
+
+- **Any video link** goes through yt-dlp, on the PC and inside the phone app. `engine/ytdlp` adds readers for the public pages of Vimeo, Reddit, Threads and Snapchat. Private and copy-protected videos stay closed.
+- **When the phone cannot get a video**, YouTube links are read by Gemini and other sites are tried by `/api/grab`.
+- **Offline Arabic listening on the phone** uses [lemura-arabic-asr-lite](https://huggingface.co/lemuralabs/lemura-arabic-asr-lite) in 8-bit (CC-BY-4.0). Recited Quran, 598 words: 7% word errors on the phone, 5% on the PC.
+
 ## Learn (added 2026-12-22)
 
 On the Study screen, on the PC and on the phone. Cards and tests are made by code from the notes, never by an AI.

@@ -31,6 +31,7 @@ Model set (ids are fixed):
 | id | kind | what |
 | --- | --- | --- |
 | `llm-gemma4-e2b` | llm | LiteRT-LM Gemma 4 E2B (`gemma-4-E2B-it.litertlm`, ~2.6 GB) |
+| `stt-lemura` | stt | Arabic FastConformer CTC int8 + the Whisper tiny int8 language check + Silero VAD + `spell.tsv`. First choice for Arabic |
 | `stt-whisper-small` | stt | sherpa-onnx Whisper small int8 + Silero VAD (~380 MB) |
 | `stt-whisper-base` | stt | sherpa-onnx Whisper base int8 (~160 MB), the fast option |
 | `ocr-ara` | ocr | Tesseract `ara` + `eng` traineddata (~30 MB) |
@@ -38,10 +39,10 @@ Model set (ids are fixed):
 ## Jobs
 - `PSNative.llm(job, system, prompt, maxTokens: Int)` -> events `progress {tokens}`, `done {text}`, `error {message}`.
 - `PSNative.ocr(job, base64Image, lang: "ar"|"en"|"auto")` -> `done {text}`.
-- `PSNative.stt(job, path, lang: "ar"|"en"|"auto")` -> `progress {progress}`, `done {segments:[{start,end,text}], text, duration}`.
+- `PSNative.stt(job, path, lang: "ar"|"en"|"auto")` -> `progress {progress}`, `done {segments:[{start,end,text}], text, duration, lang}`.
 - `PSNative.cancelJob(job)`.
 - Added: `PSNative.sttWithModel(job, path, lang, modelId)` -> like `stt`, but with a chosen model
-  (`stt-whisper-small` | `stt-whisper-base`). `stt` uses small if installed, else base.
+  (`stt-whisper-small` | `stt-whisper-base`). `stt` uses `stt-lemura` for Arabic if installed; other languages use small if installed, else base.
 - Extra fields the native side adds (safe to ignore): llm `done` also has `tokens, loadMs, ms, decodeTps`;
   stt `progress` has `segments` (count so far), `done` has `model, ms, loadMs`; ocr `done` has `confidence, ms`.
 - Errors always look like `{job, type:"error", message}`. A cancelled job ends with `message: "cancelled"`.

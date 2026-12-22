@@ -45,3 +45,16 @@ def test_free_gpu_waits_as_told():
     assert free_gpu.quota_wait("Try again in 5:12:33") == 5 * 3600 + 12 * 60 + 33
     assert free_gpu.quota_wait("in 1 day, 0:00:10") == 86410
     assert free_gpu.quota_wait("no time given") == 3600
+
+
+@pytest.mark.parametrize("url,key", [
+    ("https://vimeo.com/76979871", "Vimeo"), ("https://www.reddit.com/r/videos/comments/6rrwyj/x/", "Reddit"),
+    ("https://www.reddit.com/r/videos/s/AbC123", "RedditLinkFahm"), ("https://redd.it/6rrwyj", "RedditLinkFahm"),
+    ("https://www.threads.com/@natgeo/post/DhN-hMXnbMw", "Threads"), ("https://www.threads.net/t/DhN-hMXnbMw", "Threads"),
+    ("https://www.snapchat.com/@a.b/spotlight/W7_ab-c", "SnapchatFahm"), ("https://www.snapchat.com/spotlight/W7_ab-c", "SnapchatFahm")])
+def test_our_readers_are_used(url, key):
+    import yt_dlp
+    with yt_dlp.YoutubeDL({"quiet": True}) as y:
+        ie = next(i for i in y._ies.values() if i.suitable(url))
+        got = y.get_info_extractor(ie.ie_key())
+    assert ie.ie_key() == key and "fahm_open" in type(got).__module__

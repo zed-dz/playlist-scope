@@ -492,6 +492,36 @@ export async function cloudTranscribe(input, onProgress, { signal } = {}) {
   return { segments: fixed, text, duration: duration || fixed.at(-1)?.end || 0, lang: outLang };
 }
 
+const PART = 300;   // 5 min at a time
+// A public YouTube video, when neither the phone nor the cloud can get its sound: Google reads
+// its own video from the link (an official Gemini feature, free for 8 hours of video a day).
+export async function hearYouTube(id, { duration = 0, lang, say } = {}) {
+  const segments = [];
+  let outLang = 'auto', from = 0;
+  for (let i = 0; i < 90 && (!duration || from < duration - 1); i++) {
+    const to = Math.min((Math.floor(from / PART) + 1) * PART, duration || Infinity);
+    say?.(`Google listens to the video… ${duration ? `${Math.round((from / duration) * 100)}%` : `${Math.round(from / 60)} min`}`, duration ? from / duration : null);
+    let j;
+    for (let tries = 0; ; tries++) {
+      try { j = await post({ op: 'youtube', id, from, to, lang, duration: duration || undefined }); break; }
+      catch (e) {
+        if (e.status === 400 && segments.length && !duration) { j = { segments: [], end: true }; break; }
+        if (e.status === 400 || e.status === 403 || tries >= 2) throw e;
+        await new Promise(res => setTimeout(res, (e.status === 429 ? 20000 : 3000) * (tries + 1)));
+      }
+    }
+    const last = segments.at(-1);
+    const fresh = (j.segments || []).filter(s => s.start >= from - 2 && s.start < to && !(last && s.text === last.text));
+    segments.push(...fresh);
+    if (j.lang && j.lang !== 'auto') outLang = j.lang;
+    if (j.end || (!duration && !fresh.length)) break;
+    // a cut-off answer: go on from its last good line, else the next 10 minutes
+    const end = fresh.at(-1)?.end || 0;
+    from = j.truncated && end > from + 5 ? Math.min(end, to) : to;
+  }
+  return { segments, text: segments.map(s => s.text).join(' '), duration: duration || segments.at(-1)?.end || 0, lang: outLang, heardBy: 'google' };
+}
+
 // Gemini's clock can wobble over long audio while the words stay right. Make
 // times always move forward: keep its time when it is in order and close to
 // where the text says we are (share of characters x length), else use that estimate.

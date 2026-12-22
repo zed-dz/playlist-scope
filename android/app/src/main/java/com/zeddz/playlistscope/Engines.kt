@@ -23,10 +23,14 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.googlecode.tesseract.android.TessBaseAPI
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.SpokenLanguageIdentification
+import com.k2fsa.sherpa.onnx.SpokenLanguageIdentificationConfig
+import com.k2fsa.sherpa.onnx.SpokenLanguageIdentificationWhisperConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import org.json.JSONArray
@@ -150,14 +154,71 @@ object Llm {
         m.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
 }
 
-/** Offline Whisper (sherpa-onnx) + Silero VAD. Media is decoded and resampled to 16 kHz mono on the fly. */
+/**
+ * Offline listening (sherpa-onnx) + Silero VAD. Media is decoded and resampled to 16 kHz mono on the fly.
+ * Arabic goes to lemura (a small Arabic model that is better at Quran), other languages to Whisper.
+ */
 object Stt {
-    fun pickModel(): Models.Model? =
-        listOf("stt-whisper-turbo", "stt-whisper-small", "stt-whisper-base").mapNotNull { Models.get(it) }.firstOrNull { Models.installed(it) }
+    private const val SR = 16000
+    private const val ARABIC = "stt-lemura"
+    private fun ready(id: String) = Models.get(id)?.takeIf { Models.installed(it) }
+    private fun whisperModel() = listOf("stt-whisper-turbo", "stt-whisper-small", "stt-whisper-base").firstNotNullOfOrNull { ready(it) }
+
+    private class Voice(val start: Int, val samples: FloatArray)
+
+    private fun recognizer(m: Models.Model, lang: String) = OfflineRecognizer(null, OfflineRecognizerConfig().apply {
+        decodingMethod = "greedy_search"
+        modelConfig = OfflineModelConfig().apply {
+            tokens = Models.file(m.id, "tokens.txt").path
+            numThreads = 4; debug = false; provider = "cpu"
+            if (m.id == ARABIC) nemo = OfflineNemoEncDecCtcModelConfig().apply { model = Models.file(m.id, "model.onnx").path }
+            else {
+                modelType = "whisper"
+                whisper = OfflineWhisperModelConfig().apply {
+                    encoder = Models.file(m.id, "encoder.onnx").path
+                    decoder = Models.file(m.id, "decoder.onnx").path
+                    language = when (lang) { "ar" -> "ar"; "en" -> "en"; else -> "" }
+                    task = "transcribe"
+                    tailPaddings = -1
+                }
+            }
+        }
+    })
+
+    /** Which language is spoken? The vote of the first pieces of voice. */
+    private fun languageOf(pieces: List<Voice>): String {
+        val id = SpokenLanguageIdentification(null, SpokenLanguageIdentificationConfig().apply {
+            whisper = SpokenLanguageIdentificationWhisperConfig().apply {
+                encoder = Models.file(ARABIC, "lid-encoder.onnx").path
+                decoder = Models.file(ARABIC, "lid-decoder.onnx").path
+            }
+            numThreads = 4; provider = "cpu"
+        })
+        try {
+            return pieces.map { p -> val s = id.createStream(); s.acceptWaveform(p.samples, SR); id.compute(s).also { s.release() } }
+                .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: ""
+        } finally { id.release() }
+    }
+
+    /** lemura writes plain letters ("الى"). This gives the usual spelling ("إلى"), some words by the word before. */
+    private class Spelling(f: File) {
+        private val map = HashMap<String, String>().apply {
+            f.forEachLine { val i = it.indexOf('\t'); if (i > 0) put(it.substring(0, i), it.substring(i + 1)) }
+        }
+        private var prev = ""
+        fun fix(w: String): String {
+            val k = w.replace(Regex("[أإآٱ]"), "ا").replace('ة', 'ه')
+            val out = map["$prev $k"] ?: map[k] ?: w
+            prev = k
+            return out
+        }
+    }
 
     fun run(job: String, path: String, lang: String, modelId: String?) {
-        val m = (modelId?.let { Models.get(it) }?.takeIf { Models.installed(it) }) ?: pickModel()
-        if (m == null) { Hub.emit(job, "error", mapOf("message" to "no speech model installed (stt-whisper-turbo, stt-whisper-small or stt-whisper-base)")); return }
+        val forced = modelId?.let { ready(it) }
+        val arabic = ready(ARABIC)
+        val whisper = whisperModel()
+        if (forced == null && arabic == null && whisper == null) { Hub.emit(job, "error", mapOf("message" to "no speech model installed")); return }
         val f = Files.checked(path) ?: run { Hub.emit(job, "error", mapOf("message" to "file not found or not in app storage")); return }
         val jt = Hub.begin(job, "Transcribing ${f.name}")
         Hub.heavy.execute {
@@ -165,30 +226,31 @@ object Stt {
             var vad: Vad? = null
             val t0 = SystemClock.elapsedRealtime()
             try {
-                val threads = 4
-                val whisper = OfflineWhisperModelConfig().apply {
-                    encoder = Models.file(m.id, "encoder.onnx").path
-                    decoder = Models.file(m.id, "decoder.onnx").path
-                    language = when (lang) { "ar" -> "ar"; "en" -> "en"; else -> "" }
-                    task = "transcribe"
-                    tailPaddings = -1
+                var model: Models.Model? = null
+                var heard = if (lang == "ar" || lang == "en") lang else ""
+                var spell: Spelling? = null
+                fun choose(m: Models.Model) {
+                    model = m
+                    if (m.id == ARABIC) { heard = "ar"; spell = Spelling(Models.file(ARABIC, "spell.tsv")) }
+                    rec = recognizer(m, lang)
                 }
-                val model = OfflineModelConfig().apply {
-                    this.whisper = whisper
-                    tokens = Models.file(m.id, "tokens.txt").path
-                    numThreads = threads
-                    modelType = "whisper"
-                    debug = false
-                    provider = "cpu"
+                when {
+                    forced != null -> choose(forced)
+                    arabic == null -> choose(whisper!!)
+                    lang == "ar" -> choose(arabic)
+                    lang == "en" -> choose(whisper ?: error("Speech in other languages needs a Whisper model. Download one in the Offline pack."))
+                    // else: listen to the first pieces, then choose
                 }
-                rec = OfflineRecognizer(null, OfflineRecognizerConfig().apply { modelConfig = model; decodingMethod = "greedy_search" })
+                // Long pieces help the Arabic model (it hears the whole verse); Whisper keeps its own.
+                val short = forced?.id == ARABIC || (forced == null && arabic != null)
                 vad = Vad(null, VadModelConfig().apply {
                     sileroVadModelConfig = SileroVadModelConfig().apply {
-                        this.model = Models.file(m.id, "silero_vad.onnx").path
-                        threshold = 0.45f; minSilenceDuration = 0.4f; minSpeechDuration = 0.25f
-                        windowSize = 512; maxSpeechDuration = 25f
+                        this.model = Models.file((forced ?: arabic ?: whisper)!!.id, "silero_vad.onnx").path
+                        threshold = if (short) 0.3f else 0.45f
+                        minSilenceDuration = if (short) 0.3f else 0.4f; minSpeechDuration = 0.25f
+                        windowSize = 512; maxSpeechDuration = if (short) 18f else 25f
                     }
-                    sampleRate = 16000; numThreads = 1; provider = "cpu"
+                    sampleRate = SR; numThreads = 1; provider = "cpu"
                 })
                 val tLoad = SystemClock.elapsedRealtime() - t0
                 val segments = JSONArray()
@@ -196,27 +258,83 @@ object Stt {
                 var lastEmit = 0L
                 val window = FloatArray(512)
                 var fill = 0
+                val ring = FloatArray(90 * SR)   // the last 90 s of sound
+                var fed = 0
+                var from = -1; var to = 0   // the piece that still grows
+                val waiting = ArrayList<Voice>()
+
+                fun line(start: Double, end: Double, text: String) {
+                    if (text.isBlank()) return
+                    segments.put(JSONObject().put("start", r2(start)).put("end", r2(end)).put("text", text))
+                    if (all.isNotEmpty()) all.append(' ')
+                    all.append(text)
+                }
+
+                fun write(v: Voice) {
+                    if (jt.cancelled) error("cancelled")
+                    val s = rec!!.createStream()
+                    // sherpa-onnx stops a line at 6 tokens per second by default; Arabic needs
+                    // more, so lines were cut short (found 2026-12-22 on the eval clips)
+                    if (model!!.id != ARABIC) s.setOption("max_tokens_per_second", "30")
+                    s.acceptWaveform(v.samples, SR)
+                    rec!!.decode(s)
+                    val r = rec!!.getResult(s)
+                    s.release()
+                    val t = v.start / SR.toDouble()
+                    val end = t + v.samples.size / SR.toDouble()
+                    if (model!!.id != ARABIC) return line(t, end, r.text.trim())
+                    val words = r.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    if (words.isEmpty()) return
+                    val at = r.tokens.indices.filter { r.tokens[it].startsWith(" ") || r.tokens[it].startsWith("▁") || it == 0 }.map { t + r.timestamps[it] }
+                    val time = if (at.size == words.size) at else words.indices.map { t + (end - t) * it / words.size }
+                    // short lines, so a tap goes to the right second: a new line at a pause after 5 s, or after 12 s
+                    var first = 0
+                    for (i in 1..words.size) {
+                        val stop = i == words.size || time[i] - time[first] > 12 || (time[i] - time[first] > 5 && time[i] - time[i - 1] > 0.9)
+                        if (!stop) continue
+                        line(time[first], if (i < words.size) time[i] else end, words.subList(first, i).joinToString(" ") { spell!!.fix(it) })
+                        first = i
+                    }
+                }
+
+                fun pick() {
+                    if (waiting.isEmpty()) return
+                    if (rec == null) {
+                        heard = languageOf(waiting)
+                        choose(if (heard == "ar") arabic!! else whisper ?: error("This speech is not Arabic. Download a Whisper model in the Offline pack for other languages."))
+                    }
+                    waiting.forEach { write(it) }
+                    waiting.clear()
+                }
+
+                fun close() {
+                    if (from < 0) return
+                    val pad = SR * 15 / 100
+                    val a = maxOf(0, from - pad, fed - ring.size); val b = minOf(fed, to + pad)
+                    if (b > a) waiting.add(Voice(a, FloatArray(b - a) { ring[(a + it) % ring.size] }))
+                    from = -1
+                    if (rec != null || waiting.size >= 3) pick()
+                }
 
                 fun drain() {
                     val v = vad!!
                     while (!v.empty()) {
                         if (jt.cancelled) error("cancelled")
                         val seg = v.front(); v.pop()
-                        val s = rec!!.createStream()
-                        // sherpa-onnx stops a line at 6 tokens per second by default; Arabic needs
-                        // more, so lines were cut short (found 2026-12-22 on the eval clips)
-                        s.setOption("max_tokens_per_second", "30")
-                        s.acceptWaveform(seg.samples, 16000)
-                        rec!!.decode(s)
-                        val text = rec!!.getResult(s).text.trim()
-                        s.release()
-                        if (text.isEmpty()) continue
-                        val start = seg.start / 16000.0
-                        val end = start + seg.samples.size / 16000.0
-                        segments.put(JSONObject().put("start", r2(start)).put("end", r2(end)).put("text", text))
-                        if (all.isNotEmpty()) all.append(' ')
-                        all.append(text)
+                        val st = seg.start.toInt()
+                        if (!short) { write(Voice(st, seg.samples)); continue }
+                        val end = st + seg.samples.size
+                        if (from >= 0 && (end - from > 20 * SR || st - to > SR)) close()
+                        if (from < 0) from = st
+                        to = end
                     }
+                    if (from >= 0 && fed - to > 22 * SR) close()   // a long silence: nothing more will join
+                }
+
+                fun feed(n: Int) {
+                    for (i in 0 until n) ring[(fed + i) % ring.size] = window[i]
+                    fed += n
+                    vad!!.acceptWaveform(window.copyOf(n)); drain()
                 }
 
                 val duration = Audio.decode16k(f, isCancelled = { jt.cancelled }) { pcm, n, posSec, durSec ->
@@ -225,7 +343,7 @@ object Stt {
                         val take = minOf(512 - fill, n - i)
                         System.arraycopy(pcm, i, window, fill, take)
                         fill += take; i += take
-                        if (fill == 512) { vad!!.acceptWaveform(window.copyOf()); fill = 0; drain() }
+                        if (fill == 512) { feed(512); fill = 0 }
                     }
                     val now = SystemClock.elapsedRealtime()
                     if (durSec > 0 && now - lastEmit > 700) {
@@ -235,13 +353,13 @@ object Stt {
                         Hub.emit(job, "progress", mapOf("progress" to r2(p), "segments" to segments.length()))
                     }
                 }
-                if (fill > 0) vad!!.acceptWaveform(window.copyOf(fill))
-                vad!!.flush(); drain()
+                if (fill > 0) feed(fill)
+                vad!!.flush(); drain(); close(); pick()
                 val ms = SystemClock.elapsedRealtime() - t0
-                Log.i(TAG, "stt model=${m.id} audio=${duration}s load=${tLoad}ms total=${ms}ms segs=${segments.length()}")
+                Log.i(TAG, "stt model=${model?.id} lang=$heard audio=${duration}s load=${tLoad}ms total=${ms}ms segs=${segments.length()}")
                 Hub.emit(job, "done", mapOf(
                     "segments" to segments, "text" to all.toString(), "duration" to r2(duration),
-                    "model" to m.id, "ms" to ms, "loadMs" to tLoad,
+                    "model" to (model?.id ?: ""), "lang" to heard, "ms" to ms, "loadMs" to tLoad,
                 ))
             } catch (e: Throwable) {
                 Log.e(TAG, "stt failed", e)

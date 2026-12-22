@@ -74,6 +74,8 @@ export function download(filename, text, type = 'text/plain') {
 
 export const SOURCE_LABELS = {
   whisper: { label: 'Whisper large-v3 (GPU)', tone: 'success' },
+  phone: { label: 'Heard on this phone (check the hard words)', tone: 'info' },
+  gemini: { label: 'Heard by Google (check the hard words)', tone: 'info' },
   youtube_manual: { label: 'YouTube captions (human)', tone: 'success' },
   youtube_auto: { label: 'YouTube auto-captions', tone: 'warn' },
   supadata: { label: 'Supadata', tone: 'info' },

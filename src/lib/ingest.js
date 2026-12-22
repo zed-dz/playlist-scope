@@ -109,7 +109,7 @@ export async function fetchSingleVideo(videoUrl, opts = {}) {
   // === 3. No captions anywhere: get the sound and listen to it. ===
   if (opts.listen !== false) {
     try {
-      const v = await listenToLink(`https://www.youtube.com/watch?v=${videoId}`, opts);
+      const v = await listenToLink(`https://www.youtube.com/watch?v=${videoId}`, { ...opts, known: { title: details?.title, channel: details?.uploader, duration: details?.duration_sec } });
       return shapeBundle(videoId, { ...(details || v), title: details?.title || v.title, transcript: v.transcript, segments: v.segments, transcript_lang: v.transcript_lang, transcript_source: v.transcript_source });
     } catch (e) {
       console.info('[ingest] listening skipped:', e?.message?.slice(0, 100));
@@ -148,16 +148,16 @@ async function engineListen(v, { onProgress } = {}) {
 }
 
 // No PC: the phone (or the cloud) gets the sound of any video link, then it is written out.
-export async function listenToLink(url, { onProgress } = {}) {
+export async function listenToLink(url, { onProgress, known } = {}) {
   const say = (current) => onProgress?.({ done: 0, total: 1, current });
-  const m = await grabMedia(url, say);
+  const m = await grabMedia(url, say, known);
   const id = m.id;
   const text = m.text || '';
   if (!text.trim()) throw new Error(`No speech was found in this ${siteName(url)} video.`);
   return {
     ...shapeBundle(id, {
       title: m.title, uploader: m.uploader, channel_url: '', duration_sec: Math.round(m.duration || 0), duration_hms: '',
-      description: m.description || '', transcript: text, segments: m.segments, transcript_lang: m.lang === 'auto' ? 'en' : m.lang, transcript_source: 'whisper',
+      description: m.description || '', transcript: text, segments: m.segments, transcript_lang: m.lang === 'auto' ? 'en' : m.lang, transcript_source: m.heardBy === 'google' ? 'gemini' : m.heardOn === 'phone' ? 'phone' : 'whisper',
     }),
     url: m.link || url,
   };

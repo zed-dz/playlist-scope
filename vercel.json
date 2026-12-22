@@ -3,6 +3,12 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "git": {
+    "deploymentEnabled": {
+      "main": true,
+      "claude/*": false
+    }
+  },
   "functions": {
     "api/*.js": {
       "maxDuration": 300
@@ -13,7 +19,7 @@
     },
     "api/grab.py": {
       "maxDuration": 300,
-      "includeFiles": "engine/*.py"
+      "includeFiles": "engine/{*.py,ytdlp/**/*.py}"
     }
   },
   "rewrites": [

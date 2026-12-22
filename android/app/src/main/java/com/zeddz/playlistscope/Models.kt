@@ -17,6 +17,7 @@ object Models {
     }
 
     private const val HF = "https://huggingface.co"
+    private const val REL = "https://github.com/zed-dz/playlist-scope/releases/download/models-lemura-ar-v1"
     private val VAD = Part("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx", "silero_vad.onnx", 643_854)
 
     // Sizes are the real byte counts (checked with HTTP HEAD on 2026-12-17); tokens files are approximate.
@@ -27,15 +28,26 @@ object Models {
         Model("llm-gemma4-e2b", "llm", "Gemma 4 E2B (better, slow)",
             "Writes notes and summaries offline. Needs about 2 GB free RAM; runs one job at a time.",
             listOf(Part("$HF/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm", "gemma-4-E2B-it.litertlm", 2_481_831_936))),
-        Model("stt-whisper-turbo", "stt", "Whisper turbo (best, needs 2 GB)",
-            "The PC's model (large-v3-turbo) in 8-bit, fully offline. Measured 2026-12-22: 15% errors on recited Quran vs 4.7% on the PC, so check Quran parts.",
+        // lemura-arabic-asr-lite (CC-BY-4.0) in 8-bit, a word list for the usual spelling, and Whisper tiny only to
+        // tell which language is spoken. Measured 2026-12-22 on recited Quran, 598 words: 7% errors (turbo here: 17%, PC: 5%).
+        Model("stt-lemura", "stt", "Arabic (best and fast)",
+            "The most accurate for Arabic and Quran on this phone, and much faster than Whisper. Arabic only.",
+            listOf(
+                Part("$REL/int8.onnx", "model.onnx", 173_888_061),
+                Part("$REL/tokens.txt", "tokens.txt", 13_883),
+                Part("$REL/spell.tsv", "spell.tsv", 50_369),
+                Part("$HF/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-encoder.int8.onnx", "lid-encoder.onnx", 12_937_772),
+                Part("$HF/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-decoder.int8.onnx", "lid-decoder.onnx", 89_855_401),
+                VAD)),
+        Model("stt-whisper-turbo", "stt", "Whisper turbo (all languages, needs 2 GB)",
+            "The PC's model (large-v3-turbo) in 8-bit, fully offline. For Arabic, the Arabic model is better (7% against 17% errors on recited Quran).",
             listOf(
                 Part("$HF/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-encoder.int8.onnx", "encoder.onnx", 674_716_297),
                 Part("$HF/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-decoder.int8.onnx", "decoder.onnx", 361_080_764),
                 Part("$HF/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-tokens.txt", "tokens.txt", 816_730),
                 VAD)),
         Model("stt-whisper-small", "stt", "Whisper small (accurate)",
-            "Best offline transcription for Arabic. About real time or slower on this phone.",
+            "Lighter, for other languages. About real time or slower on this phone.",
             listOf(
                 Part("$HF/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx", "encoder.onnx", 112_442_483),
                 Part("$HF/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx", "decoder.onnx", 262_226_114),

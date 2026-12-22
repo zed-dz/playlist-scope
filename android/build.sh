@@ -20,6 +20,8 @@ fi
 mkdir -p "$B"
 rm -rf "$B/app/src" "$B/app/libs"
 tar -C "$SRC" --exclude=./build --exclude=./app/build --exclude=./.gradle --exclude=./PlaylistScope.apk -cf - . | tar -C "$B" -xf -
+mkdir -p "$B/app/src/main/assets" && cp -r "$SRC/../engine/ytdlp" "$B/app/src/main/assets/"   # the video readers, same file as the PC
+find "$B/app/src/main/assets/ytdlp" -name __pycache__ -prune -exec rm -rf {} +
 echo "sdk.dir=C:/Users/amine/Downloads/New PC/claude-temp/android-sdk" > "$B/local.properties"
 export GRADLE_USER_HOME="C:/Users/amine/Downloads/New PC/claude-temp/gradle-home"
 export JAVA_HOME="C:/Program Files/Microsoft/jdk-17.0.21.21-hotspot"

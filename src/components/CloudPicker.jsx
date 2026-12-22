@@ -6,7 +6,7 @@ import { startCloud, cloudInfo, cloudToken, getPref, setPref } from '../lib/clou
 const CHOICES = [
   { id: 'gpu', title: 'Cloud GPU (free)', note: 'Same quality as the PC. Fastest. When the free minutes of the day end, the cloud goes on without the GPU by itself.' },
   { id: 'sandbox', title: 'Vercel cloud', note: 'Same quality, no GPU: a 1-hour lesson takes about 15 min.' },
-  { id: 'phone', title: 'This phone only', note: 'Works offline. Lower quality: about 3x the transcript errors of the PC, simpler notes.' },
+  { id: 'phone', title: 'This phone only', note: 'Works offline. Arabic close to the PC (7% errors on recited Quran, the PC 5%). Simpler notes.' },
 ];
 
 export default function CloudPicker() {

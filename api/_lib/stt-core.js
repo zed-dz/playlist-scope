@@ -21,6 +21,8 @@
 //                    these words" (best effort; Gemini cannot clip audio:
 //                    "video_metadata is not supported for non-video MIME type").
 //                    video: exact 10-min windows with videoMetadata offsets.
+//    op:'youtube'    a public YouTube video by its link: Google reads it itself (its own
+//                    documented feature: public videos only, 8 h a day free), 10-min windows.
 //    op:'delete'     removes the file (Gemini also deletes it after 48 h).
 // 3. JSON {url}: Groq fetches a public https URL itself (<= 25 MB on the free tier).
 //
@@ -153,8 +155,12 @@ function prompt(lang, { from, to, clipped, after }) {
 }
 const fmt = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return `${h ? h + ':' : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(x).padStart(2, '0')}`; };
 
-async function transcribeWindow({ file, k = 0, mime, from = 0, to, lang = 'auto', video, after, duration }) {
+async function transcribeWindow({ file, youtube, k = 0, mime, from = 0, to, lang = 'auto', video, after, duration }) {
   const keys = geminiKeys();
+  if (youtube) {
+    if (!keys.length) return json({ error: 'Cloud listening is not set up (no GEMINI_API_KEY).' }, 503);
+    return askWindow({ keys, uri: `https://www.youtube.com/watch?v=${youtube}`, isVideo: true, from, to, lang, after, duration });
+  }
   const key = keys[k];
   if (!key) return json({ error: 'Unknown key slot. Start the upload again.' }, 400);
   if (!/^files\/[\w-]+$/.test(String(file || ''))) return json({ error: 'Bad file id.' }, 400);
@@ -163,7 +169,11 @@ async function transcribeWindow({ file, k = 0, mime, from = 0, to, lang = 'auto'
   try { meta = await waitActive(key, file, started + 90_000); }
   catch (e) { return json({ error: e.message }, e.status === 404 || e.status === 403 ? 410 : (e.status || 502)); }
   const isVideo = video ?? /^video\//.test(meta.mimeType || mime || '');
-  const part = { fileData: { mimeType: meta.mimeType || mime, fileUri: meta.uri } };
+  return askWindow({ keys: [key], uri: meta.uri, mime: meta.mimeType || mime, isVideo, from, to, lang, after, duration });
+}
+
+async function askWindow({ keys, uri, mime, isVideo, from, to, lang, after, duration }) {
+  const part = { fileData: { ...(mime ? { mimeType: mime } : {}), fileUri: uri } };
   // Gemini clips only video with videoMetadata (audio: "not supported", and an
   // m4a declared as video/mp4 fails to process). Audio is read whole; when the
   // answer is cut off (MAX_TOKENS) the caller continues after the last words.
@@ -180,19 +190,19 @@ async function transcribeWindow({ file, k = 0, mime, from = 0, to, lang = 'auto'
       ...(isVideo ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' } : {}),
     },
   };
-  let last = '';
-  for (const model of GEM_MODELS) {
+  let last = '', status = 502;
+  for (const model of GEM_MODELS) for (const key of keys) {
     const b = { ...body, generationConfig: { ...body.generationConfig, thinkingConfig: { thinkingBudget: 0 } } };
     const r = await fetch(`${GEM}/v1beta/models/${model}:generateContent`, {
       method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(b),
     }).catch(e => ({ ok: false, status: 0, json: async () => ({ error: { message: e.message } }) }));
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
-      last = j?.error?.message || `HTTP ${r.status}`;
+      last = j?.error?.message || `HTTP ${r.status}`; status = r.status || 502;
       // Past the end of the file: the caller stops asking for more windows.
       if (r.status === 400 && /offset|duration|exceed|beyond/i.test(last)) return json({ segments: [], text: '', from, to, end: true });
-      if (r.status === 400) break;
-      continue; // 429 / 5xx: try the lighter model
+      if (r.status === 400 && !/API key|location/i.test(last)) return json({ error: `Cloud listening failed: ${last}` }, 400);
+      continue; // next key, 429 / 5xx: try the lighter model
     }
     const raw = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
     let arr = [];
@@ -214,7 +224,7 @@ async function transcribeWindow({ file, k = 0, mime, from = 0, to, lang = 'auto'
     const text = segs.map(s => s.text).join(' ');
     return json({ segments: segs, text, from, to: clip ? to : null, model, lang: langOf(text), truncated });
   }
-  return json({ error: `Cloud listening failed: ${last}` }, 502);
+  return json({ error: `Cloud listening failed: ${last}` }, status === 429 ? 429 : 502);
 }
 
 // Long audio can make the model drift: timestamps written into the text, the
@@ -389,6 +399,11 @@ export default async function handle(req) {
       const to = b.to == null ? (b.video ? from + WINDOW : undefined) : Number(b.to);
       const after = b.after && b.after.text ? { time: Number(b.after.time) || 0, text: String(b.after.text).slice(-300) } : null;
       return transcribeWindow({ file: b.file, k: Number(b.k) || 0, mime: b.mime, from, to, lang: b.lang, video: b.video, after, duration: Number(b.duration) || 0 });
+    }
+    if (b.op === 'youtube') {
+      if (!/^[\w-]{11}$/.test(String(b.id || ''))) return json({ error: 'Bad YouTube id.' }, 400);
+      const from = Math.max(0, Number(b.from) || 0);
+      return transcribeWindow({ youtube: b.id, from, to: Math.min(from + WINDOW, Number(b.to) || Infinity), lang: b.lang, duration: Number(b.duration) || 0 });
     }
     if (b.op === 'finish') return finishUpload({ upload: b.upload });
     if (b.op === 'delete') return deleteFile({ file: b.file, k: Number(b.k) || 0 });

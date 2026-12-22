@@ -67,7 +67,7 @@ const P = await load('src/lib/phoneJobs.js', {
   'native.js': `const t = globalThis.__t; export const blobToB64 = 0; export const native = { ok: true, hasModel: (k) => k === 'stt', llmTooSlow: () => true, onShare() {}, stopAll() {},
     fileInfo: (p) => (t.files.has(p) ? { size: t.files.get(p) } : {}), deleteFile: (p) => t.files.delete(p), stt: async () => ({ segments: t.phone, text: t.phone.map(s => s.text).join(' '), duration: 50, lang: 'ar' }) };`,
   'ingest.js': 'export const fetchSingleVideo = 0;', 'textTools.js': 'export const ocrImage = 0;',
-  'grab.js': `export const canGrab = () => globalThis.__t.canGrab; export const grabInCloud = 0; export const grabFile = async () => ({ path: '/grab.m4a', name: 'grab.m4a', mime: 'audio/mp4', title: 'Reel', duration: 50 });`,
+  'grab.js': `export const canGrab = () => globalThis.__t.canGrab; export const grabInCloud = 0; export const otherWay = async (u, s, k, e) => { throw e; }; export const grabFile = async () => ({ path: '/grab.m4a', name: 'grab.m4a', mime: 'audio/mp4', title: 'Reel', duration: 50 });`,
   'cloudStt.js': `export const cloudTranscribe = async (a) => { globalThis.__t.heard = a; if (!globalThis.__t.cloud) throw new Error('cloud down'); return { segments: globalThis.__t.cloud, duration: 50, lang: 'ar' }; };`,
   'offlineStudy.js': `export const quickNotes = async (tr, meta) => ({ html: 'quick', doc: { title: meta.title, lines: tr.segments, link: meta.link } });`,
 });
@@ -115,6 +115,25 @@ await test('a note removed while it waited does not come back', async () => {
   const [r] = await rows();
   P.remakeFull(r); await P.removeNote(r); await idle();
   assert.ok(!(await rows()).some(x => x.id === r.id));
+});
+
+// ---------------------------------------------------------------- a second way for every link
+const G = await load('src/lib/grab.js', {
+  'native.js': `const t = globalThis.__t; export const native = { canGrab: true, deleteFile() {}, grab: async () => { throw new Error(t.phoneSays); } };`,
+  'cloudEngine.js': `export const cloudToken = () => '';`,
+  'phoneJobs.js': 'export const transcript = 0;',
+  'cloudStt.js': `export const hearYouTube = async (id) => { globalThis.__t.google = id; return { text: 'heard', segments: [] }; };`,
+});
+await test('phone refused: another site goes to the cloud, YouTube goes to Google, adults-only stops', async () => {
+  T.online = true; T.phoneSays = 'ERROR: HTTP Error 403'; T.asked = 0; T.cloudOk = true;
+  globalThis.fetch = async (u) => { assert.equal(u, '/api/grab'); T.asked++; return { ok: T.cloudOk, status: 200, json: async () => (T.cloudOk ? { text: 'words', id: 'vid-1' } : { error: { message: 'nope' } }) }; };
+  const snap = 'https://www.snapchat.com/@a/spotlight/b';
+  assert.equal((await G.grabMedia(snap)).text, 'words');
+  assert.equal((await G.grabMedia('https://www.youtube.com/shorts/lhRq-Y1Edf4')).text, 'heard');
+  assert.equal(T.google, 'lhRq-Y1Edf4'); assert.equal(T.asked, 1);
+  T.cloudOk = false; await assert.rejects(G.grabMedia(snap), /Snapchat did not give this video/);
+  T.asked = 0; T.phoneSays = 'confirm your age'; await assert.rejects(G.grabMedia(snap), /adults only/);
+  T.phoneSays = 'HTTP Error 403'; T.online = false; await assert.rejects(G.grabMedia(snap)); assert.equal(T.asked, 0);
 });
 console.log(`${n} passed`);
 process.exit(0);

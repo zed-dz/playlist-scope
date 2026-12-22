@@ -4,7 +4,7 @@
 //   2. Browser, or an older app: the cloud gets the sound and listens (short videos only).
 import { native } from './native.js';
 import { cloudToken } from './cloudEngine.js';
-import { siteName } from './links.js';
+import { siteName, isYouTubeLink, parseYouTubeUrl } from './links.js';
 
 const LOGIN = /log.?in|logged.?in|empty media|sign.?in|cookies|authentication|private|not available|unsupported url|\b403\b|blocked/i;
 export function grabError(url, msg) {
@@ -26,23 +26,43 @@ export async function grabFile(url, say) {
 }
 
 // -> grabFile's facts + {segments, text, lang}
-export async function grabMedia(url, say) {
+export async function grabMedia(url, say, known = {}) {
   if (native.canGrab) {
-    const f = await grabFile(url, say);
+    let f;
+    try { f = await grabFile(url, say); } catch (e) { return otherWay(url, say, known, e); }
     try {
       const { transcript } = await import('./phoneJobs.js');
       return { ...f, ...(await transcript({ path: f.path, name: f.name, mime: f.mime, duration: f.duration }, (s, p) => say?.(s, p))), duration: f.duration };
     } finally { native.deleteFile(f.path); }
   }
-  return grabInCloud(url, say);
+  return grabInCloud(url, say, known);
 }
 
-export async function grabInCloud(url, say) {
+// The phone could not get the video. YouTube: Google reads it. Any other site: our cloud server tries,
+// because some sites refuse one network and accept another. If that fails too, the phone's own reason is shown.
+export async function otherWay(url, say, known, why) {
+  if (isYouTubeLink(url)) return googleHears(url, say, known, why);
+  if (/adults only|no sound|stopped/i.test(why?.message || '') || navigator.onLine === false) throw why;
+  try { return await grabInCloud(url, say, known); } catch { throw why; }
+}
+
+// The last way for a YouTube video: YouTube refused us its sound, so Google reads the video itself.
+export async function googleHears(url, say, known, why) {
+  const id = isYouTubeLink(url) && parseYouTubeUrl(url)?.id;
+  if (!id || /adults only|no sound|stopped/i.test(why?.message || '')) throw why;
+  const { hearYouTube } = await import('./cloudStt.js');
+  let r;
+  try { r = await hearYouTube(id, { duration: known.duration || 0, say }); } catch { throw why; }
+  if (!r.text.trim()) throw why;
+  return { id, title: known.title || '', uploader: known.channel || '', description: '', link: `https://www.youtube.com/watch?v=${id}`, ...r };
+}
+
+export async function grabInCloud(url, say, known = {}) {
   say?.(`Listening to the ${siteName(url)} video in the cloud…`);
   const t = cloudToken();
   const r = await fetch('/api/grab', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify({ url }) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw grabError(url, j?.error?.message || `The cloud answered ${r.status}.`);
+  if (!r.ok) return googleHears(url, say, known, grabError(url, j?.error?.message || `The cloud answered ${r.status}.`));
   if (!(j.text || '').trim()) throw new Error(`No speech was found in this ${siteName(url)} video.`);
   return j;
 }

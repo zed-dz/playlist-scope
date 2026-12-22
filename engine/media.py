@@ -18,6 +18,15 @@ from pathlib import Path
 
 from config import FFMPEG, NODE, load_secrets
 
+# Our own readers for Vimeo, Reddit, Threads and Snapchat (engine/ytdlp): the public pages, no login.
+try:
+    from yt_dlp.globals import plugin_dirs
+    from yt_dlp.plugins import load_all_plugins
+    plugin_dirs.value = [str(Path(__file__).parent / "ytdlp")]
+    load_all_plugins()
+except Exception as e:  # noqa: BLE001  another yt-dlp version: go on without them
+    print(f"yt-dlp readers not loaded: {e}")
+
 PREFERRED_LANGS = ("ar", "en", "fr")
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 

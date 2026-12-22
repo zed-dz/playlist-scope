@@ -10,7 +10,7 @@ import { native, blobToB64 } from './native.js';
 import { fetchSingleVideo } from './ingest.js';
 import { ocrImage } from './textTools.js';
 import { firstLink, isYouTubeLink, isVideoLink, siteName } from './links.js';
-import { grabFile, grabInCloud, canGrab } from './grab.js';
+import { grabFile, grabInCloud, otherWay, canGrab } from './grab.js';
 
 export const INDEX = 'ps:study:cloud';
 export const htmlKey = (id) => `ps:study:doc:${id}`;
@@ -221,13 +221,13 @@ export function stopJob(id) {
 async function notesFromVideo(id, url, stage, known = {}) {
   let tr, f = {}, audio;
   if (canGrab()) {
-    f = await grabFile(url, stage);
-    try { tr = await transcript({ path: f.path, name: f.name, mime: f.mime, duration: f.duration }, stage); }
+    try { f = await grabFile(url, stage); } catch (e) { tr = f = await otherWay(url, stage, known, e); }
+    if (!tr) try { tr = await transcript({ path: f.path, name: f.name, mime: f.mime, duration: f.duration }, stage); }
     catch (e) { native.deleteFile(f.path); throw e; }   // failed or stopped: leave nothing behind
     audio = soundToKeep(tr, f, true);
-    if (!audio) native.deleteFile(f.path);
+    if (!audio && f.path) native.deleteFile(f.path);
   } else {
-    f = await grabInCloud(url, stage);
+    f = await grabInCloud(url, stage, known);
     tr = f;
   }
   if (!(tr.text || '').trim()) {
@@ -263,7 +263,7 @@ export function addLink(raw) {
       const segs = (v.segments || []).filter(x => x.text?.trim());
       const meta = { title: v.title, channel: v.uploader, link: v.url || url, source: 'youtube' };
       const dur = v.duration_sec || (segs.length ? Math.round(segs[segs.length - 1].start + (segs[segs.length - 1].duration || 0)) : null);
-      if (segs.length < 3 && !(v.transcript || '').trim()) return notesFromVideo(id, v.url || url, stage, { title: v.title, channel: v.uploader });
+      if (segs.length < 3 && !(v.transcript || '').trim()) return notesFromVideo(id, v.url || url, stage, { title: v.title, channel: v.uploader, duration: v.duration_sec });
       const res = await makeNotes({ segments: segs, text: v.transcript, duration: dur }, meta, stage);
       return keep(id, res, { title: v.title, source: 'youtube' });
     });
