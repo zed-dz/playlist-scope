@@ -17,6 +17,9 @@ p{margin:0 0 3mm}
 .corn i,.orn i{flex:1;height:0.8pt;background:#A8844A}.corn i{background:#D8C293}
 .corn b,.orn b{width:2.6mm;height:2.6mm;background:#A8844A;transform:rotate(45deg)}.corn b{background:#D8C293}
 .pg{page-break-before:always}
+.flow{margin-top:9mm}
+.flow>.sec{break-after:avoid;page-break-after:avoid}
+.sec+*{break-before:avoid}
 .sec{margin:2mm 0 5mm;break-after:avoid}
 .sec+.sec{margin-top:0}
 p+.sec,table+.sec,.tch+.sec,ol+.sec{margin-top:9mm}
@@ -56,7 +59,8 @@ ul,ol{margin:0 0 3mm;padding-inline-start:7mm}li{margin-bottom:1.5mm}
 .ans{font-size:10.5pt}
 .end{display:flex;flex-direction:column;align-items:center;gap:3mm;margin-top:8mm;text-align:center;color:#2E5446;font-family:Alexandria,sans-serif;font-size:10.5pt}
 
-.keep{break-inside:avoid}
+.keep{break-inside:auto}
+.keep>p{orphans:3;widows:3}
 .brk{break-before:page}
 .matn{padding:3mm 5mm}
 .matn .vb{margin:1.3mm 0;padding:1.4mm 4mm}

@@ -212,10 +212,12 @@ def guidebook(p: dict) -> str:
 {T(p.get("matn_teacher_note") or "")}
 </section>''')
     # explanation
-    for sec in p.get("sections") or []:
+    for si, sec in enumerate(p.get("sections") or []):
         body = "".join(block(b, sec, verses) for b in sec.get("blocks") or [])
         tn = T(sec["teacher_note"]) if sec.get("teacher_note") else ""
-        B.append(f'<section class="pg">{SEC(sec.get("kicker") or "الشرح", sec.get("heading") or "")}{body}{tn}</section>')
+        # only the first part starts a new page; the next parts follow on, so a short
+        # tail never leaves a page nearly empty
+        B.append(f'<section class="{"pg" if si == 0 else "flow"}">{SEC(sec.get("kicker") or "الشرح", sec.get("heading") or "")}{body}{tn}</section>')
     # research
     B.append(research_section(p.get("research")))
     # glossary + fawaid

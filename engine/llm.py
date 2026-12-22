@@ -180,6 +180,134 @@ def call_anthropic(key: str, req: dict, model: str | None = None) -> str:
     return text
 
 
+# ------------------------------------------------------------ Claude through your subscription
+# Claude Code (the `claude` command) is signed in with the owner's claude.ai plan. Asking it
+# in print mode, with no tools, uses the plan instead of paid API tokens. It only works on
+# this PC, and it shares the plan's usage limits with the owner's own Claude Code work.
+_sub_cache = {"at": 0.0, "value": None}
+
+
+def _claude_exe() -> str | None:
+    import shutil
+    exe = shutil.which("claude")
+    if exe:
+        return exe
+    for p in (os.path.join(os.environ.get("APPDATA", ""), "npm", "claude.cmd"),
+              os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")):
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def _sub_env() -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+    return env
+
+
+def claude_sub_status(refresh: bool = False) -> dict:
+    """{'ok': bool, 'why': str}. Cached 10 min. ok = Claude Code is installed and signed in
+    with a claude.ai plan (not an API key)."""
+    import subprocess
+    now = time.time()
+    if not refresh and _sub_cache["value"] and now - _sub_cache["at"] < 600:
+        return _sub_cache["value"]
+    exe = _claude_exe()
+    if not exe:
+        val = {"ok": False, "why": "Claude Code is not installed on this PC"}
+    else:
+        try:
+            out = subprocess.run([exe, "auth", "status"], capture_output=True, timeout=30, env=_sub_env(),
+                                 encoding="utf-8", errors="ignore").stdout
+            st = json.loads(out[out.find("{"):]) if "{" in out else {}
+            if st.get("loggedIn") and st.get("authMethod") == "claude.ai":
+                val = {"ok": True, "why": "signed in with your Claude plan"}
+            elif st.get("loggedIn"):
+                val = {"ok": False, "why": "Claude Code is signed in with an API key, not a plan"}
+            else:
+                val = {"ok": False, "why": "Claude Code is not signed in: run claude, then /login"}
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            val = {"ok": False, "why": f"could not ask Claude Code: {str(e)[:120]}"}
+    _sub_cache.update(at=now, value=val)
+    return val
+
+
+def _plain_prompt(req: dict) -> str:
+    parts = []
+    msgs = req.get("messages", [])
+    for m in msgs:
+        c = m.get("content")
+        text = c if isinstance(c, str) else "\n".join(p.get("text", "") for p in c or [] if p.get("type") == "text")
+        parts.append(text if len(msgs) == 1 else f"[{m.get('role')}]\n{text}")
+    return "\n\n".join(parts)
+
+
+def call_claude_sub(req: dict, model: str = "sonnet") -> str:
+    import subprocess, tempfile
+    exe = _claude_exe()
+    if not exe:
+        raise ProviderError("claude-sub", "auth", 0, "Claude Code is not installed")
+    work = os.path.join(tempfile.gettempdir(), "ps-claude-sub")
+    os.makedirs(work, exist_ok=True)
+    sysf = os.path.join(work, f"system-{os.getpid()}-{time.time_ns()}.txt")
+    with open(sysf, "w", encoding="utf-8") as f:
+        f.write(req.get("system") or "Answer the request.")
+    env = _sub_env()
+    # Thinking counts toward this limit. Past it Claude Code goes on in a new message,
+    # so the limit is high and every message's text is read from the stream below.
+    env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = "64000"
+    args = [exe, "-p", "--system-prompt-file", sysf, "--tools", "", "--output-format", "stream-json", "--verbose",
+            "--no-session-persistence", "--model", model, "--setting-sources", "", "--strict-mcp-config",
+            "--disable-slash-commands"]
+    try:
+        r = subprocess.run(args, input=_plain_prompt(req), capture_output=True, timeout=900, cwd=work, env=env,
+                           encoding="utf-8", errors="ignore")
+    except subprocess.TimeoutExpired:
+        raise ProviderError("claude-sub", "server_error", 0, "Claude Code took longer than 15 min")
+    finally:
+        try:
+            os.remove(sysf)
+        except OSError:
+            pass
+    text, res = sub_stream_text(r.stdout or "")
+    if res is None:
+        msg = (r.stderr or r.stdout or "")[:300]
+        low = msg.lower()
+        kind = "auth" if ("login" in low or "auth" in low) else "server_error"
+        raise ProviderError("claude-sub", kind, r.returncode, msg)
+    if res.get("is_error") or not text.strip():
+        low = (res.get("result") or text).lower() + json.dumps(res.get("errors") or "")[:200].lower()
+        kind = ("quota_exceeded" if ("limit" in low or "usage" in low) else
+                "auth" if ("login" in low or "auth" in low or "credential" in low) else "server_error")
+        raise ProviderError("claude-sub", kind, 200, (res.get("result") or text or res.get("subtype") or "no text")[:300])
+    return text
+
+
+def sub_stream_text(out: str) -> tuple[str, dict | None]:
+    """Claude Code stream-json: the text of EVERY assistant message, joined, plus the
+    final result record (None if there is none). The 'result' field alone holds only
+    the last message, which cuts a long answer that ran over into a second message."""
+    parts, res = [], None
+    for line in out.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("type") == "assistant":
+            for blk in (ev.get("message") or {}).get("content") or []:
+                if isinstance(blk, dict) and blk.get("type") == "text":
+                    parts.append(blk.get("text") or "")
+        elif ev.get("type") == "result":
+            res = ev
+    text = "".join(parts)
+    if res is not None and not text.strip():
+        text = res.get("result") or ""
+    return text, res
+
+
 def local_llm_up(url: str) -> bool:
     try:
         return httpx.get(url.rstrip("/") + "/models", timeout=1.5).status_code < 500
@@ -324,6 +452,8 @@ def _caller(slot: dict):
         return lambda r: call_gemini(key, r, model)
     if prov == "local":
         return call_local
+    if prov == "claude_sub":
+        return lambda r: call_claude_sub(r, model)
     for label, prefix, url, m, ctx, extra in OPENAI_LIKE:
         if m == model and label.split("-")[0] == prov:
             hdr = {"X-Title": "Playlist Scope", "HTTP-Referer": "https://playlist-scope.vercel.app"} if prov == "openrouter" else None

@@ -56,6 +56,14 @@ export default function AiRouter({ toast }) {
         <button role="radio" aria-checked={v.mode === 'manual'} className={v.mode === 'manual' ? 'on' : ''} onClick={() => save({ mode: 'manual' })}>
           <b>My order</b><small>You set the order for each job with the arrows</small></button>
       </div>
+      <div className={`air-plan ${v.claude_plan?.ok ? 'on' : ''}`}>
+        <span className={`air-dot ${v.claude_plan?.ok ? 'ok' : 'bad'}`} aria-hidden />
+        <span className="air-m"><b>Your Claude plan</b>
+          <small>{v.claude_plan?.ok
+            ? 'Connected through Claude Code on this PC. Claude jobs use your plan first, not paid API tokens. It shares your plan\'s limits.'
+            : `Not connected: ${v.claude_plan?.why || 'unknown'}. Open a terminal, run claude, type /login and pick your Claude account. Then press Check.`}</small></span>
+        <button type="button" className="btn-ghost air-t" onClick={async () => { try { await eFetch('/api/ai/claude-plan/check', { method: 'POST' }); load(); } catch (e) { setErr(friendly(e.message)); } }}>Check</button>
+      </div>
       {v.backend !== 'auto' && <p className="lpk-err">The AI setting above is “{v.backend}”: this PC's model is used {v.backend === 'local_only' ? 'only' : 'first'}.</p>}
 
       <label className="air-job"><span>Job</span>
@@ -66,7 +74,7 @@ export default function AiRouter({ toast }) {
         const s = v.slots.find(x => x.slot === o.slot) || {};
         return <li key={o.slot} className={s.cooling ? 'cool' : ''}>
           <span className="air-rank num">{i + 1}</span>
-          <span className="air-main"><b>{s.provider_name || o.provider}</b> · <code>{o.model}</code>{s.keys > 1 ? ` · key ${s.key_no}` : ''}
+          <span className="air-main"><b>{s.provider_name || o.provider}</b> · <code>{o.model}</code>{s.keys > 1 && s.provider !== 'claude_sub' ? ` · key ${s.key_no}` : ''}
             <small>{o.why}{s.cooling ? ` · resting ${Math.ceil(s.cooling / 60)} min` : ''}</small></span>
           <span className="air-mv">
             <button type="button" className="stx-ic" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up" title="Move up">▲</button>
@@ -82,10 +90,10 @@ export default function AiRouter({ toast }) {
         const bad = p.rows.some(r => r.cooling) || p.rows.every(r => r.last_error && r.calls && !r.ok);
         return <li key={p.id}>
           <div className="air-ph"><span className={`air-dot ${bad ? 'bad' : calls ? 'ok' : ''}`} aria-hidden /><b>{p.name}</b>
-            <small>{p.id === 'local' ? 'no key' : `${p.keys} key${p.keys > 1 ? 's' : ''}`} · {calls} calls{calls ? ` · ${Math.round(100 * ok / calls)}% ok` : ''}</small></div>
+            <small>{p.id === 'local' ? 'no key' : p.id === 'claude_sub' ? 'your plan' : `${p.keys} key${p.keys > 1 ? 's' : ''}`} · {calls} calls{calls ? ` · ${Math.round(100 * ok / calls)}% ok` : ''}</small></div>
           <ul>{p.rows.map(r => { const tr = tests[r.slot]; return <li key={r.slot}>
             <span className="air-m"><code>{r.model}</code>{r.keys > 1 ? <small> key {r.key_no}</small> : null}
-              <small>{COST[r.cost]} · Arabic {r.q_ar}/10 · speed {r.speed}/10{r.calls ? ` · ${r.ok}/${r.calls} ok · ${sec(r.ms)} · used ${ago(r.last)}` : ''}{r.last_error ? ` · last error: ${r.last_error}` : ''}</small></span>
+              <small>{r.provider === 'claude_sub' ? 'In your plan' : COST[r.cost]} · Arabic {r.q_ar}/10 · speed {r.speed}/10{r.calls ? ` · ${r.ok}/${r.calls} ok · ${sec(r.ms)} · used ${ago(r.last)}` : ''}{r.last_error ? ` · last error: ${r.last_error}` : ''}</small></span>
             <button type="button" className="btn-ghost air-t" onClick={() => test(r.slot)} disabled={tr?.busy}>
               {tr?.busy ? '…' : tr ? (tr.ok ? `OK ${sec(tr.ms)}` : `✕ ${tr.error || 'failed'}`) : 'Test'}</button>
           </li>; })}</ul>

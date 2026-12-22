@@ -1,6 +1,7 @@
 """Tests for the AI router: scoring, manual order, local model last, live correction.
 No keys and no network: secrets and files are replaced with test values."""
 import ai_router as r
+import llm
 
 
 def fake_keys(k, prefix):
@@ -15,7 +16,8 @@ SECRETS = {"ANTHROPIC_API_KEY": "a1", "ANTHROPIC_API_KEY_2": "a2", "GEMINI_API_K
            "GROQ_API_KEY": "q1", "CEREBRAS_API_KEY": "c1"}
 
 
-def setup(monkeypatch, tmp_path, stats=None):
+def setup(monkeypatch, tmp_path, stats=None, plan=False):
+    monkeypatch.setattr(llm, "claude_sub_status", lambda refresh=False: {"ok": plan, "why": "test"})
     monkeypatch.setattr(r, "load_secrets", lambda: dict(SECRETS))
     monkeypatch.setattr(r, "ORDER_FILE", tmp_path / "order.json")
     monkeypatch.setattr(r, "STATS_FILE", tmp_path / "stats.json")
@@ -71,3 +73,36 @@ def test_guess_task():
     assert r.guess_task({"task": "pack"}) == "pack"
     assert r.guess_task({"task": "nope"}) == r.DEFAULT_TASK
     assert r.guess_task({"prefer": "claude"}) == "notes_ar"
+
+
+def test_claude_plan_goes_before_paid_api_when_connected(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path, plan=True)
+    order = rank("notes_ar")
+    assert order[0]["provider"] == "claude_sub"
+    assert [s["slot"] for s in order].index("claude-sonnet") > 0
+    assert rank("chat")[0]["provider"] != "claude_sub"   # quick jobs stay on free keys
+
+
+def test_no_plan_slots_when_not_signed_in(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path, plan=False)
+    assert not any(s["provider"] == "claude_sub" for s in rank("notes_ar"))
+
+
+def test_plain_prompt_keeps_roles_only_for_many_messages():
+    assert llm._plain_prompt({"messages": [{"role": "user", "content": "hi"}]}) == "hi"
+    two = llm._plain_prompt({"messages": [{"role": "user", "content": "a"}, {"role": "assistant", "content": [{"type": "text", "text": "b"}]}]})
+    assert "[user]" in two and "[assistant]\nb" in two
+
+
+def test_sub_stream_text_joins_every_message():
+    import json as _j
+    import llm
+    lines = [
+        _j.dumps({"type": "system", "subtype": "init"}),
+        _j.dumps({"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": '{"a": [1,'}]}}),
+        _j.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": ' 2]}'}]}}),
+        _j.dumps({"type": "result", "is_error": False, "result": " 2]}"}),
+    ]
+    text, res = llm.sub_stream_text("\n".join(lines))
+    assert text == '{"a": [1, 2]}' and res["is_error"] is False
+    assert llm.sub_stream_text("not json") == ("", None)

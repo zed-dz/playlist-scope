@@ -80,6 +80,14 @@ def deck_pdf(html_file: Path, pdf_file: Path) -> dict:
                 .filter(c => !c.matches('.frame, footer, .foot, .brand'))
                 .forEach(c => { c.style.zoom = k; }))""", [full, k])
             full = pg.evaluate(check)
+        # Still too full at 72%: drop the word chips (the glossary has those words),
+        # then the lead line (the cards say the same). Never the ayat, hadith or verses.
+        for extra in (".chips", ".lead"):
+            if not full:
+                break
+            pg.evaluate("""([ids, sel]) => ids.forEach(i => document.querySelectorAll('section')[i]
+                .querySelectorAll(sel).forEach(e => e.remove()))""", [full, extra])
+            full = pg.evaluate(check)
         html_fixed = pg.content()
         pg.pdf(path=str(pdf_file), width="1920px", height="1080px", print_background=True,
                margin={"top": "0", "bottom": "0", "left": "0", "right": "0"})

@@ -1461,7 +1461,14 @@ def ai_router_view():
                       "tokens": m.get("tokens", 0), "last": m.get("last", 0), "last_error": m.get("last_error", ""),
                       "cooling": int(cool - now) if cool > now else 0, "tasks": m.get("tasks", {})})
     return {"mode": ai_router.mode(), "tasks": tasks, "slots": slots,
-            "backend": config.load_settings().get("ai_backend", "auto")}
+            "backend": config.load_settings().get("ai_backend", "auto"),
+            "claude_plan": llm.claude_sub_status()}
+
+
+@app.post("/api/ai/claude-plan/check")
+def ai_claude_plan_check():
+    """Look again whether Claude Code is signed in with the owner's plan (after /login)."""
+    return llm.claude_sub_status(refresh=True)
 
 
 @app.post("/api/ai/router")

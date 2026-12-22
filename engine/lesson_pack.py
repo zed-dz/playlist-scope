@@ -97,8 +97,30 @@ def words_window(full: str, said: str) -> str:
     if len(want) < 2 or len(want) >= len(real) - 1:
         return _edge(full)
     nt = [research.norm(toks[i]) for i in real]
-    best, at = 0.0, None
     import difflib
+    # 1) word by word, in order: the quote may skip words (the teacher left part out) or the
+    #    mushaf spelling may differ. Span = first to last matched word, never cut in between.
+    sim = lambda x, y: x == y or difflib.SequenceMatcher(None, x, y).ratio() >= 0.75
+    best_al = None
+    for k0 in range(min(2, len(want))):
+        for j0 in [j for j, t in enumerate(nt) if sim(want[k0], t)]:
+            got, pos = [j0], j0 + 1
+            for w in want[k0 + 1:]:
+                for j in range(pos, min(len(nt), pos + 8)):
+                    if sim(w, nt[j]):
+                        got.append(j)
+                        pos = j + 1
+                        break
+            key = (len(got), -(got[-1] - got[0]))
+            if not best_al or key > best_al[0]:
+                best_al = (key, got)
+    if best_al and len(best_al[1]) >= 0.6 * len(want) and len(best_al[1]) >= 2:
+        a0, a1 = best_al[1][0], best_al[1][-1]
+        if a1 - a0 + 1 >= len(real) - 1:
+            return _edge(full)
+        return _edge(" ".join(toks[real[a0]:real[a1] + 1]))
+    # 2) fallback: the best run of about the quote's length
+    best, at = 0.0, None
     L = len(want)
     for s in range(0, len(nt) - L + 1):
         for ln in (L - 1, L, L + 1):
@@ -148,6 +170,43 @@ def fill_quran(pack: dict, report: dict) -> None:
                 a["text"] = words_window(full, said)
             a.update(surah=su, num=num, surah_name=SURAH_NAME[su], source="mushaf")
             report["quran_ok"] += 1
+
+
+def said_in_lesson(said: str, words: list[str]) -> float:
+    """How much of the quoted ayah the teacher really said: share of the quote's words found,
+    in a stretch of the lesson about the quote's length (0..1)."""
+    import difflib
+    want = [w for w in research.norm(said).split() if len(w) > 1]
+    if not want or not words:
+        return 0.0
+    sim = lambda x, y: x == y or difflib.SequenceMatcher(None, x, y).ratio() >= 0.75
+    n, best = len(want), 0.0
+    first = {j for j, t in enumerate(words) if any(sim(w, t) for w in want[:3])}
+    for j in first:
+        win = words[max(0, j - 3): j + 2 * n + 4]
+        got = sum(1 for w in want if any(sim(w, t) for t in win))
+        best = max(best, got / n)
+        if best >= 0.99:
+            break
+    return best
+
+
+def ayat_said_check(pack: dict, lines: list[dict], report: dict) -> None:
+    """Never a verse the teacher did not recite: an ayah whose words are not in the lesson is
+    removed; one only partly found is kept and reported for checking."""
+    words = research.norm(" ".join(l.get("text", "") for l in lines)).split()
+    for sec in pack.get("sections") or []:
+        keep = []
+        for i, a in enumerate(sec.get("ayat") or []):
+            f = said_in_lesson(str(a.get("said") or ""), words)
+            ref = f"[{a.get('surah_name') or a.get('surah')}: {a.get('num')}]"
+            if f < 0.4:
+                report["quran"].append(f"{ref} لم يتلها الشيخ في الدرس، فحذفت ({round(f * 100)}%)")
+                a["text"], a["dropped"] = "", True
+            elif f < 0.7:
+                report["quran"].append(f"{ref} وجد بعض كلماتها فقط في الدرس ({round(f * 100)}%)، تراجع")
+            keep.append(a)
+        sec["ayat"] = keep
 
 
 # ------------------------------------------------------------ the AI passes
@@ -204,7 +263,7 @@ STRUCT_SCHEMA = """أعد كائن JSON بهذا الشكل:
 مثال فقرة: "[[w:فأدر العارض المطرا]]: العارض هو السحاب؛ سمي عارضا لأنه يعرض في الأفق، ومنه قول الله تعالى: [[q:1]]."
 ملاحظات:
 - lines: أول سطر وآخر سطر من أسطر الدرس المرقمة التي يغطيها القسم (الأقسام متتابعة وتغطي الدرس كله).
-- sections: من 4 إلى 7 أقسام تغطي الدرس كله بالترتيب، في كل قسم أبياته ({"verse": n} قبل شرح البيت) وشرحه المفصل كما شرحه الشيخ،
+- sections: من 4 إلى 5 أقسام تغطي الدرس كله بالترتيب، في كل قسم أبياته ({"verse": n} قبل شرح البيت) وشرحه المفصل كما شرحه الشيخ،
   وجداول حيث تفيد المقارنة، وصندوق للمعلم في آخره. إن لم يكن الدرس شرح متن منظوم فاترك matn و verses فارغة.
 - slide: شريحة واحدة لكل فكرة رئيسة في القسم (نقطتان إلى أربع)، مختصرة جدًا.
 - glossary: 10-18 كلمة. questions: 8-10. words_slide: 6 كلمات."""
@@ -221,19 +280,48 @@ PROOF_SYSTEM = """أنت مدقق لغوي وشرعي لحقيبة تعليمي�
 اجعل before قصيرًا (كلمة إلى جملة) وموجودًا بنصه في المدخل."""
 
 
-def _ask(system: str, prompt: str, max_tokens: int, task: str = "pack") -> dict:
-    res = llm.complete({"system": system, "messages": [{"role": "user", "content": prompt}],
-                        "max_tokens": max_tokens, "temperature": 0.2, "task": task})
-    text = res["content"][0]["text"]
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
+def _ask(system: str, prompt: str, max_tokens: int, task: str = "pack", need: tuple = ()) -> dict:
+    """Ask the AI for one JSON object. It must hold the keys in `need`; if not, ask
+    once more. The raw reply of a failed try is kept in last_bad_reply.txt."""
+    last = ""
+    for attempt in range(2):
+        p = prompt if attempt == 0 else prompt + "\n\nأعد كائن JSON واحدًا كاملًا فقط، بلا أي نص قبله أو بعده."
+        res = llm.complete({"system": system, "messages": [{"role": "user", "content": p}],
+                            "max_tokens": max_tokens, "temperature": 0.2, "task": task})
+        last = res["content"][0]["text"] or ""
+        try:
+            out = parse_json_obj(last)
+        except ValueError:
+            out = None
+        if out is not None and all(k in out for k in need):
+            out["_provider"] = res.get("provider")
+            return out
+        try:
+            (DATA_DIR / "last_bad_reply.txt").write_text(last, encoding="utf-8")
+        except OSError:
+            pass
+    raise ValueError(f"the AI did not return the expected JSON ({', '.join(need) or 'object'})")
+
+
+def parse_json_obj(text: str) -> dict:
+    """The biggest whole JSON object in the reply. Text before or after it (a note,
+    code fences) is ignored, and a small object nested inside a broken one never wins."""
+    dec = json.JSONDecoder()
+    best, best_len = None, 0
+    start = text.find("{")
+    while start != -1:
+        for cand in (text[start:], re.sub(r",\s*([}\]])", r"\1", text[start:])):
+            try:
+                obj, end = dec.raw_decode(cand)
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and end > best_len:
+                best, best_len = obj, end
+            break
+        start = text.find("{", start + 1)
+    if best is None:
         raise ValueError("the AI did not return JSON")
-    try:
-        out = json.loads(m.group(0))
-    except ValueError:
-        out = json.loads(re.sub(r",\s*([}\]])", r"\1", m.group(0)))
-    out["_provider"] = res.get("provider")
-    return out
+    return best
 
 
 def structure(lines: list[dict], meta: dict, matn_source: str = "") -> dict:
@@ -241,7 +329,7 @@ def structure(lines: list[dict], meta: dict, matn_source: str = "") -> dict:
     extra = f"\n\nنص المتن المطبوع (الأبيات منه لا من التفريغ):\n{matn_source[:12000]}" if matn_source else ""
     prompt = (f"السلسلة: {meta.get('series') or ''}\nعنوان المقطع: {meta.get('title') or ''}\nرقم الدرس: {meta.get('lesson') or ''}"
               f"{extra}\n\nأسطر الدرس:\n{body}\n\n{STRUCT_SCHEMA}")
-    return _ask(STRUCT_SYSTEM, prompt, 30000)
+    return _ask(STRUCT_SYSTEM, prompt, 30000, need=("title", "sections"))
 
 
 EXPAND_SYSTEM = STRUCT_SYSTEM + """
@@ -262,8 +350,8 @@ EXPAND_SCHEMA = """أعد JSON فقط:
 
 
 # The whole guidebook aims at about 18 A4 pages (the reference); the explanation is
-# about 2300 words of that, shared out over the sections.
-EXPLAIN_WORDS = 2300
+# about 2000 words of that, shared out over the sections.
+EXPLAIN_WORDS = 2000
 
 
 def expand(pack: dict, lines: list[dict], note=lambda s: None) -> None:
@@ -288,7 +376,7 @@ def expand(pack: dict, lines: list[dict], note=lambda s: None) -> None:
                   f"الطول المطلوب: من {int(hi * 0.7)} إلى {hi} كلمة.\n"
                   f"{('أبيات القسم:' + chr(10) + vs) if vs else ''}\n\nأسطر الدرس لهذا القسم:\n{body}\n\n{EXPAND_SCHEMA}")
         try:
-            out = _ask(EXPAND_SYSTEM, prompt, 12000)
+            out = _ask(EXPAND_SYSTEM, prompt, 12000, need=("blocks",))
         except (llm.ProviderError, ValueError):
             continue  # keep the first pass for this section
         words = sum(len(str(x.get("p") or "").split()) for x in out.get("blocks") or [] if isinstance(x, dict))
@@ -327,7 +415,7 @@ def proofread(pack: dict, report: dict) -> None:
             a.pop("text", None)
     slim.pop("research", None)
     text = json.dumps(slim, ensure_ascii=False)
-    out = _ask(PROOF_SYSTEM, text[:120000], 8000, "proofread")
+    out = _ask(PROOF_SYSTEM, text[:120000], 8000, "proofread", need=("corrections",))
     for c in out.get("corrections") or []:
         if not isinstance(c, dict):
             continue
@@ -385,6 +473,12 @@ def code_rules(pack: dict, report: dict) -> None:
 
 
 # ------------------------------------------------------------ matn against a printed edition
+def _book_label(hit: dict) -> str:
+    """Book title with its author, as the library gives them: credit where credit is due."""
+    book, author = (hit.get("book") or "").strip(), (hit.get("author") or "").strip()
+    return f"{book}، تأليف {author}" if author and author not in book else book
+
+
 def check_matn(pack: dict, source_text: str, report: dict) -> None:
     """Every verse half is looked up in the printed text given by the user, else in the
     Shamela books (Dalail). When found, the printed wording replaces the transcript's.
@@ -413,8 +507,8 @@ def check_matn(pack: dict, source_text: str, report: dict) -> None:
                 r = research.tool("search_text", {"query": ns[:110], "mode": "phrase", "limit": 3}) or {}
                 hits = r.get("hits") or []
                 if hits:
-                    best = (1.0, None, f"{hits[0].get('book')} (المكتبة الشاملة)")
-                    printed_pages.add((hits[0].get("bookId"), hits[0].get("pageId"), hits[0].get("book")))
+                    best = (1.0, None, f"{_book_label(hits[0])} (المكتبة الشاملة)")
+                    printed_pages.add((hits[0].get("bookId"), hits[0].get("pageId"), _book_label(hits[0])))
                 else:
                     words = ns.split()
                     if len(words) >= 4:  # one wrong word in the transcript: search the rest
@@ -425,7 +519,7 @@ def check_matn(pack: dict, source_text: str, report: dict) -> None:
                                 sn = re.sub(r"</?mark>", "", h.get("snippet") or "")
                                 place = research.locate(" ".join(words[max(0, cut - 2):cut + 3]), sn) if cut else None
                                 if place or research.norm(q) in research.norm(sn):
-                                    best = (0.9, None, f"{h.get('book')} (المكتبة الشاملة)")
+                                    best = (0.9, None, f"{_book_label(h)} (المكتبة الشاملة)")
                                     break
                             if best:
                                 break
@@ -558,6 +652,7 @@ def build(pid: str, src: dict, note=lambda s: None) -> dict:
     code_rules(pack, rep)
     note("الآيات من المصحف")
     fill_quran(pack, rep)
+    ayat_said_check(pack, lines, rep)
     if pack.get("matn"):
         note("مقابلة الأبيات على المطبوع")
         check_matn(pack, src.get("matn_text") or "", rep)

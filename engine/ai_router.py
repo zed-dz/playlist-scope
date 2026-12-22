@@ -27,6 +27,10 @@ ORDER_FILE = DATA_DIR / "ai_order.json"
 # speed = how fast it answers; cost: 0 free, 1 cheap, 2 paid, 3 expensive.
 MODELS = [
     # id,                 provider,    model,                                     q_ar q  speed cost ctx      vision long
+    # Claude through the owner's claude.ai plan (Claude Code on this PC): already paid for,
+    # so cheaper than the API; Opus counts heavier on the plan's limits, so it stays "paid".
+    ("claude-sub-sonnet", "claude_sub", "sonnet",                                 9, 9, 5, 1, 190_000, False, True),
+    ("claude-sub-opus",   "claude_sub", "opus",                                   10, 10, 4, 2, 190_000, False, True),
     ("claude-sonnet",     "anthropic", "claude-sonnet-5-5",                       9, 9, 6, 2, 190_000, True, True),
     ("claude-haiku",      "anthropic", "claude-haiku-5-5",                        7, 7, 9, 1, 190_000, True, True),
     ("claude-opus",       "anthropic", "claude-opus-5-5",                         10, 10, 4, 3, 190_000, True, True),
@@ -48,7 +52,7 @@ CATALOG = {m[0]: dict(zip(FIELDS, m)) for m in MODELS}
 PROVIDER_KEY = {"anthropic": "ANTHROPIC_API_KEY", "groq": "GROQ_API_KEY", "cerebras": "CEREBRAS_API_KEY",
                 "deepseek": "DEEPSEEK_API_KEY", "mistral": "MISTRAL_API_KEY", "openrouter": "OPENROUTER_API_KEY",
                 "nvidia": "NVIDIA_API_KEY", "zai": "ZAI_API_KEY"}
-PROVIDER_NAME = {"anthropic": "Anthropic (Claude)", "gemini": "Google Gemini", "groq": "Groq", "cerebras": "Cerebras",
+PROVIDER_NAME = {"claude_sub": "Claude (your plan)", "anthropic": "Anthropic (Claude API)", "gemini": "Google Gemini", "groq": "Groq", "cerebras": "Cerebras",
                  "deepseek": "DeepSeek", "mistral": "Mistral", "openrouter": "OpenRouter", "nvidia": "NVIDIA",
                  "zai": "Z.ai (GLM)", "local": "This PC (LM Studio / Ollama)"}
 
@@ -118,6 +122,9 @@ def slots(keys_for, gemini_keys) -> list[dict]:
         prov = m["provider"]
         if prov == "local":
             vals = ["local"]
+        elif prov == "claude_sub":
+            import llm
+            vals = ["plan"] if llm.claude_sub_status()["ok"] else []
         elif prov == "gemini":
             vals = gemini_keys(k)
         else:
@@ -143,7 +150,8 @@ def score(slot: dict, task: str) -> tuple[float, str]:
     t = TASKS.get(task) or TASKS[DEFAULT_TASK]
     q = slot["q_ar"] if t["arabic"] else slot["q"]
     s = q * t["wq"] + slot["speed"] * t["ws"] - slot["cost"] * 3 * t["wc"] + _live(slot["slot"])
-    why = [f"quality {q}/10", f"speed {slot['speed']}/10", ["free", "cheap", "paid", "costly"][slot["cost"]]]
+    why = [f"quality {q}/10", f"speed {slot['speed']}/10", ("in your plan" + (", uses more of it" if slot["cost"] > 1 else "")) if slot.get("provider") == "claude_sub"
+           else ["free", "cheap", "paid", "costly"][slot["cost"]]]
     if q < t["min_q"]:
         s -= 40
         why.append("below the quality this job needs")
