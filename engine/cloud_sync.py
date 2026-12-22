@@ -30,6 +30,8 @@ def export_zip(since: float = 0) -> bytes:
             if not root.is_dir():
                 continue
             for f in root.rglob("*"):
+                if f.name.startswith("_"):  # shared caches like study/_mushaf.json stay per machine
+                    continue
                 if f.is_file() and f.stat().st_mtime > since:
                     info = zipfile.ZipInfo(f.relative_to(DATA_DIR).as_posix(), time.gmtime(f.stat().st_mtime)[:6])  # UTC on both sides
                     info.compress_type = zipfile.ZIP_DEFLATED
@@ -46,7 +48,7 @@ def import_zip(data: bytes) -> dict:
                 continue
             top = info.filename.split("/", 1)[0]
             dest = (DATA_DIR / info.filename).resolve()
-            if top not in FOLDERS or base not in dest.parents:  # only our folders, no path tricks
+            if top not in FOLDERS or base not in dest.parents or dest.name.startswith("_"):  # only lessons, no path tricks
                 continue
             mtime = calendar.timegm(info.date_time + (0, 0, 0))
             if dest.exists() and dest.stat().st_mtime >= mtime - 2:

@@ -126,6 +126,8 @@ def test_cloud_sync_roundtrip(tmp_path, monkeypatch):
     (tmp_path / "transcripts").mkdir()
     (tmp_path / "transcripts" / "a.json").write_text("cloud", encoding="utf-8")
     (tmp_path / "settings.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "study").mkdir()
+    (tmp_path / "study" / "_mushaf.json").write_text("cache", encoding="utf-8")
     z = cloud_sync.export_zip(0)
     names = zipfile.ZipFile(io.BytesIO(z)).namelist()
     assert names == ["transcripts/a.json"]
