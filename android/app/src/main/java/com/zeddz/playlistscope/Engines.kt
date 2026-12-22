@@ -203,6 +203,9 @@ object Stt {
                         if (jt.cancelled) error("cancelled")
                         val seg = v.front(); v.pop()
                         val s = rec!!.createStream()
+                        // sherpa-onnx stops a line at 6 tokens per second by default; Arabic needs
+                        // more, so lines were cut short (found 2026-12-22 on the eval clips)
+                        s.setOption("max_tokens_per_second", "30")
                         s.acceptWaveform(seg.samples, 16000)
                         rec!!.decode(s)
                         val text = rec!!.getResult(s).text.trim()

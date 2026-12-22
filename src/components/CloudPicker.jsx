@@ -6,7 +6,7 @@ import { startCloud, cloudToken, getPref, setPref } from '../lib/cloudEngine.js'
 const CHOICES = [
   { id: 'gpu', title: 'Cloud GPU', note: 'Same engine and quality as the PC. Fastest.' },
   { id: 'sandbox', title: 'Vercel cloud', note: 'Same engine and quality. No GPU: a 1-hour lesson takes about 15 min.' },
-  { id: 'phone', title: 'This phone only', note: 'Works offline with the models on the phone. Notes are simpler.' },
+  { id: 'phone', title: 'This phone only', note: 'Works offline. Lower quality: about 3x the transcript errors of the PC, simpler notes.' },
 ];
 
 export default function CloudPicker() {

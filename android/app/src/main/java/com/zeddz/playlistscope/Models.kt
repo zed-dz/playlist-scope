@@ -28,7 +28,7 @@ object Models {
             "Writes notes and summaries offline. Needs about 2 GB free RAM; runs one job at a time.",
             listOf(Part("$HF/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm", "gemma-4-E2B-it.litertlm", 2_481_831_936))),
         Model("stt-whisper-turbo", "stt", "Whisper turbo (best, needs 2 GB)",
-            "The PC's own model (large-v3-turbo), 8-bit, fully offline. Best Arabic on the phone; slower than real time on older phones.",
+            "The PC's model (large-v3-turbo) in 8-bit, fully offline. Measured 2026-12-22: 15% errors on recited Quran vs 4.7% on the PC, so check Quran parts.",
             listOf(
                 Part("$HF/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-encoder.int8.onnx", "encoder.onnx", 674_716_297),
                 Part("$HF/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-decoder.int8.onnx", "decoder.onnx", 361_080_764),
