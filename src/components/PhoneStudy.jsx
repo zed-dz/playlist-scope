@@ -14,7 +14,7 @@ const ICON = { youtube: 'youtube', telegram: 'send', web: 'globe', book: 'book',
 // What each offline download unlocks (ids from android/BRIDGE.md).
 const PACK = [
   { kind: 'ocr', ids: ['ocr-ara'], title: 'Read pictures and scanned books', what: 'Photos of pages and scanned PDFs, offline.' },
-  { kind: 'stt', ids: ['stt-whisper-small', 'stt-whisper-base'], title: 'Listen to audio', what: 'Recordings, Telegram lessons and audio files are written out offline. "Small" is more accurate, "Base" is faster.' },
+  { kind: 'stt', ids: ['stt-whisper-turbo', 'stt-whisper-small', 'stt-whisper-base'], title: 'Listen to audio', what: 'Recordings, Telegram lessons and audio files are written out offline. "Turbo" is the PC model (best Arabic, 1 GB), "Small" is lighter, "Base" is fastest.' },
   { kind: 'llm', ids: ['llm-qwen3-0.6b', 'llm-gemma4-e2b'], title: 'Polish notes', what: 'Offline notes are made at once without it. This small AI then rewrites the summary, points and questions. It needs free phone memory: when the phone is too slow, the app stops it and keeps the quick notes. "Qwen3" is the faster one; "Gemma" is better but slow.' },
 ];
 

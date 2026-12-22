@@ -27,6 +27,13 @@ object Models {
         Model("llm-gemma4-e2b", "llm", "Gemma 4 E2B (better, slow)",
             "Writes notes and summaries offline. Needs about 2 GB free RAM; runs one job at a time.",
             listOf(Part("$HF/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm", "gemma-4-E2B-it.litertlm", 2_481_831_936))),
+        Model("stt-whisper-turbo", "stt", "Whisper turbo (best, needs 2 GB)",
+            "The PC's own model (large-v3-turbo), 8-bit, fully offline. Best Arabic on the phone; slower than real time on older phones.",
+            listOf(
+                Part("$HF/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-encoder.int8.onnx", "encoder.onnx", 674_716_297),
+                Part("$HF/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-decoder.int8.onnx", "decoder.onnx", 361_080_764),
+                Part("$HF/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-tokens.txt", "tokens.txt", 816_730),
+                VAD)),
         Model("stt-whisper-small", "stt", "Whisper small (accurate)",
             "Best offline transcription for Arabic. About real time or slower on this phone.",
             listOf(

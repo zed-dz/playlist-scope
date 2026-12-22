@@ -153,11 +153,11 @@ object Llm {
 /** Offline Whisper (sherpa-onnx) + Silero VAD. Media is decoded and resampled to 16 kHz mono on the fly. */
 object Stt {
     fun pickModel(): Models.Model? =
-        listOf("stt-whisper-small", "stt-whisper-base").mapNotNull { Models.get(it) }.firstOrNull { Models.installed(it) }
+        listOf("stt-whisper-turbo", "stt-whisper-small", "stt-whisper-base").mapNotNull { Models.get(it) }.firstOrNull { Models.installed(it) }
 
     fun run(job: String, path: String, lang: String, modelId: String?) {
         val m = (modelId?.let { Models.get(it) }?.takeIf { Models.installed(it) }) ?: pickModel()
-        if (m == null) { Hub.emit(job, "error", mapOf("message" to "no speech model installed (stt-whisper-small or stt-whisper-base)")); return }
+        if (m == null) { Hub.emit(job, "error", mapOf("message" to "no speech model installed (stt-whisper-turbo, stt-whisper-small or stt-whisper-base)")); return }
         val f = Files.checked(path) ?: run { Hub.emit(job, "error", mapOf("message" to "file not found or not in app storage")); return }
         val jt = Hub.begin(job, "Transcribing ${f.name}")
         Hub.heavy.execute {

@@ -78,6 +78,19 @@ export const engineOpenUrl = `http://127.0.0.1:${DEFAULT_PORT}`;
 export const engineState = { online: false, health: null, checkedAt: 0 };
 const listeners = new Set();
 
+// The Vercel cloud engine stops by itself after its time is up: while the app is open on it,
+// ask the website for 30 more minutes every 10 minutes.
+let keptAt = 0;
+function keepSandbox() {
+  if (Date.now() - keptAt < 10 * 60 * 1000) return;
+  keptAt = Date.now();
+  fetch('https://playlist-scope.vercel.app/api/engine-cloud', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ENGINE_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'keepalive', minutes: 30 }),
+  }).catch(() => {});
+}
+
 // A busy PC (Whisper on the GPU, a big download) can answer slowly. Only show
 // "Engine off" after two misses in a row, so the dot does not flap.
 let misses = 0;
@@ -96,6 +109,7 @@ export async function probeEngine(timeoutMs = 6000) {
     engineState.authFailed = r.status === 401;
     engineState.health = h;
     misses = 0;
+    if (h?.cloud === 'sandbox') keepSandbox();
   } catch {
     misses += 1;
     if (!engineState.online || misses >= 2) {

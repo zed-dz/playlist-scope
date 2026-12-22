@@ -116,3 +116,30 @@ def test_phone_return_is_noted_only_after_a_gap(monkeypatch):
     t[0] += 600; server._phone_seen(req)  # back after 10 min away
     r = server._phone["returns"]
     assert len(r) == 2 and r[0]["away_s"] is None and r[1]["away_s"] == 600
+
+
+def test_cloud_sync_roundtrip(tmp_path, monkeypatch):
+    """Files made on a cloud engine come to the PC; newer PC files and other folders are left alone."""
+    import os, time, zipfile, io
+    import cloud_sync
+    monkeypatch.setattr(cloud_sync, "DATA_DIR", tmp_path)
+    (tmp_path / "transcripts").mkdir()
+    (tmp_path / "transcripts" / "a.json").write_text("cloud", encoding="utf-8")
+    (tmp_path / "settings.json").write_text("{}", encoding="utf-8")
+    z = cloud_sync.export_zip(0)
+    names = zipfile.ZipFile(io.BytesIO(z)).namelist()
+    assert names == ["transcripts/a.json"]
+    pc = tmp_path / "pc"
+    monkeypatch.setattr(cloud_sync, "DATA_DIR", pc)
+    assert cloud_sync.import_zip(z) == {"added": 1, "updated": 0, "kept": 0}
+    assert (pc / "transcripts" / "a.json").read_text(encoding="utf-8") == "cloud"
+    (pc / "transcripts" / "a.json").write_text("newer on pc", encoding="utf-8")
+    future = time.time() + 3600
+    os.utime(pc / "transcripts" / "a.json", (future, future))
+    assert cloud_sync.import_zip(z)["kept"] == 1
+    assert (pc / "transcripts" / "a.json").read_text(encoding="utf-8") == "newer on pc"
+    bad = io.BytesIO()
+    with zipfile.ZipFile(bad, "w") as w:
+        w.writestr("transcripts/../../evil.txt", "x")
+        w.writestr("settings.json", "x")
+    assert cloud_sync.import_zip(bad.getvalue()) == {"added": 0, "updated": 0, "kept": 0}

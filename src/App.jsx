@@ -34,6 +34,7 @@ import InstallButton from './components/InstallButton.jsx';
 import { mergeVideoIntoPayload } from './lib/ingest.js';
 import { getWatchlist, checkWatchlist, freshCount, CHECK_EVERY_MS } from './lib/watchlist.js';
 import { useEnrichmentAgent } from './hooks/useEnrichmentAgent.js';
+import { autoCloud } from './lib/cloudEngine.js';
 
 // Nothing is preloaded: the app opens on the start screen, or on the item the
 // user had open last time.
@@ -44,6 +45,7 @@ const EMPTY = {
 
 export default function App() {
   const [ready, setReady] = useState(false);
+  useEffect(() => { autoCloud(); }, []);
   useEffect(() => {
     // Know whether the local engine runs before the first AI/ingest call.
     // Served by the engine itself: it is surely there, so wait longer for it.

@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi import Body, FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 
@@ -40,6 +40,7 @@ ALLOWED_ORIGINS = [
     f"http://localhost:{config.PORT}", f"http://127.0.0.1:{config.PORT}",
     "https://playlist-scope.vercel.app",
     "https://playlist-scope.netlify.app",
+    "https://appassets.androidplatform.net",  # the phone app's bundled shell, when it uses a cloud engine
     *config.EXTRA_ORIGINS,
 ]
 ACCESS_TOKEN = config.load_secrets().get("PS_ACCESS_TOKEN", "")
@@ -179,6 +180,7 @@ def health():
         "cloud_stt": cloud_stt.available(), "stt_backend": transcriber._backend(),
         "cloud_mode": bool(ACCESS_TOKEN), "is_local": config.HOST in LOCAL_HOSTS or config.LAN,
         "phone_mode": config.LAN,
+        "cloud": os.environ.get("PS_CLOUD", ""),  # "", "sandbox" (Vercel, CPU) or "gpu" (Modal)
     }
 
 
@@ -190,6 +192,37 @@ def phone_link(request: Request):
     if not _from_this_pc(request):
         raise HTTPException(403, "only on the PC")
     return {"on": True, "links": [f"http://{ip}:{config.PORT}/?k={config.PHONE_TOKEN}" for ip in lan_ips()]}
+
+
+@app.get("/api/engine/cloud-link")
+def cloud_link():
+    """The phone keeps this so it can wake the cloud engine when the PC is off. The guard above
+    already demands the phone token (or this PC itself), so only the owner's phone gets it."""
+    f = config.WORK_ROOT / "claude-secrets" / "fahm-cloud-token.txt"
+    tok = config._parse_env_file(f).get("PS_ACCESS_TOKEN", "") if f.exists() else ""
+    return {"on": bool(tok), "token": tok, "site": "https://playlist-scope.vercel.app"}
+
+
+@app.get("/api/cloud/export")
+def cloud_export(since: float = 0):
+    """On a cloud engine: the files it made since a time, as a zip (the PC pulls them)."""
+    import cloud_sync
+    from fastapi.responses import Response
+    return Response(cloud_sync.export_zip(since), media_type="application/zip")
+
+
+@app.post("/api/cloud/pull")
+def cloud_pull(data: dict = Body(default={})):
+    """On the PC: copy in the lessons the phone made on a cloud engine while the PC was off."""
+    import cloud_sync
+    link = cloud_link()
+    if not link["on"]:
+        raise HTTPException(400, "no cloud engine is set up on this PC")
+    which = data.get("which") if data.get("which") in ("gpu", "sandbox") else "sandbox"
+    try:
+        return cloud_sync.pull(which, link["site"], link["token"])
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"cloud pull failed: {str(e)[:200]}")
 
 
 @app.get("/api/engine/phone-qr")

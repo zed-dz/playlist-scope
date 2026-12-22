@@ -158,9 +158,8 @@ async function transcript(input, stage) {
   }
   if (!native.hasModel('stt')) throw new Error('You are offline. Download "Listen to audio" in the Offline pack to write out audio without internet.');
   if (!input.path) throw new Error('This file must be opened in the phone app to be listened to offline.');
-  // Long lessons use the fast model (about 3x quicker); short clips the accurate one.
-  const long = (input.duration || 0) > 600;
-  const model = long && native.installed('stt-whisper-base') ? 'stt-whisper-base' : undefined;
+  // Always the most accurate model on the phone (turbo, then small, then base): quality first.
+  const model = undefined;
   const t0 = Date.now();
   const e = await native.stt(input.path, 'auto', (p) => {
     const f = p.progress || 0;

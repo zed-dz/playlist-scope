@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from '../Icon.jsx';
 import AiRouter from '../AiRouter.jsx';
+import CloudPicker from '../CloudPicker.jsx';
+import { stopCloud } from '../../lib/cloudEngine.js';
 import { useEngine, downloadsApi, listTranscriptions, saveSettings, connectEngine, connectRemoteEngine, disconnectEngine, engineOpenUrl, ENGINE_BASE, isRemoteEngine, jobFileUrl } from '../../lib/engine.js';
 
 // Downloads — a download manager in the spirit of IDM / JDownloader:
@@ -179,6 +181,8 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
             <AiRouter toast={toast} />
             <div className="text-xs md:col-span-2 flex items-end gap-2" style={{ color: 'var(--text-2)' }}>
               <span>Engine: <span className="font-mono">{ENGINE_BASE || window.location.origin}</span> · speech now: <b>{engine.health?.stt_backend || '…'}</b></span>
+              {engine.health?.cloud && <span className="chip">{engine.health.cloud === 'gpu' ? 'Cloud GPU' : 'Vercel cloud'}</span>}
+              {engine.health?.cloud === 'sandbox' && <button className="btn-ghost text-xs" onClick={async () => { await stopCloud(); disconnectEngine(); }}>Stop cloud engine</button>}
               {ENGINE_BASE && <button className="btn-ghost text-xs" onClick={disconnectEngine}>Disconnect</button>}
             </div>
           </div>
@@ -301,6 +305,7 @@ export function EngineOffline() {
           </div>
         )}
       </div>
+      <CloudPicker />
       <form className="space-y-2" onSubmit={e => { e.preventDefault(); if (url) connectRemoteEngine(url, token); }}>
         <div className="text-xs uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>On a server</div>
         <input className="input-base font-mono" placeholder="https://your-engine.example.com" value={url} onChange={e => setUrl(e.target.value)} inputMode="url" />

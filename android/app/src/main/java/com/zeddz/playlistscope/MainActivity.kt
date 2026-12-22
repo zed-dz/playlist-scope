@@ -346,6 +346,37 @@ class MainActivity : Activity() {
     private fun loadPc(base: String) {
         onPc = true
         web.loadUrl("$base/?k=${Uri.encode(pcKey())}")
+        io.execute { cloudSync(base) }
+    }
+
+    /** At home: keep the cloud key the PC gives (to wake a cloud engine when the PC is off), and
+     *  bring back the lessons made on a cloud engine while away. */
+    private fun cloudSync(base: String) {
+        try {
+            val c = URL("$base/api/engine/cloud-link").openConnection() as HttpURLConnection
+            c.connectTimeout = 3000; c.readTimeout = 5000
+            c.setRequestProperty("Authorization", "Bearer ${pcKey()}")
+            if (c.responseCode == 200) {
+                val j = org.json.JSONObject(c.inputStream.bufferedReader().readText())
+                if (j.optBoolean("on")) prefs.edit().putString("cloudToken", j.optString("token")).apply()
+            }
+            c.disconnect()
+        } catch (_: Exception) {}
+        val used = prefs.getString("cloudUsed", null) ?: return
+        try {
+            val c = URL("$base/api/cloud/pull").openConnection() as HttpURLConnection
+            c.connectTimeout = 3000; c.readTimeout = 600000
+            c.requestMethod = "POST"; c.doOutput = true
+            c.setRequestProperty("Authorization", "Bearer ${pcKey()}")
+            c.setRequestProperty("x-ps-client", "1")
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write("{\"which\":\"$used\"}".toByteArray()) }
+            val ok = c.responseCode == 200
+            c.disconnect()
+            // a cloud job may still run: keep pulling on later returns for 3 hours after the last use
+            val at = prefs.getLong("cloudUsedAt", 0L)
+            if (ok && System.currentTimeMillis() - at > 3 * 3600_000L) prefs.edit().remove("cloudUsed").apply()
+        } catch (_: Exception) {}
     }
 
     /** The web app inside the APK; the cloud app only if this APK was built without it. */
@@ -651,7 +682,7 @@ class MainActivity : Activity() {
         }
 
         // ---------------------------------------------------------------- contract v2
-        @JavascriptInterface fun bridgeVersion(): Int = 2
+        @JavascriptInterface fun bridgeVersion(): Int = 3
 
         @JavascriptInterface fun models(): String = Models.list()
         @JavascriptInterface fun downloadModel(id: String) = Models.download(id)
@@ -698,6 +729,12 @@ class MainActivity : Activity() {
         @JavascriptInterface fun backToPc() = runOnUiThread { start(true) }
         /** True when this phone is paired with a PC (it may be off right now). */
         @JavascriptInterface fun hasPc(): Boolean = pcBase() != null
+        /** The key that wakes the cloud engine (from the PC, kept on the phone). */
+        @JavascriptInterface fun cloudToken(): String = prefs.getString("cloudToken", "") ?: ""
+        /** The app switched to a cloud engine: pull its lessons into the PC on the next return home. */
+        @JavascriptInterface fun cloudUsed(kind: String) {
+            if (kind == "gpu" || kind == "sandbox") prefs.edit().putString("cloudUsed", kind).putLong("cloudUsedAt", System.currentTimeMillis()).apply()
+        }
         /** Calls the paired PC's engine (only /api/telegram/... paths) with the phone token.
          *  Native, so the offline shell needs no CORS or mixed content. Event done {status, body}. */
         @JavascriptInterface fun pcRequest(job: String, method: String, path: String, body: String) {
