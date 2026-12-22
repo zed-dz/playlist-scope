@@ -278,13 +278,32 @@ async function deleteFile({ file, k = 0 }) {
 }
 
 // ------------------------------------------------------------------ Groq
+// On music or silence Whisper makes up a line ("Thank you.", "you"). It then says itself: probably no speech.
+const madeUp = (s) => s.no_speech_prob > 0.4 && s.avg_logprob < -0.35;
+function sureness(segs = []) {
+  const len = (s) => Math.max(0.1, s.end - s.start);
+  const all = segs.reduce((n, s) => n + len(s), 0);
+  return all ? segs.reduce((n, s) => n + (s.avg_logprob ?? 0) * len(s), 0) / all : 0;
+}
 // -> { ok: true, data } | { ok: false, status, error }
+// Whisper large sometimes takes accented English for Arabic and writes a translation, not the words.
+// It is unsure of itself then (score under -0.45; real lessons score -0.06 to -0.23). So a second model names
+// the language, and the surer answer wins.
 async function groq(build) {
+  const first = await groqOnce(build, GROQ_MODELS);
+  if (!first.ok || build().get('language') || !first.data.segments.length || first.data.score >= -0.45) return first;
+  const second = await groqOnce(build, GROQ_MODELS.slice(1));
+  if (!second.ok || second.data.lang === first.data.lang || second.data.score < first.data.score + 0.2) return first;
+  const again = await groqOnce(() => { const fd = build(); if (['ar', 'en', 'fr'].includes(second.data.lang)) fd.set('language', second.data.lang); return fd; }, GROQ_MODELS.slice(0, 1));
+  return again.ok && again.data.score >= second.data.score - 0.05 ? again : second;
+}
+
+async function groqOnce(build, models) {
   const keys = groqKeys();
   if (!keys.length) return { ok: false, status: 503, error: 'Groq is not set up (no GROQ_API_KEY).' };
   let last = '';
   let status = 502;
-  for (const model of GROQ_MODELS) {
+  for (const model of models) {
     for (const key of keys) {
       const fd = build();
       fd.set('model', model);
@@ -294,10 +313,10 @@ async function groq(build) {
         .catch(e => ({ ok: false, status: 0, json: async () => ({ error: { message: e.message } }) }));
       const j = await r.json().catch(() => ({}));
       if (r.ok) {
-        const segments = (j.segments || []).map(s => ({ start: +s.start || 0, end: +s.end || 0, text: String(s.text || '').trim() })).filter(s => s.text);
-        const text = (j.text || segments.map(s => s.text).join(' ')).trim();
-        const lang = /arab/i.test(j.language || '') ? 'ar' : /engl/i.test(j.language || '') ? 'en' : langOf(text);
-        return { ok: true, data: { segments, text, duration: +j.duration || (segments.at(-1)?.end ?? 0), lang, model } };
+        const segments = (j.segments || []).filter(s => !madeUp(s)).map(s => ({ start: +s.start || 0, end: +s.end || 0, text: String(s.text || '').trim() })).filter(s => s.text);
+        const text = (j.segments ? segments.map(s => s.text).join(' ') : j.text || '').trim();
+        const lang = /arab/i.test(j.language || '') ? 'ar' : /engl/i.test(j.language || '') ? 'en' : /fren/i.test(j.language || '') ? 'fr' : langOf(text);
+        return { ok: true, data: { segments, text, duration: +j.duration || (segments.at(-1)?.end ?? 0), lang, model, score: sureness(j.segments) } };
       }
       last = j?.error?.message || `HTTP ${r.status}`;
       status = r.status || 502;

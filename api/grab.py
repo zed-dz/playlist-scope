@@ -29,8 +29,52 @@ MAX_MB = 24
 MIME = {"m4a": "audio/mp4", "mp4": "video/mp4", "webm": "audio/webm", "mp3": "audio/mpeg", "ogg": "audio/ogg", "opus": "audio/ogg", "wav": "audio/wav"}
 
 
-def grab(url: str, owner: bool) -> dict:
+def _sure(segs: list) -> float:
+    span = [max(0.1, s["end"] - s["start"]) for s in segs]
+    return sum(s.get("avg_logprob", 0) * d for s, d in zip(segs, span)) / sum(span) if segs else 0.0
+
+
+def groq(f: Path, keys: list, dur: float) -> dict:
+    """The same rules as groq() in api/_lib/stt-core.js: a made-up line on music is dropped, and an
+    unsure answer (it can be a translation) is checked with the second model."""
     import httpx
+    raw = f.read_bytes()
+
+    def ask(models, lang=""):
+        last = "no speech key"
+        for model in models:
+            for key in keys:
+                r = httpx.post("https://api.groq.com/openai/v1/audio/transcriptions",
+                               data={"model": model, "response_format": "verbose_json", "temperature": "0", **({"language": lang} if lang else {})},
+                               files={"file": (f.name, raw, MIME.get(f.suffix[1:], "video/mp4"))},
+                               headers={"Authorization": f"Bearer {key}"}, timeout=httpx.Timeout(100, connect=15))
+                if r.status_code == 200:
+                    j = r.json()
+                    segs = j.get("segments") or []
+                    return {"score": _sure(segs), "lang": {"arabic": "ar", "english": "en", "french": "fr"}.get((j.get("language") or "").lower(), "auto"),
+                            "segments": [{"start": s["start"], "end": s["end"], "text": s["text"].strip()} for s in segs
+                                         if not (s.get("no_speech_prob", 0) > 0.4 and s.get("avg_logprob", 0) < -0.35)],
+                            "duration": j.get("duration") or dur}
+                if r.status_code == 400 and "no audio" in r.text.lower():
+                    raise ValueError("no sound")
+                last = f"Groq {r.status_code}"
+        raise RuntimeError(f"Listening failed ({last}).")
+
+    big, small = "whisper-large-v3", "whisper-large-v3-turbo"
+    first = ask([big, small])
+    if not first["segments"] or first["score"] >= -0.45:
+        return first
+    try:
+        second = ask([small])
+        if second["lang"] == first["lang"] or second["score"] < first["score"] + 0.2:
+            return first
+        again = ask([big], second["lang"]) if second["lang"] != "auto" else second
+        return again if again["score"] >= second["score"] - 0.05 else second
+    except RuntimeError:
+        return first
+
+
+def grab(url: str, owner: bool) -> dict:
     import yt_dlp
     import free_gpu
     import media
@@ -64,21 +108,8 @@ def grab(url: str, owner: bool) -> dict:
                 res = free_gpu.listen_file(str(f), dur)
             except Exception:  # noqa: BLE001  used up or asleep: Groq does it
                 res = None
-        last = "no speech key"
-        for key in ([] if res else keys_for(load_secrets(), "GROQ_API_KEY")):
-            r = httpx.post("https://api.groq.com/openai/v1/audio/transcriptions",
-                           data={"model": "whisper-large-v3", "response_format": "verbose_json", "temperature": "0"},
-                           files={"file": (f.name, f.read_bytes(), MIME.get(f.suffix[1:], "video/mp4"))},
-                           headers={"Authorization": f"Bearer {key}"}, timeout=httpx.Timeout(200, connect=15))
-            if r.status_code == 200:
-                j = r.json()
-                res = {"segments": [{"start": s["start"], "end": s["end"], "text": s["text"].strip()} for s in j.get("segments") or []],
-                       "lang": {"arabic": "ar", "english": "en", "french": "fr"}.get((j.get("language") or "").lower(), "auto"),
-                       "duration": j.get("duration") or dur}
-                break
-            last = f"Groq {r.status_code}"
         if res is None:
-            raise RuntimeError(f"Listening failed ({last}).")
+            res = groq(f, keys_for(load_secrets(), "GROQ_API_KEY"), dur)
     segs = [s for s in res["segments"] if s["text"].strip()]
     return {"id": media.video_id(info), "site": str(info.get("extractor_key") or "").lower(), "title": media.nice_title(info),
             "uploader": info.get("uploader") or info.get("channel") or "", "duration": dur or res["duration"],

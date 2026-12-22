@@ -135,5 +135,22 @@ await test('phone refused: another site goes to the cloud, YouTube goes to Googl
   T.asked = 0; T.phoneSays = 'confirm your age'; await assert.rejects(G.grabMedia(snap), /adults only/);
   T.phoneSays = 'HTTP Error 403'; T.online = false; await assert.rejects(G.grabMedia(snap)); assert.equal(T.asked, 0);
 });
+
+// ---------------------------------------------------------------- Groq: no translation, no made-up lines
+process.env.GROQ_API_KEY = 'test';
+const S = await load('api/_lib/stt-core.js', {});
+await test('an unsure "Arabic" answer is checked and becomes the English words; a made-up line is dropped', async () => {
+  const say = (language, text, avg_logprob, no_speech_prob = 0) => ({ language, text, duration: 9, segments: [{ start: 0, end: 9, text, avg_logprob, no_speech_prob }] });
+  let made = 0; T.quiet = false;
+  globalThis.fetch = async (u, { body }) => {
+    made++; const big = body.get('model') === 'whisper-large-v3', l = body.get('language');
+    const j = T.quiet ? say('English', 'Thank you.', -1.1, 0.56) : l === 'en' ? say('English', 'the words', -0.18) : big ? say('Arabic', 'ترجمة', -0.62) : say('English', 'the words', -0.19);
+    return { ok: true, status: 200, json: async () => j };
+  };
+  const hear = async (q = '') => (await S.default(new Request('http://x/api/stt?op=groq&engine=groq&name=a.m4a&mime=audio/mp4' + q, { method: 'POST', headers: { 'content-type': 'audio/mp4' }, body: new Uint8Array(9) }))).json();
+  let j = await hear(); assert.equal(j.text, 'the words'); assert.equal(j.lang, 'en'); assert.equal(made, 3);
+  made = 0; j = await hear('&lang=ar'); assert.equal(j.text, 'ترجمة'); assert.equal(made, 1, 'a chosen language is obeyed');
+  T.quiet = true; j = await hear(); assert.equal(j.text, ''); assert.equal(j.segments.length, 0);
+});
 console.log(`${n} passed`);
 process.exit(0);
