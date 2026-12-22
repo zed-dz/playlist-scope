@@ -134,16 +134,50 @@ def call_gemini(key: str, req: dict, model: str = "gemini-2.5-flash") -> str:
     return text
 
 
-def call_anthropic(key: str, req: dict) -> str:
-    body = {"model": os.environ.get("PS_ANTHROPIC_MODEL", "claude-sonnet-5-5"),
-            "max_tokens": int(req.get("max_tokens") or 2000), "messages": req["messages"]}
+def call_anthropic(key: str, req: dict, model: str | None = None) -> str:
+    """Claude, streamed: long answers (a whole lesson pack) stay within the API's limits
+    and never hit a read timeout while the text is still coming."""
+    body = {"model": model or os.environ.get("PS_ANTHROPIC_MODEL", "claude-sonnet-5-5"),
+            "max_tokens": int(req.get("max_tokens") or 2000), "messages": req["messages"], "stream": True}
     if req.get("system"):
         body["system"] = req["system"]
-    r = httpx.post("https://api.anthropic.com/v1/messages", json=body, timeout=TIMEOUT,
-                   headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
-    if r.status_code != 200:
-        raise ProviderError("anthropic", classify(r.status_code, r.text), r.status_code, r.text[:300])
-    return "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+    # Thinking: our prompts already say exactly what to write, so thinking only burns the
+    # budget (a 30000-token pack once came back as 30000 thinking tokens and no text).
+    # Sonnet 5.5 turns it off with "between_tools" (accepted at effort high or below).
+    # Opus 5.5 cannot turn it off: keep effort low and give room above the answer.
+    m = body["model"]
+    if "sonnet-5-5" in m:
+        body["thinking"] = {"type": "between_tools"}
+        body["output_config"] = {"effort": "medium"}
+    elif "opus-5" in m or "fable" in m:
+        body["output_config"] = {"effort": "low"}
+        body["max_tokens"] = min(body["max_tokens"] + 16000, 128000)
+    out, stop = [], None
+    with httpx.stream("POST", "https://api.anthropic.com/v1/messages", json=body, timeout=TIMEOUT,
+                      headers={"x-api-key": key, "anthropic-version": "2023-06-01"}) as r:
+        if r.status_code != 200:
+            txt = r.read().decode("utf-8", "ignore")
+            raise ProviderError("anthropic", classify(r.status_code, txt), r.status_code, txt[:300])
+        for line in r.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            try:
+                ev = json.loads(line[5:])
+            except ValueError:
+                continue
+            if ev.get("type") == "content_block_delta" and ev.get("delta", {}).get("type") == "text_delta":
+                out.append(ev["delta"]["text"])
+            elif ev.get("type") == "message_delta":
+                stop = (ev.get("delta") or {}).get("stop_reason") or stop
+            elif ev.get("type") == "error":
+                msg = json.dumps(ev.get("error"))[:300]
+                raise ProviderError("anthropic", classify(529, msg), 529, msg)
+    text = "".join(out)
+    if stop == "refusal":
+        raise ProviderError("anthropic", "server_error", 200, "the model declined this request")
+    if not text.strip():
+        raise ProviderError("anthropic", "server_error", 200, f"no text came back (stop: {stop})")
+    return text
 
 
 def local_llm_up(url: str) -> bool:
@@ -281,9 +315,26 @@ def gemini_keys(k: dict) -> list[str]:
     return [v for v in vals if v.startswith(("AIza", "AQ."))]
 
 
+def _caller(slot: dict):
+    """fn(req) -> text for one router slot (a key + a model)."""
+    prov, key, model = slot["provider"], slot["key"], slot["model"]
+    if prov == "anthropic":
+        return lambda r: call_anthropic(key, r, model)
+    if prov == "gemini":
+        return lambda r: call_gemini(key, r, model)
+    if prov == "local":
+        return call_local
+    for label, prefix, url, m, ctx, extra in OPENAI_LIKE:
+        if m == model and label.split("-")[0] == prov:
+            hdr = {"X-Title": "Playlist Scope", "HTTP-Referer": "https://playlist-scope.vercel.app"} if prov == "openrouter" else None
+            return lambda r, url=url, extra=extra, hdr=hdr: call_openai_like(prov, url, key, model, r, extra, hdr)
+    return None
+
+
 def build_chain(req: dict, user_key: str | None = None) -> list[tuple[str, int, callable]]:
-    """[(label, max_context_tokens, fn(req)->text)] in the order to try."""
-    k = load_secrets()
+    """[(label, max_context_tokens, fn(req)->text)] in the order to try. The order comes from
+    the AI router: the best AI and model for this job first (ai_router.py)."""
+    import ai_router
     chain = []
     if user_key:
         if user_key.startswith(("AIza", "AQ.")):
@@ -294,33 +345,24 @@ def build_chain(req: dict, user_key: str | None = None) -> list[tuple[str, int, 
             chain.append(("openrouter (your key)", 60_000, lambda r: call_openai_like("openrouter", OPENAI_LIKE[2][2], user_key, OPENAI_LIKE[2][3], r)))
         elif user_key.startswith("sk-ant-"):
             chain.append(("anthropic (your key)", 190_000, lambda r: call_anthropic(user_key, r)))
-    gk = gemini_keys(k)
-    for i, key in enumerate(gk):
-        chain.append((f"gemini#{i + 1}", 900_000, lambda r, key=key: call_gemini(key, r)))
-    for i, key in enumerate(gk[:2]):
-        chain.append((f"gemini-lite#{i + 1}", 900_000, lambda r, key=key: call_gemini(key, r, "gemini-2.5-flash-lite")))
-    for label, prefix, url, model, ctx, extra in OPENAI_LIKE:
-        for i, key in enumerate(keys_for(k, prefix)):
-            name = label if i == 0 else f"{label}#{i + 1}"
-            hdr = {"X-Title": "Playlist Scope", "HTTP-Referer": "https://playlist-scope.vercel.app"} if label == "openrouter" else None
-            chain.append((name, ctx, lambda r, key=key, url=url, model=model, extra=extra, label=label, hdr=hdr:
-                          call_openai_like(label, url, key, model, r, extra, hdr)))
-    for i, key in enumerate(keys_for(k, "ANTHROPIC_API_KEY")):
-        chain.append(("anthropic" if i == 0 else f"anthropic#{i + 1}", 190_000, lambda r, key=key: call_anthropic(key, r)))
-    local = ("local", 30_000, call_local)
+    task = ai_router.guess_task(req)
+    if has_image(req) and task not in ("ocr",):
+        task = "ocr" if task in (ai_router.DEFAULT_TASK, "notes", "notes_ar") else task
+    for slot in ai_router.ranked(task, keys_for, gemini_keys):
+        fn = _caller(slot)
+        if fn:
+            chain.append((slot["slot"], slot["ctx"], fn))
+    local = next((c for c in chain if c[0] == "local"), ("local", 30_000, call_local))
     # Setting "ai_backend": local = this PC's model first (no keys, no limits);
     # local_only = never send text to a cloud provider.
     mode = load_settings().get("ai_backend", "auto")
     if mode == "local_only" or (mode == "auto" and not internet_up()):
-        # No internet: go straight to this PC's model instead of waiting on every cloud provider.
-        chain = [local]
+        chain = [local]   # no internet: straight to this PC's model
     elif mode == "local":
-        chain.insert(0, local)
-    else:
-        chain.append(local)
+        chain = [local] + [c for c in chain if c[0] != "local"]
     if has_image(req):
-        # Pictures: Gemini, Claude, or the local model (Qwen 3.5 can see), which is tried last.
-        chain = [c for c in chain if c[0].startswith(("gemini", "anthropic")) or c[0] == "local"]
+        vis = {s for s, m in ((sl["slot"], sl) for sl in ai_router.slots(keys_for, gemini_keys)) if m["vision"]}
+        chain = [c for c in chain if c[0] in vis or c[0].endswith("(your key)")]
     return chain
 
 
@@ -359,6 +401,8 @@ def complete(req: dict, user_key: str | None = None) -> dict:
     tried = []
     last: ProviderError | None = None
     now = time.time()
+    import ai_router
+    task = ai_router.guess_task(req)
     for label, ctx, fn in build_chain(req, user_key):
         if need > ctx:
             tried.append({"provider": label, "kind": "skipped_too_large"})
@@ -372,14 +416,20 @@ def complete(req: dict, user_key: str | None = None) -> dict:
         t0 = time.time()
         try:
             text = fn(req)
-            tried.append({"provider": label, "kind": "ok", "ms": int((time.time() - t0) * 1000)})
-            return {"content": [{"type": "text", "text": text}], "provider": label, "providers_tried": tried}
+            if not (text or "").strip():
+                raise ProviderError(label, "server_error", 200, "empty answer")
+            ms = int((time.time() - t0) * 1000)
+            tried.append({"provider": label, "kind": "ok", "ms": ms})
+            ai_router.record(label, task, True, ms, tokens=need + len(text) // 3, out_chars=len(text))
+            return {"content": [{"type": "text", "text": text}], "provider": label, "providers_tried": tried, "task": task}
         except ProviderError as e:
+            ai_router.record(label, task, False, int((time.time() - t0) * 1000), e.kind)
             tried.append({"provider": label, "kind": e.kind, "status": e.status})
             if e.kind in _DEAD_FOR:
                 COOLDOWN[label] = time.time() + _DEAD_FOR[e.kind]
             last = e
         except httpx.HTTPError as e:
+            ai_router.record(label, task, False, int((time.time() - t0) * 1000), "network")
             tried.append({"provider": label, "kind": "network"})
             last = ProviderError(label, "network", 0, str(e)[:200])
     err = last or ProviderError("none", "no_api_key", 0, "No AI provider answered.")

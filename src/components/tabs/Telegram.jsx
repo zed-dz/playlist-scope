@@ -4,6 +4,7 @@ import { friendly } from '../Toast.jsx';
 import { useEngine, telegramApi, withToken, ENGINE_BASE, probeEngine } from '../../lib/engine.js';
 import { fmtTime } from '../../lib/transcript.js';
 import TelegramPhone from '../TelegramPhone.jsx';
+import { FollowButton } from '../Following.jsx';
 
 // Telegram: read a channel (or one voice note link) as you, keep Telegram's
 // order, group the lessons by the channel's pinned index, download + Whisper
@@ -269,7 +270,11 @@ function Channels({ me, toast, setErr, onLogout }) {
         <h2 className="tgx-h" dir="auto">{data.channel.title}</h2>
         <div className="tgx-sub">{total} recordings · {groups.filter(g => !g.other).length} series · {doneAll} with notes{busyCount ? ` · ${busyCount} in progress` : ''}</div>
       </div>
-      {data.channel.username && <button className="btn-icon" onClick={() => scan(`https://t.me/${data.channel.username}`)} disabled={!!scanning} title="Look for new posts"><Icon name="refresh" size={15} /></button>}
+      <div className="tgx-head-act">
+        {!(data.items.length === 1 && data.scan_id) && <FollowButton toast={toast}
+          link={data.channel.username ? `https://t.me/${data.channel.username}` : `https://t.me/c/${String(data.channel.id).replace(/^-100/, '')}`} />}
+        {data.channel.username && <button className="btn-icon" onClick={() => scan(`https://t.me/${data.channel.username}`)} disabled={!!scanning} title="Look for new posts"><Icon name="refresh" size={15} /></button>}
+      </div>
     </div>
     {scanning && <p className="tgx-hint">Looking for new posts…</p>}
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from '../Icon.jsx';
+import AiRouter from '../AiRouter.jsx';
 import { useEngine, downloadsApi, listTranscriptions, saveSettings, connectEngine, connectRemoteEngine, disconnectEngine, engineOpenUrl, ENGINE_BASE, isRemoteEngine, jobFileUrl } from '../../lib/engine.js';
 
 // Downloads — a download manager in the spirit of IDM / JDownloader:
@@ -175,6 +176,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
                 {engine.health?.local_ai ? `Local model: ${engine.health.local_ai.model}` : 'Local model: LM Studio starts when needed'}
               </span>
             </label>
+            <AiRouter toast={toast} />
             <div className="text-xs md:col-span-2 flex items-end gap-2" style={{ color: 'var(--text-2)' }}>
               <span>Engine: <span className="font-mono">{ENGINE_BASE || window.location.origin}</span> · speech now: <b>{engine.health?.stt_backend || '…'}</b></span>
               {ENGINE_BASE && <button className="btn-ghost text-xs" onClick={disconnectEngine}>Disconnect</button>}

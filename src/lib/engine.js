@@ -288,6 +288,25 @@ export const studyApi = {
   seriesUrl: (name) => withToken(`${ENGINE_BASE}/api/study/series.html?series=${encodeURIComponent(name)}`),
 };
 
+// Lesson pack: one lesson -> slide deck + guidebook (PDF + Word) + proofreading report
+export const packApi = {
+  list: () => eFetch('/api/packs'),
+  make: (body) => eFetch('/api/pack/make', { method: 'POST', body }),
+  get: (id) => eFetch(`/api/pack/${encodeURIComponent(id)}`),
+  stop: (id) => eFetch(`/api/pack/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+  remove: (id) => eFetch(`/api/pack/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  fileUrl: (id, name, download = false) => withToken(`${ENGINE_BASE}/api/pack/${encodeURIComponent(id)}/file/${encodeURIComponent(name)}${download ? '?download=1' : ''}`),
+};
+
+// Follow a Telegram channel or a YouTube channel / playlist: the PC checks for new uploads
+export const followApi = {
+  list: () => eFetch('/api/follow'),
+  add: (link, every_h = 6, backfill = false) => eFetch('/api/follow', { method: 'POST', body: { link, every_h, backfill } }),
+  check: (id) => eFetch(`/api/follow/${encodeURIComponent(id)}/check`, { method: 'POST' }),
+  update: (id, body) => eFetch(`/api/follow/${encodeURIComponent(id)}`, { method: 'POST', body }),
+  remove: (id) => eFetch(`/api/follow/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+};
+
 export const telegramApi = {
   status: () => eFetch('/api/telegram/status'),
   saveApp: (api_id, api_hash) => eFetch('/api/telegram/app', { method: 'POST', body: { api_id, api_hash } }),

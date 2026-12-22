@@ -157,6 +157,36 @@ def _marked(text: str, dl: list[dict] | None, en: bool, n: int = 0) -> str:
     return " ".join(out)
 
 
+def _research(res: dict | None) -> str:
+    """Our own research on the lesson's masail, from classical books, with sources.
+    Shown apart from the teacher's words, so nobody mistakes it for the lesson."""
+    if not res or not any((res.get("items") or {}).values()):
+        return ""
+    import research as R
+    out = []
+    for cat in R.CATS:
+        rows = []
+        for it in (res["items"].get(cat) or []):
+            where = f"{E(it.get('book') or '')} — {E(it.get('author') or '')}"
+            if it.get("death"):
+                where += f" ({E(str(it['death']))})"
+            if it.get("part"):
+                where += f"، ج{E(str(it['part']))}"
+            if it.get("page"):
+                where += f"، ص{E(str(it['page']))}"
+            link = it.get("url") or it.get("dalail_url")
+            if link:
+                where = f'<a href="{E(link)}" target="_blank" rel="noopener">{where}</a>'
+            about = f'<p class="rs-ab">{E(it.get("about") or "")}</p>' if it.get("about") else ""
+            rows.append(f'<div class="rs-q">{about}<p class="rs-t">«{E(it.get("quote") or "")}»</p><p class="rs-ref">{where}</p></div>')
+        if rows:
+            out.append(f'<h3>{R.CAT_AR[cat]} <small>{len(rows)}</small></h3>' + "".join(rows))
+    return ('<section id="res" class="card rs"><h2>بحث إضافي <small>ليس من كلام الشيخ</small></h2>'
+            '<p class="note">جمعنا هذه النصوص من كتب أهل العلم المتقدمين في مسائل الدرس: الإجماع، وقول الجمهور، '
+            'وفوائد نحوية وتفسيرية، وفوائد وآثار. كل نص منقول بلفظه، ومعه كتابه وصفحته. '
+            f'{E(res.get("credit") or "")}</p>' + "".join(out) + "</section>")
+
+
 def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None = None,
            checked: dict | None = None) -> str:
     doubts = doubts or {}
@@ -226,6 +256,9 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
     nav = [("sum", L["summary"]), ("map", L["map"]), ("ev", L["ev"]), ("matn", L["matn"]), ("rev", L["rev"])]
     if rul:
         nav.insert(3, ("rul", L["rul"]))
+    research_html = "" if en else _research(doc.get("research"))
+    if research_html:
+        nav.insert(nav.index(("ev", L["ev"])) + 1, ("res", "بحث إضافي"))
     has_rev = bool(terms or ben or qs)
     if not has_rev:
         nav = [x for x in nav if x[0] != "rev"]
@@ -261,6 +294,7 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
 
 <section id="ev" class="card"><h2>{L["evt"]}</h2><p class="note">{L["evnote"]}</p>
 <div class="evs">{evs or f'<p class="note">{L["noev"]}</p>'}</div></section>
+{research_html}
 
 <section id="matn" class="matn-wrap"><h2>{L["matnt"] if timed else L["textt"]} <small>{L["matns"] if timed else L["texts"]}</small></h2>
 <p class="note">{L["matnnote"] if timed else ""} <mark class="m-q">{TYPE_EN["quran"] if en else "آية"}</mark> <mark class="m-h">{TYPE_EN["hadith"] if en else "حديث"}</mark> <mark class="m-s">{TYPE_EN["scholar"] if en else "قول عالم"}</mark>{(" " + L["tapnote"]) if timed and media_url else ""}</p>
@@ -311,6 +345,10 @@ document.getElementById('fx-x').onclick=close;}})();
 
 
 CSS = r"""
+.rs h3{font-size:1rem;margin:18px 0 8px;color:var(--gold,#c9a96a)}.rs h3 small,.rs h2 small{font-weight:400;opacity:.7;font-size:.75em}
+.rs-q{border-inline-start:3px solid var(--gold,#c9a96a);padding:6px 12px;margin:8px 0;background:rgba(201,169,106,.06);border-radius:6px}
+.rs-ab{font-size:.85em;opacity:.75;margin:0 0 4px}.rs-t{font-family:'Noto Naskh Arabic',serif;font-size:1.05em;line-height:2;margin:0}
+.rs-ref{font-size:.8em;opacity:.8;margin:4px 0 0}.rs-ref a{color:inherit}
 :root{--paper:#EEF0EA;--sheet:#F8F9F5;--ink:#1C2421;--muted:#66706B;--rule:#CDD3CB;--verd:#2F6F62;--verd-soft:#DCE9E4;
 --ox:#8A2E2E;--ox-soft:#F1DEDB;--gold:#A8842F;--gold-soft:#F1E8D2;--slate:#3E5368;--slate-soft:#DFE6EE}
 *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:56px}

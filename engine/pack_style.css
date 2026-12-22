@@ -1,0 +1,72 @@
+@page{size:A4;margin:22mm 18mm 20mm 18mm;
+ @top-right{content:"مدرسة أويس القرني للقرآن الكريم";font-family:Alexandria,sans-serif;font-size:8.5pt;color:#2E5446;vertical-align:bottom;padding-bottom:3mm;border-bottom:0.6pt solid #A8844A}
+ @top-left{content:"__TITLE__";font-family:Alexandria,sans-serif;font-size:8.5pt;color:#A8844A;vertical-align:bottom;padding-bottom:3mm;border-bottom:0.6pt solid #A8844A}
+ @bottom-center{content:counter(page);font-family:Alexandria,sans-serif;font-size:9pt;color:#2E5446}}
+@page:first{margin:0;@top-right{content:none;border:none}@top-left{content:none;border:none}@bottom-center{content:none}}
+*{box-sizing:border-box}
+body{margin:0;font-family:'IBM Plex Sans Arabic',sans-serif;font-size:11.5pt;line-height:1.95;color:#1E2B26;text-align:justify}
+p{margin:0 0 3mm}
+.cover{width:210mm;height:297mm;background:#2E5446;padding:12mm;page-break-after:always}
+.cf{height:100%;border:1.2pt solid #D8C293;border-radius:6mm;outline:0.5pt solid #D8C293;outline-offset:-3mm;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7mm;text-align:center;position:relative}
+.cs{font-family:'Reem Kufi',sans-serif;font-size:17pt;color:#D8C293;margin:0}
+.cover h1{font-family:'Reem Kufi',sans-serif;font-size:40pt;font-weight:700;color:#FBF7EE;margin:0;line-height:1.3}
+.csub{font-family:Alexandria,sans-serif;font-size:15pt;color:#D8C293;margin:0}
+.cpill{font-family:Alexandria,sans-serif;font-size:12pt;font-weight:600;color:#244437;background:#D8C293;border-radius:20mm;padding:2mm 8mm;margin:4mm 0 0}
+.cfoot{position:absolute;bottom:14mm;font-family:Alexandria,sans-serif;font-size:10pt;color:#D8C293;margin:0}
+.corn,.orn{display:flex;align-items:center;gap:2.5mm;width:46mm}
+.corn i,.orn i{flex:1;height:0.8pt;background:#A8844A}.corn i{background:#D8C293}
+.corn b,.orn b{width:2.6mm;height:2.6mm;background:#A8844A;transform:rotate(45deg)}.corn b{background:#D8C293}
+.pg{page-break-before:always}
+.sec{margin:2mm 0 5mm;break-after:avoid}
+.sec+.sec{margin-top:0}
+p+.sec,table+.sec,.tch+.sec,ol+.sec{margin-top:9mm}
+.kick{font-family:Alexandria,sans-serif;font-size:9.5pt;font-weight:600;color:#A8844A;margin:0}
+h2{font-family:'Reem Kufi',sans-serif;font-size:21pt;font-weight:700;color:#2E5446;margin:0 0 2mm;line-height:1.35}
+h3{font-family:Alexandria,sans-serif;font-size:13pt;font-weight:700;color:#2E5446;margin:5mm 0 2mm;break-after:avoid}
+ul,ol{margin:0 0 3mm;padding-inline-start:7mm}li{margin-bottom:1.5mm}
+.w{color:#2E5446;font-weight:700}
+.s{color:#A8844A}
+.q{font-family:Amiri,serif;font-weight:700;font-size:13.5pt;color:#244437}
+.h{font-family:Amiri,serif;font-weight:700;font-size:13pt;color:#2E5446}
+.ref{font-family:Alexandria,sans-serif;font-size:8.5pt;color:#A8844A;white-space:nowrap}
+.qb{background:#FBF7EE;border:0.8pt solid #D8C293;border-radius:3mm;padding:3mm 6mm;margin:2mm 0 4mm;text-align:center;break-inside:avoid}
+.qb .qt{font-family:Amiri,serif;font-weight:700;font-size:15pt;line-height:2;color:#244437;margin:0}
+.hb .qt{color:#2E5446}
+.qb .ref{display:block;margin-top:1mm}
+.vb{display:grid;grid-template-columns:8mm 1fr 1fr;align-items:center;gap:4mm;background:#2E5446;border-radius:3mm;padding:2.5mm 5mm;margin:6mm 0 4mm;break-inside:avoid;break-after:avoid}
+.vb .v{font-family:Amiri,serif;font-weight:700;font-size:14.5pt;color:#FBF7EE;text-align:center;margin:0;line-height:1.8}
+.vn{font-family:Alexandria,sans-serif;font-size:9pt;font-weight:700;color:#244437;background:#D8C293;border-radius:50%;width:7mm;height:7mm;display:flex;align-items:center;justify-content:center}
+.matn{border:1pt solid #A8844A;border-radius:4mm;padding:4mm 6mm;background:#F3F6F0;margin-bottom:5mm}
+.matn .vb{margin:2mm 0}
+.mh{font-family:Alexandria,sans-serif;font-size:11pt;font-weight:700;color:#A8844A;text-align:center;margin:3mm 0 2mm}
+.tch{background:#E4ECDF;border-radius:3mm;padding:3mm 5mm;margin:3mm 0 4mm;break-inside:avoid;border-inline-start:0}
+.tch .tl{font-family:Alexandria,sans-serif;font-size:9pt;font-weight:700;color:#F3F6F0;background:#2E5446;display:inline-block;border-radius:2mm;padding:0 3mm;margin:0 0 1.5mm}
+.tch p{margin:0;font-size:10.5pt;line-height:1.85}
+.key{display:flex;gap:6mm;justify-content:center;background:#F3F6F0;border:0.6pt solid #A7BBA8;border-radius:3mm;padding:2mm 4mm;margin:2mm 0 4mm;font-size:10pt}
+.key p{margin:0}
+.tb{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:10.5pt;break-inside:avoid}
+.tb th{background:#2E5446;color:#FBF7EE;font-family:Alexandria,sans-serif;font-weight:600;padding:1.8mm 3mm;text-align:right}
+.tb td{border-bottom:0.6pt solid #A7BBA8;padding:1.8mm 3mm;vertical-align:top}
+.tb tr:nth-child(even) td{background:#F3F6F0}
+.tb td:first-child{font-weight:600;color:#2E5446;white-space:nowrap}
+.gl{break-inside:auto}
+.fw li,.ans li{margin-bottom:2mm}
+.qs li{margin-bottom:5mm}
+.qs .ln{display:block;border-bottom:0.6pt dotted #A7BBA8;height:7mm}
+.ans{font-size:10.5pt}
+.end{display:flex;flex-direction:column;align-items:center;gap:3mm;margin-top:8mm;text-align:center;color:#2E5446;font-family:Alexandria,sans-serif;font-size:10.5pt}
+
+.keep{break-inside:avoid}
+.brk{break-before:page}
+.matn{padding:3mm 5mm}
+.matn .vb{margin:1.3mm 0;padding:1.4mm 4mm}
+.matn .vb .v{font-size:13pt;line-height:1.6}
+.matn .mh{margin:2mm 0 1mm}
+
+/* lesson pack additions (same palette) */
+.uv{font-family:Alexandria,sans-serif;font-size:10pt;color:#8E3B32;background:#FBF7EE;border:0.6pt solid #8E3B32;border-radius:2mm;padding:2mm 4mm;margin:0 0 4mm}
+.rnote{font-size:10pt;color:#3B4943;background:#F3F6F0;border:0.6pt solid #A7BBA8;border-radius:3mm;padding:2mm 4mm}
+.rq{border-inline-start:1.2pt solid #A8844A;padding:1mm 4mm 1mm 0;margin:0 0 4mm;break-inside:avoid}
+.rq .rab{font-family:Alexandria,sans-serif;font-size:9.5pt;font-weight:600;color:#A8844A;margin:0 0 1mm}
+.rq .rt{font-family:Amiri,serif;font-weight:700;font-size:12.5pt;line-height:1.9;color:#2E5446;margin:0 0 1mm}
+.rq .ref{white-space:normal}

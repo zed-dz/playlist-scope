@@ -1,0 +1,73 @@
+"""Tests for the AI router: scoring, manual order, local model last, live correction.
+No keys and no network: secrets and files are replaced with test values."""
+import ai_router as r
+
+
+def fake_keys(k, prefix):
+    return [k[n] for n in sorted(k) if n == prefix or n.startswith(prefix + "_")]
+
+
+def fake_gemini(k):
+    return [k["GEMINI_API_KEY"]]
+
+
+SECRETS = {"ANTHROPIC_API_KEY": "a1", "ANTHROPIC_API_KEY_2": "a2", "GEMINI_API_KEY": "g1",
+           "GROQ_API_KEY": "q1", "CEREBRAS_API_KEY": "c1"}
+
+
+def setup(monkeypatch, tmp_path, stats=None):
+    monkeypatch.setattr(r, "load_secrets", lambda: dict(SECRETS))
+    monkeypatch.setattr(r, "ORDER_FILE", tmp_path / "order.json")
+    monkeypatch.setattr(r, "STATS_FILE", tmp_path / "stats.json")
+    monkeypatch.setattr(r, "_stats", stats or {})
+
+
+def rank(task):
+    return r.ranked(task, fake_keys, fake_gemini)
+
+
+def test_second_key_gets_its_own_slot(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    ids = [s["slot"] for s in rank("chat")]
+    assert "claude-sonnet" in ids and "claude-sonnet#2" in ids
+
+
+def test_arabic_notes_pick_claude_and_chat_picks_a_free_fast_one(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    assert rank("notes_ar")[0]["provider"] == "anthropic"
+    assert rank("chat")[0]["cost"] == 0
+
+
+def test_ocr_never_starts_with_a_blind_model(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    assert rank("ocr")[0]["vision"]
+
+
+def test_local_model_is_last_in_auto(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    for task in r.TASKS:
+        order = rank(task)
+        assert order[-1]["provider"] == "local"
+
+
+def test_manual_order_wins(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    r.save("manual", {"chat": ["claude-opus", "local"]})
+    order = [s["slot"] for s in rank("chat")]
+    assert order[:2] == ["claude-opus", "local"]
+    r.save("auto")
+    assert rank("chat")[0]["slot"] != "claude-opus"
+
+
+def test_failing_slot_moves_down(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    first = rank("notes_ar")[0]["slot"]
+    bad = {first: {"calls": 10, "ok": 2, "fail": 8, "ms": 60_000, "tasks": {}}}
+    setup(monkeypatch, tmp_path, bad)
+    assert rank("notes_ar")[0]["slot"] != first
+
+
+def test_guess_task():
+    assert r.guess_task({"task": "pack"}) == "pack"
+    assert r.guess_task({"task": "nope"}) == r.DEFAULT_TASK
+    assert r.guess_task({"prefer": "claude"}) == "notes_ar"

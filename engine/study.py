@@ -550,6 +550,7 @@ def merge_polish(quick: dict, text: str) -> dict:
 def _ask(lines: list[dict], title: str) -> dict:
     system, prompt, ar = prompt_for(lines, title)
     req = {"system": system, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.2}
+    req["task"] = "notes_ar" if ar else "notes"  # the AI router picks the best AI + model for it
     res = llm.complete(req)
     return parse_ai(res["content"][0]["text"], res.get("provider"), ar)
 
@@ -687,6 +688,7 @@ class StudyQueue:
                     if it["status"] == "stopped" or vid not in self.items:
                         continue  # stopped or deleted while the AI wrote: keep nothing new
                     it["status"] = "done"
+                    add_research(vid)  # our own research for Sharia lessons (extra; never fails the notes)
                 except Exception as e:  # noqa: BLE001
                     it["tries"] += 1
                     # all AI keys busy: wait and try again a few times
@@ -695,6 +697,27 @@ class StudyQueue:
                         time.sleep(20 * it["tries"])
                     else:
                         it.update(status="error", error=str(e)[:300])
+
+
+def add_research(video_id: str, force: bool = False) -> dict | None:
+    """For an Arabic Sharia lesson: look up ijma, the majority view, grammar and tafsir benefits
+    and other benefits in classical books (research.py) and save them with the notes.
+    The research is extra: an error leaves the notes as they are."""
+    doc = load(video_id)
+    if not doc or (doc.get("research") and not force):
+        return (doc or {}).get("research")
+    try:
+        import research
+        res = research.run(doc)
+    except Exception as e:  # noqa: BLE001
+        print(f"[research] {video_id}: {type(e).__name__}: {e}"[:300], flush=True)
+        return None
+    doc = load(video_id)  # it may have changed meanwhile (a word fix)
+    if not doc:
+        return None
+    doc["research"] = res or {"shari": False, "items": {}}
+    path(video_id).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return doc["research"]
 
 
 queue = StudyQueue() if os.environ.get("PS_NO_QUEUE") != "1" else None

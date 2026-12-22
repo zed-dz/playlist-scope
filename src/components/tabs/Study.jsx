@@ -3,6 +3,8 @@ import Icon from '../Icon.jsx';
 import { friendly } from '../Toast.jsx';
 import { useEngine, studyApi, uploadForTranscription, fixStats } from '../../lib/engine.js';
 import PhoneStudy from '../PhoneStudy.jsx';
+import LessonPacks from '../LessonPacks.jsx';
+import Following from '../Following.jsx';
 
 // Study: one place to learn from anything. Paste a link (YouTube, Telegram,
 // a web page, a PDF) or add files (book, pictures of pages, audio, video).
@@ -61,6 +63,7 @@ export default function StudyTab({ toast, onGoTab }) {
   const [busy, setBusy] = useState('');
   const [filter, setFilter] = useState('all');
   const [openS, setOpenS] = useState(null);
+  const [packReq, setPackReq] = useState(null);   // a lesson to turn into a lesson pack
   const fileRef = useRef(null);
   const camRef = useRef(null);
 
@@ -157,7 +160,7 @@ export default function StudyTab({ toast, onGoTab }) {
       await refresh();
     } catch (e) { setErr(friendly(e.message)); }
   };
-  const act = { onRemake: remake, onControl: control, toast };
+  const act = { onRemake: remake, onControl: control, onPack: (it) => setPackReq({ video_id: it.video_id, title: it.title }), toast };
 
   // series (playlist, book parts, Telegram series) become one card; the rest are single rows
   const view = useMemo(() => {
@@ -237,6 +240,8 @@ export default function StudyTab({ toast, onGoTab }) {
       </ul>
       <TeachFinder toast={toast} sig={(items || []).filter(i => i.status === 'done').length} />
     </>}
+    <Following toast={toast} />
+    <LessonPacks toast={toast} request={packReq} onRequestDone={() => setPackReq(null)} />
     <WordChecks />
     <Folders toast={toast} />
     {items && items.length === 0 && !activeJobs.length && <p className="tgx-hint">Nothing yet. Paste a link above, or add a book or pictures. Your notes will be listed here.</p>}
@@ -303,6 +308,7 @@ function Row({ it, act, inSeries }) {
       <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'resume')} aria-label="Resume" title="Resume"><Icon name="play" size={14} /></button>}
     {live && <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'stop')} aria-label="Stop" title="Stop"><Icon name="x" size={14} /></button>}
     {it.status === 'done' && <button type="button" className="stx-ic" onClick={share} aria-label="Share" title="Share"><Icon name="share" size={14} /></button>}
+    {it.status === 'done' && act.onPack && <button type="button" className="stx-ic" onClick={() => act.onPack(it)} aria-label="Make a lesson pack" title="Lesson pack: slides + guidebook"><Icon name="layers" size={14} /></button>}
     <button type="button" className="stx-ic del" onClick={() => setAsk(a => !a)} aria-expanded={ask} aria-label="Delete" title="Delete"><Icon name="trash" size={14} /></button>
   </span>;
   const confirm = ask && <div className="stx-ask" role="group" aria-label="Delete this lesson">

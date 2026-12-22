@@ -1234,3 +1234,58 @@
   border-radius: 8px; padding: 2px 10px; color: var(--text-0); }
 .wck-recent small { font: 12px/1 system-ui, sans-serif; color: var(--text-2); }
 .fixs-y { font: 13px/1 system-ui, sans-serif; color: var(--text-2); }
+
+/* Lesson pack */
+.lpk-form { display: grid; gap: 10px; margin-top: 10px; }
+.lpk-opts { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
+.lpk-n { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-1); }
+.lpk-n input { width: 64px; text-align: center; }
+.lpk-matn { flex: 1 1 160px; min-width: 0; justify-content: flex-start; }
+.lpk-matn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lpk-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+.lpk-item { border: 1px solid var(--border); border-radius: 14px; padding: 12px; background: var(--bg-1); display: grid; gap: 8px; }
+.lpk-item.error, .lpk-item.stopped { border-color: color-mix(in srgb, var(--danger, #c0392b) 50%, var(--border)); }
+.lpk-top { display: flex; align-items: center; gap: 8px; }
+.lpk-t { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.lpk-files { display: flex; flex-wrap: wrap; gap: 8px; }
+.lpk-files a { flex: 1 1 140px; justify-content: center; min-height: 44px; }
+.lpk-check { font-size: 12.5px; color: var(--text-1); margin: 0; }
+.lpk-check.bad, .lpk-err { color: var(--danger, #e07a6a); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+
+/* Following */
+.fol-sel { flex: 1 1 150px; } .fol-sel select, .fol-every { width: 100%; min-height: 44px; }
+.fol-chk { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-1); min-height: 44px; }
+.fol-chk input { width: 18px; height: 18px; accent-color: var(--accent); }
+.tgx-head-act { display: flex; align-items: center; gap: 8px; flex: none; }
+.fol-btn { min-height: 40px; } .fol-btn.on { border-color: var(--accent); color: var(--accent); }
+
+/* AI keys and models */
+.air-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.air-mode button { text-align: start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-strong, #3a332b); background: var(--bg-2); color: var(--text-1); min-height: 44px; }
+.air-mode button b { display: block; font-size: 14px; color: var(--text-0); }
+.air-mode button small { display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; line-height: 1.35; }
+.air-mode button.on { border-color: var(--accent); background: var(--accent-soft); }
+.air-job { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); margin: 6px 0; }
+.air-job select { flex: 1; min-height: 44px; }
+.air-order { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
+.air-order li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg-2); }
+.air-order li.cool { opacity: .55; }
+.air-rank { width: 22px; text-align: center; color: var(--accent); font-weight: 700; flex: none; }
+.air-main { flex: 1; min-width: 0; font-size: 13px; color: var(--text-1); overflow-wrap: anywhere; }
+.air-main code, .air-m code { font-size: 12px; color: var(--text-0); }
+.air-main small, .air-m small { display: block; font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
+.air-mv { display: flex; gap: 4px; flex: none; }
+.air-mv button { min-width: 40px; min-height: 40px; }
+.air-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 6px; }
+.air-head h4 { margin: 0; font-size: 14px; color: var(--text-0); }
+.air-prov { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.air-prov > li { border: 1px solid var(--border-strong, #3a332b); border-radius: 12px; padding: 8px 10px; }
+.air-prov > li > ul { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
+.air-prov > li > ul > li { display: flex; align-items: center; gap: 8px; }
+.air-ph { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; color: var(--text-0); }
+.air-ph small { color: var(--text-2); font-size: 12px; }
+.air-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-3, #5d554b); flex: none; }
+.air-dot.ok { background: #7fb069; } .air-dot.bad { background: var(--danger, #e07a6a); }
+.air-m { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.air-t { flex: none; min-height: 40px; max-width: 45%; font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 420px) { .air-mode { grid-template-columns: 1fr; } }

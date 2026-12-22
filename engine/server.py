@@ -562,7 +562,7 @@ async def polish(request: Request):
         return {"lines": []}
     ctx = f"Video title: {d.get('title', '')}\n" if d.get("title") else ""
     prompt = ctx + "Lines:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(lines))
-    req = {"system": POLISH_SYSTEM, "messages": [{"role": "user", "content": prompt}], "max_tokens": 6000, "temperature": 0}
+    req = {"system": POLISH_SYSTEM, "messages": [{"role": "user", "content": prompt}], "max_tokens": 6000, "temperature": 0, "task": "polish"}
     try:
         res = await anyio.to_thread.run_sync(lambda: llm.complete(req))
     except llm.ProviderError as e:
@@ -601,7 +601,7 @@ async def translate_lines(request: Request):
               "naturally, keeping names, numbers and technical terms. Never merge, split, skip or add lines. "
               "Return ONLY a JSON array of strings: one translation per input line, same order, same count.")
     prompt = (f"Video title: {d.get('title', '')}\n" if d.get("title") else "") + "Lines:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(lines))
-    req = {"system": system, "messages": [{"role": "user", "content": prompt}], "max_tokens": 8000, "temperature": 0.2}
+    req = {"system": system, "messages": [{"role": "user", "content": prompt}], "max_tokens": 8000, "temperature": 0.2, "task": "translate"}
     try:
         res = await anyio.to_thread.run_sync(lambda: llm.complete(req))
     except llm.ProviderError as e:
@@ -1272,6 +1272,237 @@ def study_remake(video_id: str):
             transcriber.submit(video_id, url=url, file=local["filepath"] if local else None, title=meta.get("title") or "")
     study.queue.add(video_id, meta, force=True)
     return {"ok": True}
+
+
+# ------------------------------------------------------------ lesson pack (deck + guidebook PDF/Word + report)
+import lesson_pack  # noqa: E402
+
+packs = lesson_pack.start(source_jobs.get) if os.environ.get("PS_NO_QUEUE") != "1" else None
+PACK_FILES = re.compile(r"[^/\\]{1,200}\.(html|pdf|docx|jpg|json)")
+
+
+def _matn_text(d: dict) -> str:
+    """The printed matn: pasted text, or a PDF / text file (base64)."""
+    import base64
+    if d.get("matn_text"):
+        return str(d["matn_text"])[:60000]
+    f = d.get("matn_file") or {}
+    if not f.get("data"):
+        return ""
+    raw = base64.b64decode(f["data"])
+    if str(f.get("name", "")).lower().endswith(".pdf"):
+        import pymupdf
+        with pymupdf.open(stream=raw, filetype="pdf") as doc:
+            return "\n".join(p.get_text() for p in doc)[:60000]
+    return raw.decode("utf-8", "ignore")[:60000]
+
+
+@app.post("/api/pack/make")
+async def pack_make(request: Request):
+    """One lesson -> deck + guidebook. Give {video_id} (a lesson here), {url} (any link) or
+    {files:[{name,data}]}; optional lesson, title, matn_text / matn_file (the printed matn)."""
+    import base64
+    d = await request.json()
+    src = {"title": (d.get("title") or "").strip(), "lesson": d.get("lesson") or None}
+    try:
+        src["matn_text"] = _matn_text(d)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "The matn file could not be read.")
+    if d.get("video_id"):
+        src["video_id"] = str(d["video_id"])
+        if not load_cached(src["video_id"]):
+            study.queue.add(src["video_id"], {"title": src["title"]})
+    elif d.get("url"):
+        try:
+            j = source_jobs.from_link(d["url"], language=d.get("language") or "auto")
+        except sources.SourceError as e:
+            raise HTTPException(400, str(e))
+        if j.get("telegram"):
+            raise HTTPException(400, "Open the Telegram lesson in the app, then press Lesson pack on it.")
+        src["source_job"] = j["id"]
+    elif d.get("files"):
+        try:
+            files = [(str(f.get("name") or "file"), base64.b64decode(f.get("data") or "")) for f in d["files"]]
+            j = source_jobs.from_files(files, title=src["title"], language=d.get("language") or "auto")
+        except (ValueError, TypeError, sources.SourceError) as e:
+            raise HTTPException(400, f"The file could not be read: {e}")
+        src["source_job"] = j["id"]
+    else:
+        raise HTTPException(400, "Paste a link or choose a lesson.")
+    return packs.add(src)
+
+
+@app.get("/api/packs")
+def pack_list():
+    return {"items": packs.list()}
+
+
+@app.get("/api/pack/{pid}")
+def pack_get(pid: str):
+    j = packs.get(pid)
+    if not j:
+        raise HTTPException(404, "unknown pack")
+    return j
+
+
+@app.post("/api/pack/{pid}/stop")
+def pack_stop(pid: str):
+    packs.stop(pid)
+    return {"ok": True}
+
+
+@app.delete("/api/pack/{pid}")
+def pack_delete(pid: str):
+    if not re.fullmatch(r"[a-z0-9\-]{4,40}", pid):
+        raise HTTPException(400, "bad id")
+    packs.delete(pid)
+    return {"ok": True}
+
+
+@app.get("/api/pack/{pid}/file/{name}")
+def pack_file(pid: str, name: str, download: int = 0):
+    if not re.fullmatch(r"[a-z0-9\-]{4,40}", pid) or not PACK_FILES.fullmatch(name):
+        raise HTTPException(400, "bad name")
+    f = (lesson_pack.PACK_DIR / pid / name).resolve()
+    if lesson_pack.PACK_DIR.resolve() not in f.parents or not f.exists():
+        raise HTTPException(404, "no such file")
+    return FileResponse(f, filename=name if download else None,
+                        content_disposition_type="attachment" if download else "inline")
+
+
+# ------------------------------------------------------------ follow (new uploads of a channel or playlist)
+import follow  # noqa: E402
+
+
+def _follow_new(kind: str, f: dict, items: list[dict], ctx):
+    """New uploads found: send them on like lessons added by hand (download, listen, notes)."""
+    if kind == "telegram":
+        t = _tg()
+        ch = ctx["channel"]
+        for it in items:
+            study.queue.add(t.video_id(ch["id"], it["msg_id"]), {
+                "title": it.get("title"), "series": it.get("series"), "lesson": it.get("lesson"),
+                "channel": ch.get("title"), "link": it.get("link"), "date": it.get("date"), "source": "telegram"})
+        todo = [it for it in items if not load_cached(t.video_id(ch["id"], it["msg_id"]))]
+        if todo:
+            t.submit(ch, todo, "ar", transcriber, downloads)
+    else:
+        for it in items:
+            try:
+                source_jobs.from_link(it["url"])
+            except sources.SourceError:
+                continue
+
+
+follows = follow.Follows(_follow_new, lambda: _tg()) if os.environ.get("PS_NO_QUEUE") != "1" else None
+
+
+@app.get("/api/follow")
+def follow_list():
+    return {"items": follows.list(), "every": list(follow.EVERY)}
+
+
+@app.post("/api/follow")
+async def follow_add(request: Request):
+    """Follow a Telegram channel or a YouTube channel / playlist: {link, every_h, backfill}."""
+    d = await request.json()
+    try:
+        return follows.add(str(d.get("link") or ""), int(d.get("every_h") or 6), bool(d.get("backfill")))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/follow/{fid}/check")
+def follow_check(fid: str):
+    r = follows.check(fid)
+    if not r:
+        raise HTTPException(404, "unknown source")
+    return r
+
+
+@app.post("/api/follow/{fid}")
+async def follow_update(fid: str, request: Request):
+    d = await request.json()
+    try:
+        return follows.update(fid, d.get("every_h"), d.get("paused"))
+    except KeyError:
+        raise HTTPException(404, "unknown source")
+
+
+@app.delete("/api/follow/{fid}")
+def follow_remove(fid: str):
+    follows.remove(fid)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ AI router (which AI + model for each job)
+import ai_router  # noqa: E402
+
+
+@app.get("/api/ai/router")
+def ai_router_view():
+    """Every key slot with its numbers, and the order used for each job (keys are never sent)."""
+    st = ai_router.stats()
+    now = time.time()
+    tasks = []
+    for tid, t in ai_router.TASKS.items():
+        order = ai_router.ranked(tid, llm.keys_for, llm.gemini_keys)
+        tasks.append({"id": tid, "label": t["label"], "order": [
+            {"slot": s["slot"], "model_id": s["id"], "provider": s["provider"], "model": s["model"],
+             "score": s["score"], "why": s["why"]} for s in order]})
+    slots = []
+    for s in ai_router.slots(llm.keys_for, llm.gemini_keys):
+        m = st.get(s["slot"]) or {}
+        cool = llm.COOLDOWN.get(s["slot"], 0)
+        slots.append({"slot": s["slot"], "provider": s["provider"], "provider_name": ai_router.PROVIDER_NAME.get(s["provider"], s["provider"]),
+                      "model": s["model"], "key_no": s["key_no"], "keys": s["keys"], "q_ar": s["q_ar"], "q": s["q"],
+                      "speed": s["speed"], "cost": s["cost"], "vision": s["vision"],
+                      "calls": m.get("calls", 0), "ok": m.get("ok", 0), "fail": m.get("fail", 0), "ms": m.get("ms", 0),
+                      "tokens": m.get("tokens", 0), "last": m.get("last", 0), "last_error": m.get("last_error", ""),
+                      "cooling": int(cool - now) if cool > now else 0, "tasks": m.get("tasks", {})})
+    return {"mode": ai_router.mode(), "tasks": tasks, "slots": slots,
+            "backend": config.load_settings().get("ai_backend", "auto")}
+
+
+@app.post("/api/ai/router")
+async def ai_router_save(request: Request):
+    """{mode: auto|manual, order: {task: [slot, ...]}}"""
+    d = await request.json()
+    ai_router.save(d.get("mode"), d.get("order"))
+    return ai_router_view()
+
+
+@app.post("/api/ai/test/{slot}")
+def ai_test(slot: str):
+    """One tiny call to one slot: does this key + model answer?"""
+    s = next((x for x in ai_router.slots(llm.keys_for, llm.gemini_keys) if x["slot"] == slot), None)
+    if not s:
+        raise HTTPException(404, "unknown slot")
+    fn = llm._caller(s)
+    t0 = time.time()
+    try:
+        txt = fn({"messages": [{"role": "user", "content": "Reply with the single word: ok"}], "max_tokens": 16, "temperature": 0})
+        ms = int((time.time() - t0) * 1000)
+        ai_router.record(slot, "test", bool((txt or "").strip()), ms, "" if (txt or "").strip() else "empty")
+        return {"ok": bool((txt or "").strip()), "ms": ms}
+    except llm.ProviderError as e:
+        ai_router.record(slot, "test", False, int((time.time() - t0) * 1000), e.kind)
+        if e.kind in llm._DEAD_FOR:
+            llm.COOLDOWN[slot] = time.time() + llm._DEAD_FOR[e.kind]
+        return {"ok": False, "error": e.kind, "status": e.status}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": type(e).__name__}
+
+
+@app.post("/api/study/{video_id}/research")
+def study_research(video_id: str):
+    """Look up (again) ijma, the majority view and benefits in classical books for this lesson."""
+    if not study.load(video_id):
+        raise HTTPException(404, "These notes are not made yet.")
+    res = study.add_research(video_id, force=True)
+    if res is None:
+        raise HTTPException(503, "The library could not be reached. Try again later.")
+    return res
 
 
 @app.get("/api/telegram/channels/{channel_id}/series.html")

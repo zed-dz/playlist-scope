@@ -221,7 +221,7 @@ OCR_PROMPT = ("Copy ALL the text in this picture exactly, letter for letter, in 
 def ocr_image(data: bytes, mime: str = "image/png") -> str:
     req = {"messages": [{"role": "user", "content": [
         {"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(data).decode()}},
-        {"type": "text", "text": OCR_PROMPT}]}], "max_tokens": 4000, "temperature": 0}
+        {"type": "text", "text": OCR_PROMPT}]}], "max_tokens": 4000, "temperature": 0, "task": "ocr"}
     res = llm.complete(req)
     return res["content"][0]["text"].strip()
 
