@@ -57,7 +57,7 @@ def groq(f: Path, keys: list, dur: float) -> dict:
                             "duration": j.get("duration") or dur}
                 if r.status_code == 400 and "no audio" in r.text.lower():
                     raise ValueError("no sound")
-                last = f"Groq {r.status_code}"
+                last = f"Groq {r.status_code}: {r.text[:120]}"
         raise RuntimeError(f"Listening failed ({last}).")
 
     big, small = "whisper-large-v3", "whisper-large-v3-turbo"
@@ -85,7 +85,8 @@ def grab(url: str, owner: bool) -> dict:
     with tempfile.TemporaryDirectory(prefix="grab-", dir="/tmp" if os.path.isdir("/tmp") else None) as tmp:
         cap = f"[filesize<{MAX_MB}M]"
         opts = media.base_opts(skip_download=False, noplaylist=True, playlist_items="1", max_filesize=MAX_MB * 1024 * 1024,
-                               format=f"ba[ext=m4a][format_id!=audio]{cap}/{media.SOUND}",
+                               # a plain file first: there is no ffmpeg here, and the speech service refuses a file joined from stream pieces
+                               format=f"ba[ext=m4a][format_id!=audio][protocol^=http]{cap}/ba[format_id!=audio][protocol^=http]{cap}/w[protocol^=http]{cap}/ba[ext=m4a][format_id!=audio]{cap}/{media.SOUND}",
                                outtmpl=str(Path(tmp) / "a.%(ext)s"), cachedir=False)
         try:
             with yt_dlp.YoutubeDL(opts) as y:
