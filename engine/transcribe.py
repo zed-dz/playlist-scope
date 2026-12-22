@@ -17,6 +17,7 @@ between jobs and unload after 30 idle minutes to give the GPU back.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -28,6 +29,9 @@ from typing import Callable
 
 import yt_dlp
 
+# On a machine without a GPU (a cloud CPU box) the same model runs in float32: an int8 copy
+# made 13.7% errors on recited Quran against 4.7% (2026-12-20/22 eval), so int8 is never the default.
+CPU_COMPUTE = os.environ.get("PS_CPU_COMPUTE", "float32")
 from config import AUDIO_CACHE, TRANSCRIPT_CACHE, add_cuda_dll_dirs, load_settings
 from media import base_opts, segments_text
 import cloud_stt
@@ -306,7 +310,7 @@ class Transcriber:
             m = WhisperModel(repo, device="cuda", compute_type="float16")
             self.device = "cuda"
         except Exception:
-            m = WhisperModel(repo, device="cpu", compute_type="int8")
+            m = WhisperModel(repo, device="cpu", compute_type=CPU_COMPUTE, cpu_threads=os.cpu_count() or 4)
             self.device = "cpu"
         self.model = {"base": m, "batched": BatchedInferencePipeline(model=m)}
         self.model_name = name
@@ -416,7 +420,7 @@ class Transcriber:
                 # models in 8 GB of VRAM, but it runs only when nothing else waits, and a new
                 # job stops it (it starts again later).
                 dev = self.device or "cuda"
-                m = WhisperModel(MODELS["large-v3"], device=dev, compute_type="float16" if dev == "cuda" else "int8")
+                m = WhisperModel(MODELS["large-v3"], device=dev, compute_type="float16" if dev == "cuda" else CPU_COMPUTE)
                 self.check_model = BatchedInferencePipeline(model=m)
             self.last_used = time.time()
             segments, info = self.check_model.transcribe(audio, batch_size=8, language="ar", beam_size=5,
@@ -502,7 +506,7 @@ class Transcriber:
 
     def _backend(self) -> str:
         """local = faster-whisper on this machine; cloud = Groq/Gemini speech APIs."""
-        choice = load_settings().get("whisper_backend", "auto")
+        choice = os.environ.get("PS_WHISPER_BACKEND") or load_settings().get("whisper_backend", "auto")
         if choice in ("local", "cloud"):
             return choice
         try:

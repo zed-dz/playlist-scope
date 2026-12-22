@@ -502,7 +502,7 @@ def code_rules(pack: dict, report: dict) -> None:
             if not src:
                 report["hadith"].append(f"حذف حديث بلا مصدر: «{str(h.get('text'))[:60]}»")
                 h["text"] = ""
-            elif _hadith_key(h.get("text")) and any(k in _hadith_key(h.get("text")) or _hadith_key(h.get("text")) in k for k in checked):
+            elif len(_hadith_key(h.get("text"))) >= 12 and any(k in _hadith_key(h.get("text")) or _hadith_key(h.get("text")) in k for k in checked):
                 report.setdefault("hadith_checked", []).append(f"«{str(h.get('text'))[:50]}» [{src}]")
             elif not re.search(r"البخاري|مسلم|متفق|صحيح|حسن", src):
                 report["hadith"].append(f"حديث خارج الصحيحين بلا حكم، يراجع: «{str(h.get('text'))[:50]}» [{src}]")
