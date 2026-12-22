@@ -5,6 +5,7 @@
 // version of the notes.
 import studySrc from '../../engine/study.py?raw';
 import pageSrc from '../../engine/study_page.py?raw';
+import aitextSrc from '../../engine/aitext.py?raw';
 import { Storage } from './storage.js';
 import { native } from './native.js';
 
@@ -53,6 +54,7 @@ export function loadPython() {
       py.FS.mkdirTree('/pslib');
       py.FS.writeFile('/pslib/study.py', studySrc);
       py.FS.writeFile('/pslib/study_page.py', pageSrc);
+      py.FS.writeFile('/pslib/aitext.py', aitextSrc);
       py.runPython('import sys\nsys.path.insert(0, "/pslib")\nimport json, study, study_page');
       return py;
     })().catch((e) => { pyPromise = null; throw e; });

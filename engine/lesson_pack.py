@@ -26,6 +26,7 @@ from pathlib import Path
 
 import httpx
 
+import aitext
 import llm
 import pack_office
 import pack_render
@@ -252,9 +253,16 @@ STRUCT_SCHEMA = """أعد كائن JSON بهذا الشكل:
  }],
  "words_slide": [{"word": "كلمة", "meaning": "معنى قصير"}],
  "glossary": [{"word": "كلمة", "meaning": "معناها"}],
- "fawaid": ["5-8 فوائد"],
- "questions": [{"q": "سؤال مراجعة", "a": "جواب مختصر"}]
+ "fawaid": ["كل فوائد الدرس، كل فائدة جملة"],
+ "questions": [{"q": "سؤال مراجعة", "a": "جواب مختصر"}],
+ "recap": {"headline": "الدرس كله في سطر واحد",
+           "parts": [{"title": "عنوان واضح لجزء من الدرس", "points": ["نقطة مراجعة قصيرة وواضحة"]}],
+           "rulings": ["الحكم باختصار مع دليله في كلمات"],
+           "remember": ["ما يحفظه الطالب: بيت أو تعريف أو قاعدة أو دليل"],
+           "stopped_at": "أين توقف الشيخ في آخر الدرس (آخر بيت أو مسألة)",
+           "next_time": ["ما نراجعه مع الطلاب في أول الدرس القادم قبل أن نكمل"]}
 }
+- recap: خلاصة للمراجعة تغطي الدرس كله بالترتيب، بعناوين واضحة ونقاط قصيرة، تصلح لمراجعة الدرس مع الطلاب في الحصة التالية دون البدء من الصفر.
 علامات داخل الفقرات (p و lead و points):
 - [[w:كلمات البيت]] لكلمات البيت المشروحة.
 - [[q:1]] للآية رقم 1 من ayat هذا القسم داخل السطر، و[[qb:1]] لآية طويلة في صندوق مستقل.
@@ -263,10 +271,10 @@ STRUCT_SCHEMA = """أعد كائن JSON بهذا الشكل:
 مثال فقرة: "[[w:فأدر العارض المطرا]]: العارض هو السحاب؛ سمي عارضا لأنه يعرض في الأفق، ومنه قول الله تعالى: [[q:1]]."
 ملاحظات:
 - lines: أول سطر وآخر سطر من أسطر الدرس المرقمة التي يغطيها القسم (الأقسام متتابعة وتغطي الدرس كله).
-- sections: من 4 إلى 5 أقسام تغطي الدرس كله بالترتيب، في كل قسم أبياته ({"verse": n} قبل شرح البيت) وشرحه المفصل كما شرحه الشيخ،
+- sections: أقسام تغطي الدرس كله بالترتيب (عددها بحسب الدرس، 4 على الأقل)، في كل قسم أبياته ({"verse": n} قبل شرح البيت) وشرحه المفصل كما شرحه الشيخ،
   وجداول حيث تفيد المقارنة، وصندوق للمعلم في آخره. إن لم يكن الدرس شرح متن منظوم فاترك matn و verses فارغة.
-- slide: شريحة واحدة لكل فكرة رئيسة في القسم (نقطتان إلى أربع)، مختصرة جدًا.
-- glossary: 10-18 كلمة. questions: 8-10. words_slide: 6 كلمات."""
+- slide: لكل فكرة رئيسة في القسم نقطة مختصرة جدًا (كل النقاط، العرض يوزعها على شرائح).
+- glossary: كل كلمة غريبة في الدرس (10 على الأقل). questions: أسئلة تغطي كل فوائد الدرس (8 على الأقل). words_slide: أهم الكلمات (6 على الأقل)."""
 
 PROOF_SYSTEM = """أنت مدقق لغوي وشرعي لحقيبة تعليمية عربية. تطبق «طريقة الكلمات نفسها»: لا تعيد الصياغة، بل تصحح الأخطاء فقط.
 صحح:
@@ -276,7 +284,9 @@ PROOF_SYSTEM = """أنت مدقق لغوي وشرعي لحقيبة تعليمي�
 - احذف أي اسم لعالم معاصر (المسموح: «الشيخ أبو عبد المعزّ» فقط) بتعديل الجملة تعديلًا يسيرًا.
 - الأسلوب ترغيب لا ترهيب. الأرقام غربية. لا تشكيل في النص العادي والعناوين.
 - لا تلمس علامات [[...]] ولا أرقام الآيات.
-أعد JSON فقط: {"corrections": [{"before": "نص موجود حرفيًا في المدخل", "after": "النص المصحح", "why": "السبب باختصار"}]}
+وأعد كذلك tashkil: الكلمات الصعبة القراءة فقط مما في المدخل: أسماء الأعلام (مثل الربيع بنت معوذ ← الرُّبَيِّع بنت مُعَوِّذ)، والكلمات الغريبة، والكلمات التي يتغير معناها بتغير الحركات. لا تشكل المعروف، وشكّل بيقين فقط. الحروف في with هي حروف word نفسها. والكلمة التي تحتمل أكثر من قراءة أو اسم (مثل أبي، سلمة، حزم، عقيل) لا تأتي وحدها أبدا: أعط العبارة كاملة كما وردت مع ما حولها (مثل «أبي بن كعب» ← «أُبَيّ بن كعب»، «بني سلمة» ← «بني سَلِمة»).
+أعد JSON فقط: {"corrections": [{"before": "نص موجود حرفيًا في المدخل", "after": "النص المصحح", "why": "السبب باختصار"}],
+ "tashkil": [{"word": "الكلمة بلا تشكيل", "with": "الكلمة نفسها مشكولة"}]}
 اجعل before قصيرًا (كلمة إلى جملة) وموجودًا بنصه في المدخل."""
 
 
@@ -303,40 +313,22 @@ def _ask(system: str, prompt: str, max_tokens: int, task: str = "pack", need: tu
     raise ValueError(f"the AI did not return the expected JSON ({', '.join(need) or 'object'})")
 
 
-def parse_json_obj(text: str) -> dict:
-    """The biggest whole JSON object in the reply. Text before or after it (a note,
-    code fences) is ignored, and a small object nested inside a broken one never wins."""
-    dec = json.JSONDecoder()
-    best, best_len = None, 0
-    start = text.find("{")
-    while start != -1:
-        for cand in (text[start:], re.sub(r",\s*([}\]])", r"\1", text[start:])):
-            try:
-                obj, end = dec.raw_decode(cand)
-            except ValueError:
-                continue
-            if isinstance(obj, dict) and end > best_len:
-                best, best_len = obj, end
-            break
-        start = text.find("{", start + 1)
-    if best is None:
-        raise ValueError("the AI did not return JSON")
-    return best
+parse_json_obj = llm.parse_json_obj
 
 
 def structure(lines: list[dict], meta: dict, matn_source: str = "") -> dict:
     body = "\n".join(f"[{l['n']}] {l['text']}" for l in lines)
-    extra = f"\n\nنص المتن المطبوع (الأبيات منه لا من التفريغ):\n{matn_source[:12000]}" if matn_source else ""
+    extra = f"\n\nنص المتن المطبوع (الأبيات منه لا من التفريغ):\n{matn_source}" if matn_source else ""
     prompt = (f"السلسلة: {meta.get('series') or ''}\nعنوان المقطع: {meta.get('title') or ''}\nرقم الدرس: {meta.get('lesson') or ''}"
               f"{extra}\n\nأسطر الدرس:\n{body}\n\n{STRUCT_SCHEMA}")
-    return _ask(STRUCT_SYSTEM, prompt, 30000, need=("title", "sections"))
+    return _ask(STRUCT_SYSTEM, prompt, 48000, need=("title", "sections"))
 
 
 EXPAND_SYSTEM = STRUCT_SYSTEM + """
 مهمتك الآن: كتابة شرح قسم واحد من الدليل كاملا، من أسطر الدرس الخاصة به.
 - اكتب ما شرحه الشيخ في هذه الأسطر: معاني الكلمات، والمعنى الإجمالي، والأدلة، والتنبيهات والأمثلة. أبق كل فائدة، واحذف التكرار والاستطراد.
-- ayat: الآيات التي تلاها الشيخ في هذه الأسطر فقط، لا تضف آية من عندك. إن تلا كثيرا فاختر أهمها، أربع آيات على الأكثر.
-- الطول: عدد الكلمات المذكور في الطلب، لا تزد عليه، في فقرات واضحة (3 إلى 6 أسطر لكل فقرة). اختصر المكرر وأبق كل فائدة.
+- ayat: الآيات التي تلاها الشيخ في هذه الأسطر فقط، لا تضف آية من عندك. اذكرها كلها.
+- الطول: بقدر ما شرحه الشيخ، بلا حد للصفحات. أبق كل فائدة ودليل ومثال، واحذف التكرار فقط، في فقرات واضحة (3 إلى 6 أسطر لكل فقرة).
 - قبل شرح كل بيت ضع {"verse": رقمه}، ثم فقرة تبدأ بكلمات البيت المشروحة [[w:...]].
 - ضع جدولا {"table":...} حيث يذكر الشيخ أقساما أو فروقا أو تعدادا.
 - يمكن أن تضع صندوقا {"teacher": "..."} وسط القسم إن كان مفيدا، وصندوق teacher_note في آخره دائما."""
@@ -349,17 +341,23 @@ EXPAND_SCHEMA = """أعد JSON فقط:
 العلامات [[q:N]] و[[qb:N]] و[[h:N]] تشير إلى ترتيب العنصر في ayat و ahadith التي تعيدها أنت هنا (تبدأ من 1)."""
 
 
-# The whole guidebook aims at about 18 A4 pages (the reference); the explanation is
-# about 2000 words of that, shared out over the sections.
-EXPLAIN_WORDS = 2000
+# No page or word target: the guidebook is as long as the lesson needs (owner 12-22).
+# The reference guidebook sets only the style and branding.
+
+
+def _words(blocks) -> int:
+    return sum(len(str(x.get("p") or "").split()) for x in blocks or [] if isinstance(x, dict))
 
 
 def expand(pack: dict, lines: list[dict], note=lambda s: None) -> None:
     """A second AI pass per section: the full explanation from that section's own lines,
-    so the guidebook carries everything the teacher said (the first pass only plans)."""
+    so the guidebook carries everything the teacher said (the first pass only plans).
+    Sections run 3 at a time; results are applied in order."""
+    from concurrent.futures import ThreadPoolExecutor
     secs = pack.get("sections") or []
     n = len(lines)
     verses = {int(v["n"]): v for v in pack.get("matn") or [] if str(v.get("n", "")).isdigit()}
+    jobs = []
     for i, sec in enumerate(secs):
         try:
             a, b = (int(x) for x in (sec.get("lines") or [])[:2])
@@ -368,20 +366,27 @@ def expand(pack: dict, lines: list[dict], note=lambda s: None) -> None:
         a, b = max(1, a - 2), min(n, b + 2)
         if b - a < 5:
             continue
-        note(f"شرح القسم {i + 1} من {len(secs)}")
         body = "\n".join(f"[{l['n']}] {l['text']}" for l in lines[a - 1:b])
         vs = "\n".join(f"{k}: {verses[k]['a']} ... {verses[k]['b']}" for k in sec.get("verses") or [] if k in verses)
-        hi = max(250, min(650, EXPLAIN_WORDS // max(1, len(secs))))
         prompt = (f"عنوان الدليل: {pack.get('title')}\nالقسم: {sec.get('heading')}\n"
-                  f"الطول المطلوب: من {int(hi * 0.7)} إلى {hi} كلمة.\n"
                   f"{('أبيات القسم:' + chr(10) + vs) if vs else ''}\n\nأسطر الدرس لهذا القسم:\n{body}\n\n{EXPAND_SCHEMA}")
+        jobs.append((i, sec, prompt))
+
+    def run(job):
+        i, sec, prompt = job
+        note(f"شرح القسم {i + 1} من {len(secs)}")
         try:
-            out = _ask(EXPAND_SYSTEM, prompt, 12000, need=("blocks",))
+            return _ask(EXPAND_SYSTEM, prompt, 32000, need=("blocks",))
         except (llm.ProviderError, ValueError):
-            continue  # keep the first pass for this section
-        words = sum(len(str(x.get("p") or "").split()) for x in out.get("blocks") or [] if isinstance(x, dict))
-        old = sum(len(str(x.get("p") or "").split()) for x in sec.get("blocks") or [] if isinstance(x, dict))
-        if words > old:  # [[q:N]] / [[h:N]] point into the new lists, so all three move together
+            return None  # keep the first pass for this section
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        outs = list(pool.map(run, jobs))
+    for (i, sec, _), out in zip(jobs, outs):
+        if not out:
+            continue
+        if _words(out.get("blocks")) > _words(sec.get("blocks")):
+            # [[q:N]] / [[h:N]] point into the new lists, so all three move together
             sec["blocks"] = out["blocks"]
             sec["ayat"] = out.get("ayat") or []
             sec["ahadith"] = out.get("ahadith") or []
@@ -393,7 +398,7 @@ def _walk(obj, fn, path=()):
     """Apply fn(path, str) -> str to every string in a JSON tree."""
     if isinstance(obj, dict):
         for k in list(obj):
-            if not k.startswith("_"):
+            if not k.startswith("_") and k != "tashkil":  # tashkil keeps its harakat
                 obj[k] = _walk(obj[k], fn, path + (k,))
         return obj
     if isinstance(obj, list):
@@ -415,8 +420,12 @@ def proofread(pack: dict, report: dict) -> None:
             a.pop("text", None)
     slim.pop("research", None)
     text = json.dumps(slim, ensure_ascii=False)
-    out = _ask(PROOF_SYSTEM, text[:120000], 8000, "proofread", need=("corrections",))
-    for c in out.get("corrections") or []:
+    corrections, tashkil = [], []
+    for i in range(0, len(text), 100000):   # the whole pack, piece by piece
+        out = _ask(PROOF_SYSTEM, text[i:i + 100000], 16000, "proofread", need=("corrections",))
+        corrections += out.get("corrections") or []
+        tashkil += out.get("tashkil") or []
+    for c in corrections:
         if not isinstance(c, dict):
             continue
         before, after = str(c.get("before") or ""), str(c.get("after") or "")
@@ -434,6 +443,7 @@ def proofread(pack: dict, report: dict) -> None:
         _walk(pack, rep)
         report["corrections"].append({"before": before, "after": after, "why": str(c.get("why") or ""),
                                       "applied": hits[0]})
+    pack["tashkil"] = aitext.clean_tashkil(tashkil)
 
 
 def code_rules(pack: dict, report: dict) -> None:
@@ -541,7 +551,7 @@ def check_matn(pack: dict, source_text: str, report: dict) -> None:
     # second chance: the pages of the printed book where the other verses were found usually
     # hold the whole matn; a verse half the transcript got wrong is taken from there.
     texts = []
-    for bid, pid, book in list(printed_pages)[:6]:
+    for bid, pid, book in list(printed_pages):
         for d in (0, 1):
             pg = research.page(bid, pid + d) if bid and pid else None
             if pg and pg.get("text"):
@@ -658,6 +668,8 @@ def build(pid: str, src: dict, note=lambda s: None) -> dict:
         check_matn(pack, src.get("matn_text") or "", rep)
     note("بحث إضافي في كتب أهل العلم")
     res = old.get("research")
+    if res and (res.get("version") or 1) < research.VERSION:
+        res = None   # made by an older research step: redo it
     if not res and old:
         res = study.add_research(vid)  # saved with the notes too
     elif not res:
@@ -685,10 +697,13 @@ def build(pid: str, src: dict, note=lambda s: None) -> dict:
     note("نسخة Word")
     docx = out / f"دليل-{name}.docx"
     pack_office.word_twin(pdf, docx)
+    for old in out.glob("دليل-*"):  # a rebuilt pack keeps one guidebook, not one per old title
+        if old.suffix in (".pdf", ".docx") and old not in (pdf, docx):
+            old.unlink(missing_ok=True)
     pdf_n = pack_office.pdf_pages(pdf)
     docx_n, how = pack_office.word_pages(docx)
     note("الفحص البصري")
-    heads = [s.get("heading", "") for s in pack.get("sections") or []] + ["معاني الكلمات", "فوائد الدرس", "أسئلة المراجعة"]
+    heads = [s.get("heading", "") for s in pack.get("sections") or []] + ["معاني الكلمات", "فوائد الدرس", "أسئلة المراجعة"] + (["خلاصة الدرس للمراجعة"] if pack.get("recap") else [])
     verses = [v.get("a", "") for v in pack.get("matn") or []]
     vis = pack_office.visual_check(pdf, out / "contact.jpg", heads, verses)
     flags = [f"overflow: {x}" for x in gd["overflow"]] + vis["flags"] + [f"slide {i} is too full" for i in dk["too_full"]]

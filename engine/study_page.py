@@ -14,6 +14,7 @@ from urllib.parse import quote
 E = html.escape
 
 from doubts import norm as _norm1  # noqa: E402
+import aitext  # noqa: E402
 
 TYPE = {
     "quran": ("آية", "q"), "hadith": ("حديث", "h"), "athar": ("أثر", "a"),
@@ -36,7 +37,9 @@ LABELS = {
                terms="المصطلحات", benefits="الفوائد", questions="أسئلة المراجعة", side="حواشي هذا الباب",
                footer="أُعدَّ آليًّا من المصدر · المتن بلفظه، والملخص والخريطة والأسئلة من إعداد الذكاء الاصطناعي فلتُراجَع.",
                inlesson="في الدرس", goto="موضعه في النص", said="بلفظ الشيخ", unverified="لم يُطابَق بنص المصحف آليًّا؛ راجعه.",
-               ok="✓ مطابق للمصحف", fixed="رقم الآية مصحَّح", ayah="آية", surah="سورة", default="درس", intro="مقدمة"),
+               ok="✓ مطابق للمصحف", fixed="رقم الآية مصحَّح", ayah="آية", surah="سورة", default="درس", intro="مقدمة",
+               recap="الخلاصة", recapt="خلاصة الدرس للمراجعة", recap_end="خلاصة الدرس (للمراجعة)", r_rul="الأحكام", r_mem="للحفظ",
+               r_next="للحصة القادمة", r_stop="توقف الشيخ عند:", r_top="أعلى الصفحة"),
     "en": dict(lesson="Lesson", duration="Length", sections="sections", verses="verses", hadith="hadith & reports",
                print="Save PDF / Print", source="Source", summary="Summary", map="Map", ev="Evidence",
                rul="Rulings", matn="Full text", rev="Review", key="Key points", mapt="Mind map",
@@ -49,7 +52,9 @@ LABELS = {
                terms="Terms", benefits="Takeaways", questions="Review questions", side="Notes for this part",
                footer="Made automatically from the source. The full text is word for word; the summary, map and questions are AI-written, so check them.",
                inlesson="At", goto="Find in text", said="As said", unverified="Not matched to the mushaf automatically; check it.",
-               ok="✓ Matches the mushaf", fixed="Verse number corrected", ayah="verse", surah="Surah", default="Lesson", intro="Introduction"),
+               ok="✓ Matches the mushaf", fixed="Verse number corrected", ayah="verse", surah="Surah", default="Lesson", intro="Introduction",
+               recap="Recap", recapt="Lesson recap for revision", recap_end="Lesson recap (for revision)", r_rul="Rulings", r_mem="To memorise",
+               r_next="For the next session", r_stop="The lesson stopped at:", r_top="Top of page"),
 }
 SOURCE_LABEL = {"ar": {"telegram": "المنشور في تيليجرام", "youtube": "الفيديو على يوتيوب", "web": "الصفحة الأصلية",
                        "book": "الكتاب", "link": "الرابط الأصلي"},
@@ -187,7 +192,26 @@ def _research(res: dict | None) -> str:
             f'{E(res.get("credit") or "")}</p>' + "".join(out) + "</section>")
 
 
-def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None = None,
+def _recap(r: dict, L: dict, sid: str, title: str) -> str:
+    """The revision recap: clear headings and short points, the rulings, what to memorise,
+    and where the lesson stopped with what to review first next time."""
+    if not r:
+        return ""
+    E = html.escape
+    li = lambda xs: "".join(f"<li>{E(x)}</li>" for x in xs)  # noqa: E731
+    parts = "".join(f'<div class="rc-part"><h4>{E(p.get("title") or "")}</h4><ul>{li(p.get("points") or [])}</ul></div>'
+                    for p in r.get("parts") or [])
+    rul = f'<div class="rc-part"><h4>{L["r_rul"]}</h4><ul>{li(r["rulings"])}</ul></div>' if r.get("rulings") else ""
+    mem = f'<div class="rc-part rc-mem"><h4>{L["r_mem"]}</h4><ul>{li(r["remember"])}</ul></div>' if r.get("remember") else ""
+    nxt = ""
+    if r.get("stopped_at") or r.get("next_time"):
+        stop = f'<p><b>{L["r_stop"]}</b> {E(r["stopped_at"])}</p>' if r.get("stopped_at") else ""
+        nxt = f'<div class="rc-next"><h4>{L["r_next"]}</h4>{stop}<ul>{li(r.get("next_time") or [])}</ul></div>'
+    head = f'<p class="rc-head">{E(r["headline"])}</p>' if r.get("headline") else ""
+    return f'<section id="{sid}" class="card recap"><h2>{title}</h2>{head}<div class="rc-grid">{parts}{rul}{mem}</div>{nxt}</section>'
+
+
+def _render_raw(doc: dict, token: str = "", media_url: str = "", doubts: dict | None = None,
            checked: dict | None = None) -> str:
     doubts = doubts or {}
     lines = doc.get("lines") or []
@@ -254,6 +278,9 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
     tq = f"?token={quote(token)}" if token else ""
     audio = (f'<div class="player"><audio id="au" preload="none" controls src="{E(media_url)}"></audio></div>' if media_url else "")
     nav = [("sum", L["summary"]), ("map", L["map"]), ("ev", L["ev"]), ("matn", L["matn"]), ("rev", L["rev"])]
+    recap = doc.get("recap") or {}
+    if recap:
+        nav.insert(0, ("recap", L["recap"]))
     if rul:
         nav.insert(3, ("rul", L["rul"]))
     research_html = "" if en else _research(doc.get("research"))
@@ -283,6 +310,7 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
 </header>
 <nav class="tabs">{"".join(f'<a href="#{k}">{v}</a>' for k, v in nav)}</nav>
 <main>
+{_recap(recap, L, "recap", L["recapt"])}
 <section id="sum" class="card lead"><h2>{L["summary"]}</h2><p>{E(doc.get("summary") or "")}</p>
 {f'<h4>{L["key"]}</h4><ol class="kp">{kp}</ol>' if kp else ""}</section>
 
@@ -306,6 +334,7 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
 {f'<h2>{L["benefits"]}</h2><ul class="ben">{ben}</ul>' if ben else ""}
 {f'<h2>{L["questions"]}</h2><ol class="qs">{qs}</ol>' if qs else ""}
 {'</section>' if has_rev else ""}
+{_recap(recap, L, "recap-end", L["recap_end"])}
 <footer>{L["footer"]}</footer>
 </main>
 {audio}
@@ -370,6 +399,11 @@ border-bottom:1px solid var(--rule);padding:8px 12px;scrollbar-width:none}
 .tabs a:active,.tabs a:focus-visible{background:var(--verd-soft);outline:none}
 main{max-width:1060px;margin:0 auto;padding:14px 12px 120px}
 .card{background:var(--sheet);border:1px solid var(--rule);border-radius:14px;padding:18px 16px;margin:12px 0}
+.recap{border-color:var(--verd);border-width:1.5px}.rc-head{font:600 18px/1.8 "Noto Naskh Arabic",serif;color:var(--verd);margin:0 0 6px}
+.rc-grid{display:grid;gap:4px 22px}@media(min-width:720px){.rc-grid{grid-template-columns:1fr 1fr}}
+.rc-part h4{margin:12px 0 4px}.rc-part ul,.rc-next ul{margin:0;padding-inline-start:1.2em}.rc-part li,.rc-next li{margin:4px 0}
+.rc-part li::marker,.rc-next li::marker{color:var(--verd)}.rc-mem{background:var(--verd-soft);border-radius:10px;padding:2px 12px 8px}
+.rc-next{margin-top:14px;background:var(--gold-soft);border-radius:10px;padding:4px 14px 10px}.rc-next h4{color:var(--ink)}.rc-next p{margin:4px 0}
 h2{font:700 22px/1.4 "Reem Kufi",sans-serif;margin:0 0 10px;color:var(--ink)}
 h2 small{font:400 13px "IBM Plex Sans Arabic",sans-serif;color:var(--muted);margin-inline-start:6px}
 h4{font:600 15px/1.5 "IBM Plex Sans Arabic",sans-serif;color:var(--verd);margin:18px 0 6px}
@@ -463,6 +497,17 @@ html.en .matn p{text-align:left;line-height:1.8}
 .fx-o button:focus-visible,.fx-x:focus-visible,.dbt:focus-visible{outline:2px solid var(--verd);outline-offset:2px}
 .aiq{margin:12px 0 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(201,162,92,.45);background:rgba(201,162,92,.10);font-size:.85rem;line-height:1.6}
 """
+
+
+def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None = None,
+           checked: dict | None = None) -> str:
+    """The study page. Hard words (names, rare words) get their harakat in the page body."""
+    out = _render_raw(doc, token=token, media_url=media_url, doubts=doubts, checked=checked)
+    tk = aitext.clean_tashkil(doc.get("tashkil"))
+    a, b = out.find("<main>"), out.find("</main>")
+    if tk and a != -1 and b != -1:
+        out = out[:a] + aitext.apply_tashkil(out[a:b], tk) + out[b:]
+    return out
 
 
 def _doubt_note(doubts: dict, checked: dict | None, en: bool) -> str:

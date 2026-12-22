@@ -101,3 +101,18 @@ def test_split_by_words_breaks_on_sentence_pause_and_length():
     assert lines[0]["text"] == "w0 w1 w2 w3 end."
     assert lines[1]["text"].endswith("w9") and lines[2]["text"].startswith("w10")
     assert all(len(l["text"].split()) <= 16 for l in lines)
+
+
+def test_phone_return_is_noted_only_after_a_gap(monkeypatch):
+    import types
+    import server
+    monkeypatch.setattr(server, "_phone", {"last": 0.0, "ip": "", "returns": []})
+    t = [1000.0]
+    monkeypatch.setattr(server.time, "time", lambda: t[0])
+    req = types.SimpleNamespace(client=types.SimpleNamespace(host="192.168.1.5"),
+                                url=types.SimpleNamespace(path="/api/engine/health"))
+    server._phone_seen(req)          # first visit
+    t[0] += 10; server._phone_seen(req)   # still here: no new return
+    t[0] += 600; server._phone_seen(req)  # back after 10 min away
+    r = server._phone["returns"]
+    assert len(r) == 2 and r[0]["away_s"] is None and r[1]["away_s"] == 600

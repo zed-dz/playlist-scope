@@ -76,6 +76,7 @@ async def guard(request: Request, call_next):
         if not ok:
             return JSONResponse({"error": {"type": "auth", "message": "open the phone link shown on the PC"}, "auth_required": True},
                                 status_code=401)
+        _phone_seen(request)
     # Cloud mode: every API call needs the access token (header, or ?token= for
     # <video src> links that cannot send headers).
     if ACCESS_TOKEN and request.url.path.startswith("/api/") and request.method != "OPTIONS":
@@ -89,6 +90,21 @@ async def guard(request: Request, call_next):
         if request.headers.get("x-ps-client") != "1":
             return JSONResponse({"error": {"type": "forbidden", "message": "missing client header"}}, status_code=403)
     return await call_next(request)
+
+
+# The phone app's visits: when it comes back after a gap (screen off, Wi-Fi lost, app in
+# the background) one "return" is noted, so the PC can prove the phone found it again by itself.
+PHONE_GAP = 90
+_phone = {"last": 0.0, "ip": "", "returns": []}
+
+
+def _phone_seen(request: Request) -> None:
+    now = time.time()
+    gap = now - _phone["last"] if _phone["last"] else None
+    if gap is None or gap > PHONE_GAP:
+        _phone["returns"] = (_phone["returns"] + [{"at": now, "away_s": int(gap) if gap else None,
+                                                   "path": request.url.path[:60]}])[-30:]
+    _phone["last"], _phone["ip"] = now, request.client.host if request.client else ""
 
 
 def _private_ip(host: str) -> bool:
@@ -1238,6 +1254,8 @@ def study_html(video_id: str, request: Request):
     doc = study.load(video_id)
     if not doc:
         raise HTTPException(404, "These notes are not made yet.")
+    if not doc.get("recap") and (doc.get("ui") or "ar") == "ar":
+        study.recap_later(video_id)   # older notes: the recap is made in the background
     token = request.query_params.get("token", "")
     media = ""
     if downloads.find_file(video_id):
@@ -1258,6 +1276,8 @@ def study_json(video_id: str):
     if not doc:
         st = study.queue.state(video_id)
         raise HTTPException(404, (st or {}).get("error") or "These notes are not made yet.")
+    if not doc.get("recap") and (doc.get("ui") or "ar") == "ar":
+        study.recap_later(video_id)
     return doc
 
 
@@ -1395,6 +1415,14 @@ def _follow_new(kind: str, f: dict, items: list[dict], ctx):
 
 
 follows = follow.Follows(_follow_new, lambda: _tg()) if os.environ.get("PS_NO_QUEUE") != "1" else None
+
+
+@app.get("/api/phone/seen")
+def phone_seen(request: Request):
+    """When the phone app last reached this PC, and each time it came back after a gap."""
+    if not _from_this_pc(request):
+        raise HTTPException(403, "only from this PC")
+    return {"last": _phone["last"], "ip": _phone["ip"], "returns": _phone["returns"], "gap_s": PHONE_GAP}
 
 
 @app.get("/api/follow")

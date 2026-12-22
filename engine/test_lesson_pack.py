@@ -102,3 +102,41 @@ def test_ask_retries_when_keys_are_missing(monkeypatch):
     monkeypatch.setattr(lesson_pack.llm, "complete", lambda req: {"content": [{"text": next(replies)}], "provider": "p"})
     out = lesson_pack._ask("s", "q", 100, need=("title", "sections"))
     assert out["title"] == "t" and out["_provider"] == "p"
+
+
+def test_pack_recap_and_tashkil_render():
+    import pack_render
+    p = {"title": "ت", "lesson": 1, "sections": [{"heading": "أ", "blocks": [{"p": "روت الربيع بنت معوذ"}]}],
+         "recap": {"headline": "الدرس في سطر", "parts": [{"title": "الجزء الأول", "points": ["نقطة 1", "نقطة 2"]}, {"title": "", "points": []}],
+                   "rulings": ["حكم"], "remember": ["بيت"], "stopped_at": "البيت 12", "next_time": ["نراجع البيت 12"]},
+         "tashkil": [{"word": "الربيع بنت معوذ", "with": "الرُّبَيِّع بنت مُعَوِّذ"}, {"word": "معوذ", "with": "مُعَاذ"}]}
+    rc = pack_render.recap_of(p)
+    assert len(rc["parts"]) == 1  # the empty part is dropped, nothing else
+    g = pack_render.guidebook(p)
+    assert "خلاصة الدرس للمراجعة" in g and "للحصة القادمة" in g and "وقفنا عند:" in g
+    assert "الرُّبَيِّع بنت مُعَوِّذ" in g and "مُعَاذ" not in g  # wrong letters are refused
+    d = pack_render.deck(p)
+    assert "خلاصة الدرس" in d and "نبدأ بها الدرس القادم" in d
+    assert pack_render.recap_of({}) == {}
+
+
+def test_tashkil_never_in_script():
+    import aitext
+    tk = aitext.clean_tashkil([{"word": "الدارقطني", "with": "الدَّارَقُطْنِيّ"}])
+    out = aitext.apply_tashkil('<p>الدارقطني</p><script>x="الدارقطني"</script><style>/*الدارقطني*/</style><p>والدارقطني</p>', tk)
+    assert out == '<p>الدَّارَقُطْنِيّ</p><script>x="الدارقطني"</script><style>/*الدارقطني*/</style><p>والدَّارَقُطْنِيّ</p>'
+
+
+def test_code_rules_walk_keeps_tashkil():
+    import lesson_pack
+    pack = {"x": "نص", "tashkil": [{"word": "معوذ", "with": "مُعَوِّذ"}]}
+    lesson_pack._walk(pack, lambda path, s: "CHANGED")
+    assert pack["x"] == "CHANGED" and pack["tashkil"][0]["with"] == "مُعَوِّذ"
+
+
+def test_tashkil_short_single_words_need_a_phrase():
+    import aitext
+    tk = aitext.clean_tashkil([{"word": "أبي", "with": "أُبَيّ"}, {"word": "أبي بن كعب", "with": "أُبَيّ بن كعب"},
+                               {"word": "الدارقطني", "with": "الدَّارَقُطْنِيّ"}])
+    out = aitext.apply_tashkil("<p>عن أبي هريرة وأبي بن كعب، رواه الدارقطني</p>", tk)
+    assert out == "<p>عن أبي هريرة وأُبَيّ بن كعب، رواه الدَّارَقُطْنِيّ</p>"

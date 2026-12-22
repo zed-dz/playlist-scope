@@ -106,3 +106,18 @@ def test_sub_stream_text_joins_every_message():
     text, res = llm.sub_stream_text("\n".join(lines))
     assert text == '{"a": [1, 2]}' and res["is_error"] is False
     assert llm.sub_stream_text("not json") == ("", None)
+
+
+def test_cascade_retries_a_refused_big_output_size(monkeypatch):
+    import llm
+    seen = []
+
+    def fake(req):
+        seen.append(req["max_tokens"])
+        if req["max_tokens"] > 8192:
+            raise llm.ProviderError("x", "bad_request", 400, "max_tokens is too large: 16000")
+        return "ok"
+    monkeypatch.setattr(llm, "build_chain", lambda req, user_key=None: [("x", 100_000, fake)])
+    monkeypatch.setattr(llm, "COOLDOWN", {})
+    r = llm.complete({"messages": [{"role": "user", "content": "hi"}], "max_tokens": 16000, "task": "chat"})
+    assert seen == [16000, 8192] and r["content"][0]["text"] == "ok"

@@ -33,13 +33,16 @@ def guide_pdf(html_file: Path, pdf_file: Path) -> dict:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         b = _browser(pw)
-        pg = b.new_page()
+        # the page is checked at the printed text width (A4 210 mm - 2 x 18 mm = 174 mm = 658 px),
+        # in print mode, so a box that is too wide on paper is seen here
+        pg = b.new_page(viewport={"width": 658, "height": 1000})
+        pg.emulate_media(media="print")
         pg.goto(html_file.as_uri())
         pg.wait_for_timeout(1500)
         pg.evaluate("document.fonts.ready")
         over = pg.evaluate("""() => {
           const W = document.body.clientWidth + 2, out = [];
-          for (const el of document.querySelectorAll('.pg p, .pg table, .vb, .qb, .tch, .matn, .rq')) {
+          for (const el of document.querySelectorAll('.pg p, .pg table, .flow p, .flow table, .vb, .qb, .tch, .matn, .rq, .rcp, .rcn')) {
             const r = el.getBoundingClientRect();
             if (el.scrollWidth > el.clientWidth + 2 || r.right > W || r.left < -2)
               out.push((el.className || el.tagName) + ': ' + (el.textContent || '').trim().slice(0, 60));
@@ -80,13 +83,28 @@ def deck_pdf(html_file: Path, pdf_file: Path) -> dict:
                 .filter(c => !c.matches('.frame, footer, .foot, .brand'))
                 .forEach(c => { c.style.zoom = k; }))""", [full, k])
             full = pg.evaluate(check)
-        # Still too full at 72%: drop the word chips (the glossary has those words),
-        # then the lead line (the cards say the same). Never the ayat, hadith or verses.
-        for extra in (".chips", ".lead"):
+        # Still too full at 72%: move the last blocks of the slide to a new slide right
+        # after it (same heading). Nothing is ever cut.
+        for _ in range(4):
             if not full:
                 break
-            pg.evaluate("""([ids, sel]) => ids.forEach(i => document.querySelectorAll('section')[i]
-                .querySelectorAll(sel).forEach(e => e.remove()))""", [full, extra])
+            pg.evaluate("""ids => ids.slice().sort((a, b) => b - a).forEach(i => {
+                const s = document.querySelectorAll('section')[i];
+                const keep = el => el.matches('.head, .foot, aside');
+                const items = [...s.children].filter(c => !keep(c));
+                if (items.length < 2) return;
+                const c = s.cloneNode(false);
+                const head = s.querySelector('.head'); if (head) c.appendChild(head.cloneNode(true));
+                const foot = s.querySelector('.foot'), aside = s.querySelector('aside');
+                const lim = s.getBoundingClientRect().top + 1080 - 140;
+                const moved = [];
+                while (items.length > 1 && items[items.length - 1].getBoundingClientRect().bottom > lim) moved.unshift(items.pop());
+                if (!moved.length) moved.unshift(items.pop());
+                moved.forEach(m => c.appendChild(m));
+                if (foot) c.appendChild(foot.cloneNode(true));
+                if (aside) c.appendChild(aside.cloneNode(true));
+                s.after(c);
+            })""", full)
             full = pg.evaluate(check)
         html_fixed = pg.content()
         pg.pdf(path=str(pdf_file), width="1920px", height="1080px", print_background=True,
@@ -169,12 +187,18 @@ def visual_check(pdf_file: Path, sheet_file: Path, headings: list[str], verses: 
                 continue
             h = page.rect.height
             blocks = [b for b in page.get_text("blocks") if b[3] < h - 50 and b[1] > 55 and b[4].strip()]
+            boxes = [r["rect"].y1 for r in page.get_drawings() if r["rect"].y0 > 55 and r["rect"].y1 < h - 50]
+            bottom = max([b[3] for b in blocks] + boxes + [55])
+            if (bottom - 55) / (h - 105) < 0.25:  # three quarters of the page left blank
+                flags.append(f"page {i + 1}: the page is nearly empty")
             if not blocks:
                 continue
             last = max(blocks, key=lambda b: b[3])
             t = _norm(last[4])
             if last[3] > h * 0.72:
-                if any(x and (x in t or t in x) for x in hs) and len(t) < 90:
+                # the last block is a heading when it holds most of a heading's words (a short
+                # paragraph tail like «الدين.» is not a heading)
+                if any(x and (x in t or (t in x and len(t) >= 0.6 * len(x))) for x in hs) and len(t) < 90:
                     flags.append(f"page {i + 1}: a heading is alone at the bottom («{last[4].strip()[:40]}»)")
                 elif any(x and x in t for x in vs) and len(t) < 120:
                     flags.append(f"page {i + 1}: a verse box is alone at the bottom («{last[4].strip()[:40]}»)")

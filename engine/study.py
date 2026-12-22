@@ -25,6 +25,7 @@ from pathlib import Path
 
 import httpx
 
+import aitext
 import llm
 from config import DATA_DIR, TRANSCRIPT_CACHE
 
@@ -280,23 +281,32 @@ SYSTEM = """أنت مُفرِّغ ومحرِّر علمي متخصص في الد
 SCHEMA = """أعد كائن JSON بهذا الشكل تمامًا:
 {
  "title": "عنوان الدرس كما يُفهم من الكلام (قصير)",
- "summary": "ملخص الدرس في فقرة أو فقرتين (80-180 كلمة)",
- "key_points": ["أهم المسائل والنقاط، 5-12 نقطة، كل نقطة جملة كاملة"],
+ "summary": "ملخص الدرس بقدر ما يحتاج (فقرة على الأقل)",
+ "key_points": ["كل المسائل والنقاط المهمة (5 على الأقل)، كل نقطة جملة كاملة"],
  "mindmap": {"label": "موضوع الدرس", "children": [{"label": "محور", "children": [{"label": "فرع"}]}]},
  "sections": [{"title": "عنوان القسم", "from": 1}],
  "evidence": [{"type": "quran|hadith|athar|poem|scholar", "line_from": 12, "line_to": 13,
                "said": "النص كما قاله الشيخ", "surah": 2, "ayah_from": 255, "ayah_to": 255,
                "source": "المصدر إن ذكره الشيخ أو اسم العالم القائل", "point": "وجه الاستدلال في جملة"}],
  "terms": [{"term": "مصطلح", "meaning": "معناه كما شرحه الشيخ"}],
- "benefits": ["فوائد ولطائف ذكرها الشيخ، 3-10"],
+ "benefits": ["كل الفوائد واللطائف التي ذكرها الشيخ"],
  "rulings": [{"issue": "المسألة", "ruling": "الحكم أو القول الراجح كما قرره الشيخ", "evidence": "دليله باختصار"}],
- "questions": ["أسئلة مراجعة لطالب العلم، 4-8، أجوبتها في الدرس"]
+ "questions": ["أسئلة مراجعة لطالب العلم تغطي الدرس كله (4 على الأقل)، أجوبتها في الدرس"],
+ "recap": {"headline": "الدرس كله في سطر واحد",
+           "parts": [{"title": "عنوان واضح لجزء من الدرس", "points": ["نقطة مراجعة قصيرة وواضحة"]}],
+           "rulings": ["الحكم باختصار مع دليله في كلمات"],
+           "remember": ["ما يحفظه الطالب: تعريف أو قاعدة أو دليل"],
+           "stopped_at": "أين توقف الشيخ في آخر الدرس (آخر مسألة أو بيت أو حديث)",
+           "next_time": ["ما نراجعه مع الطلاب في أول الدرس القادم قبل أن نكمل"]},
+ "tashkil": [{"word": "الكلمة كما كتبت بلا تشكيل", "with": "الكلمة نفسها مشكولة"}]
 }
 ملاحظات:
-- sections: من 3 إلى 12 قسمًا يغطي الدرس كله بالترتيب؛ "from" رقم أول سطر في القسم؛ القسم الأول يبدأ من 1.
-- mindmap: عمقان أو ثلاثة، 3-7 محاور، عبارات قصيرة.
+- sections: أقسام تغطي الدرس كله بالترتيب (3 على الأقل، وعددها بحسب الدرس)؛ "from" رقم أول سطر في القسم؛ القسم الأول يبدأ من 1.
+- mindmap: عمقان أو ثلاثة، كل محاور الدرس، عبارات قصيرة.
 - evidence: كل آية وحديث وأثر وبيت شعر وقول عالم استشهد به الشيخ، بالترتيب. للآيات املأ surah و ayah_from و ayah_to.
-- rulings: إن لم يكن في الدرس أحكام فأعد قائمة فارغة."""
+- rulings: إن لم يكن في الدرس أحكام فأعد قائمة فارغة.
+- recap: خلاصة للمراجعة تغطي الدرس كله بالترتيب، بعناوين واضحة ونقاط قصيرة، تصلح لمراجعة الدرس مع الطلاب في الحصة التالية دون البدء من الصفر.
+- tashkil: الكلمات الصعبة القراءة فقط مما ورد في الدرس أو الملخص: أسماء الأعلام (مثل الربيع بنت معوذ ← الرُّبَيِّع بنت مُعَوِّذ)، والكلمات الغريبة، والكلمات التي يتغير معناها بتغير الحركات. لا تشكل الكلمات المعروفة. شكّل بيقين فقط، وإن شككت فاترك الكلمة. الحروف في with هي حروف word نفسها. والكلمة التي تحتمل أكثر من قراءة أو اسم (مثل أبي، سلمة، حزم، عقيل) لا تأتي وحدها أبدا: أعط العبارة كاملة كما وردت مع ما حولها (مثل «أبي بن كعب» ← «أُبَيّ بن كعب»، «بني سلمة» ← «بني سَلِمة»)."""
 
 
 SYSTEM_EN = """You are an expert study-notes editor. You work on the text of a talk, lesson, article or book
@@ -380,15 +390,21 @@ def prompt_for(lines: list[dict], title: str, lite: bool = False) -> tuple[str, 
     return (SYSTEM if ar else SYSTEM_EN), prompt, ar
 
 
+def clean_recap(r) -> dict:
+    """The revision recap, with empty parts and points left out."""
+    if not isinstance(r, dict):
+        return {}
+    strs = lambda xs: [str(x).strip() for x in xs or [] if str(x).strip()]  # noqa: E731
+    parts = [{"title": str(p.get("title") or "").strip(), "points": strs(p.get("points"))}
+             for p in r.get("parts") or [] if isinstance(p, dict)]
+    out = {"headline": str(r.get("headline") or "").strip(), "parts": [p for p in parts if p["points"]],
+           "rulings": strs(r.get("rulings")), "remember": strs(r.get("remember")),
+           "stopped_at": str(r.get("stopped_at") or "").strip(), "next_time": strs(r.get("next_time"))}
+    return out if (out["headline"] or out["parts"]) else {}
+
+
 def parse_ai(text: str, provider: str | None, ar: bool) -> dict:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        raise ValueError("the AI did not return JSON")
-    raw = m.group(0)
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        data = json.loads(re.sub(r",\s*([}\]])", r"\1", raw))  # trailing commas
+    data = aitext.parse_json_obj(text or "")
     data["_provider"] = provider
     data["_ui"] = "ar" if ar else "en"
     return data
@@ -549,7 +565,7 @@ def merge_polish(quick: dict, text: str) -> dict:
 
 def _ask(lines: list[dict], title: str) -> dict:
     system, prompt, ar = prompt_for(lines, title)
-    req = {"system": system, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.2}
+    req = {"system": system, "messages": [{"role": "user", "content": prompt}], "max_tokens": 32000, "temperature": 0.2}
     req["task"] = "notes_ar" if ar else "notes"  # the AI router picks the best AI + model for it
     res = llm.complete(req)
     return parse_ai(res["content"][0]["text"], res.get("provider"), ar)
@@ -622,6 +638,7 @@ def assemble(video_id: str, meta: dict, tr: dict, lines: list[dict], ai: dict, s
         "mindmap": ai.get("mindmap") or {}, "sections": secs, "evidence": ev,
         "terms": ai.get("terms") or [], "benefits": ai.get("benefits") or [],
         "rulings": ai.get("rulings") or [], "questions": ai.get("questions") or [],
+        "recap": clean_recap(ai.get("recap")), "tashkil": aitext.clean_tashkil(ai.get("tashkil")),
         "lines": lines,
     }
     if save:
@@ -704,8 +721,10 @@ def add_research(video_id: str, force: bool = False) -> dict | None:
     and other benefits in classical books (research.py) and save them with the notes.
     The research is extra: an error leaves the notes as they are."""
     doc = load(video_id)
-    if not doc or (doc.get("research") and not force):
-        return (doc or {}).get("research")
+    import research
+    old = (doc or {}).get("research")
+    if not doc or (old and not force and (old.get("version") or 1) >= research.VERSION):
+        return old
     try:
         import research
         res = research.run(doc)
@@ -718,6 +737,71 @@ def add_research(video_id: str, force: bool = False) -> dict | None:
     doc["research"] = res or {"shari": False, "items": {}}
     path(video_id).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     return doc["research"]
+
+
+RECAP_SYSTEM = """أنت مساعد لمعلم شرعي. تكتب خلاصة مراجعة لدرس من ملاحظاته ونصه، بالعربية الفصحى، دون أن تخترع شيئا ليس في الدرس.
+أعد JSON فقط."""
+
+RECAP_SCHEMA = """أعد كائن JSON بهذا الشكل:
+{"recap": {"headline": "الدرس كله في سطر واحد",
+           "parts": [{"title": "عنوان واضح لجزء من الدرس", "points": ["نقطة مراجعة قصيرة وواضحة"]}],
+           "rulings": ["الحكم باختصار مع دليله في كلمات"],
+           "remember": ["ما يحفظه الطالب: تعريف أو قاعدة أو دليل"],
+           "stopped_at": "أين توقف الشيخ في آخر الدرس",
+           "next_time": ["ما نراجعه مع الطلاب في أول الدرس القادم قبل أن نكمل"]},
+ "tashkil": [{"word": "الكلمة كما كتبت بلا تشكيل", "with": "الكلمة نفسها مشكولة"}]}
+- recap: تغطي الدرس كله بالترتيب، بعناوين واضحة ونقاط قصيرة، تصلح لمراجعة الدرس مع الطلاب في الحصة التالية دون البدء من الصفر.
+- tashkil: الكلمات الصعبة القراءة فقط: أسماء الأعلام (مثل الربيع بنت معوذ ← الرُّبَيِّع بنت مُعَوِّذ)، والكلمات الغريبة، والكلمات التي يتغير معناها بتغير الحركات. لا تشكل المعروف. شكّل بيقين فقط. الحروف في with هي حروف word نفسها. والكلمة التي تحتمل أكثر من قراءة أو اسم (مثل أبي، سلمة، حزم، عقيل) لا تأتي وحدها أبدا: أعط العبارة كاملة كما وردت مع ما حولها (مثل «أبي بن كعب» ← «أُبَيّ بن كعب»، «بني سلمة» ← «بني سَلِمة»)."""
+
+
+def add_recap(video_id: str, force: bool = False) -> dict | None:
+    """Notes made before the recap existed get one (and the hard-word tashkil) in one AI pass.
+    An error leaves the notes as they are."""
+    doc = load(video_id)
+    if not doc or (doc.get("recap") and not force):
+        return (doc or {}).get("recap")
+    if (doc.get("ui") or "ar") != "ar":
+        return None
+    notes = {k: doc.get(k) for k in ("title", "summary", "key_points", "rulings", "benefits", "terms", "questions")}
+    notes["sections"] = [s.get("title") for s in doc.get("sections") or []]
+    text = "\n".join(l.get("text", "") for l in doc.get("lines") or [])
+    prompt = (f"ملاحظات الدرس:\n{json.dumps(notes, ensure_ascii=False)}\n\nنص الدرس كاملا:\n{text}\n\n{RECAP_SCHEMA}")
+    try:
+        res = llm.complete({"system": RECAP_SYSTEM, "messages": [{"role": "user", "content": prompt}],
+                            "max_tokens": 16000, "temperature": 0.2, "task": "notes_ar"})
+        ai = aitext.parse_json_obj(res["content"][0]["text"] or "")
+    except (llm.ProviderError, ValueError) as e:
+        print(f"[recap] {video_id}: {e}"[:300], flush=True)
+        return None
+    doc = load(video_id)
+    if not doc:
+        return None
+    doc["recap"] = clean_recap(ai.get("recap"))
+    if not doc.get("tashkil"):
+        doc["tashkil"] = aitext.clean_tashkil(ai.get("tashkil"))
+    path(video_id).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return doc["recap"]
+
+
+_recap_busy: set = set()
+
+
+def recap_later(video_id: str) -> None:
+    """Make the recap in the background, one lesson at a time, once."""
+    if video_id in _recap_busy:
+        return
+    _recap_busy.add(video_id)
+
+    def run():
+        with _recap_lock:
+            try:
+                add_recap(video_id)
+            finally:
+                _recap_busy.discard(video_id)
+    threading.Thread(target=run, daemon=True, name="recap").start()
+
+
+_recap_lock = threading.Lock()
 
 
 queue = StudyQueue() if os.environ.get("PS_NO_QUEUE") != "1" else None

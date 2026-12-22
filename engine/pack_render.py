@@ -18,6 +18,7 @@ from __future__ import annotations
 import html
 import re
 
+import aitext
 import pack_fonts
 
 ORDINAL = {1: "الأول", 2: "الثاني", 3: "الثالث", 4: "الرابع", 5: "الخامس", 6: "السادس", 7: "السابع", 8: "الثامن",
@@ -111,7 +112,11 @@ def SEC(kick: str, title: str) -> str:
 
 def table(tb: dict, sec: dict, cls: str = "tb") -> str:
     head = "".join(f"<th>{esc(h)}</th>" for h in tb.get("head") or [])
-    rows = "".join("<tr>" + "".join(f"<td>{inline(str(c), sec)}</td>" for c in r) + "</tr>" for r in tb.get("rows") or [])
+    rs = [[inline(str(c), sec) for c in r] for r in tb.get("rows") or []]
+    # the first column stays on one line only when all its cells, as printed (an ayah mark
+    # becomes the whole ayah), are short; long cells wrap
+    nw = bool(rs) and all(len(re.sub(r"<[^>]+>", "", r[0] if r else "")) <= 24 for r in rs)
+    rows = "".join("<tr>" + "".join(f'<td{" class=\"nw\"" if nw and i == 0 else ""}>{c}</td>' for i, c in enumerate(r)) + "</tr>" for r in rs)
     return f'<table class="{cls}"><tr>{head}</tr>{rows}</table>'
 
 
@@ -163,9 +168,53 @@ def research_section(res: dict | None) -> str:
         parts.append(f"<h3>{R.CAT_AR[cat]}</h3>" + "".join(rows))
     if not parts:
         return ""
-    return (f'<section class="pg">{SEC("زيادات علمية", "من كتب أهل العلم")}'
+    return (f'<section class="flow">{SEC("زيادات علمية", "من كتب أهل العلم")}'
             f'<p class="rnote">هذه النصوص ليست من كلام الشارح، بل جمعناها من كتب أهل العلم في مسائل الدرس، '
             f'وكل نص منقول بلفظه من الكتاب المذكور. {esc(res.get("credit") or "")}</p>' + "".join(parts) + "</section>")
+
+
+def recap_of(p: dict) -> dict:
+    """The lesson recap, cleaned: empty parts and empty lines are dropped, nothing is cut."""
+    r = p.get("recap") if isinstance(p.get("recap"), dict) else {}
+
+    def lines(x):
+        return [str(t).strip() for t in (x or []) if isinstance(t, (str, int, float)) and str(t).strip()]
+    parts = []
+    for pt in r.get("parts") or []:
+        if isinstance(pt, dict) and (str(pt.get("title") or "").strip() or lines(pt.get("points"))):
+            parts.append({"title": str(pt.get("title") or "").strip(), "points": lines(pt.get("points"))})
+    out = {"headline": str(r.get("headline") or "").strip(), "parts": parts, "rulings": lines(r.get("rulings")),
+           "remember": lines(r.get("remember")), "stopped_at": str(r.get("stopped_at") or "").strip(),
+           "next_time": lines(r.get("next_time"))}
+    return out if (out["headline"] or parts or out["rulings"] or out["next_time"]) else {}
+
+
+def _with_tashkil(doc: str, p: dict) -> str:
+    """Hard words get their harakat in the body only (never in the head, style or script)."""
+    tk = aitext.clean_tashkil(p.get("tashkil"))
+    if not tk:
+        return doc
+    i, j = doc.find("<body>"), doc.rfind("</body>")
+    if i < 0 or j < 0:
+        return doc
+    return doc[:i + 6] + aitext.apply_tashkil(doc[i + 6:j], tk) + doc[j:]
+
+
+def _recap_page(rc: dict) -> str:
+    li = lambda xs: "".join(f"<li>{_saw(esc(x))}</li>" for x in xs)
+    parts = "".join(f'<div class="rcp"><h3>{esc(pt["title"])}</h3><ul>{li(pt["points"])}</ul></div>' for pt in rc["parts"])
+    rul = f'<div class="rcp rcr"><h3>الأحكام</h3><ul>{li(rc["rulings"])}</ul></div>' if rc["rulings"] else ""
+    mem = f'<div class="rcp rcm"><h3>للحفظ</h3><ul>{li(rc["remember"])}</ul></div>' if rc["remember"] else ""
+    head = f'<p class="rch">{_saw(esc(rc["headline"]))}</p>' if rc["headline"] else ""
+    return f'<section class="flow">{SEC("الخلاصة", "خلاصة الدرس للمراجعة")}{head}{parts}{rul}{mem}</section>'
+
+
+def _next_box(rc: dict) -> str:
+    if not (rc.get("stopped_at") or rc.get("next_time")):
+        return ""
+    st = f'<p><b>وقفنا عند:</b> {_saw(esc(rc["stopped_at"]))}</p>' if rc.get("stopped_at") else ""
+    nx = "".join(f"<li>{_saw(esc(x))}</li>" for x in rc.get("next_time") or [])
+    return f'<div class="rcn"><h3>للحصة القادمة</h3>{st}{("<ul>" + nx + "</ul>") if nx else ""}</div>'
 
 
 def guidebook(p: dict) -> str:
@@ -193,6 +242,9 @@ def guidebook(p: dict) -> str:
 {about}{('<h3>' + esc(intro.get("text_heading") or "المنظومة") + '</h3>') if text_about else ''}{text_about}{extra}
 {T(intro["teacher_note"]) if intro.get("teacher_note") else ''}
 </section>''')
+    rc = recap_of(p)
+    if rc:
+        B.append(_recap_page(rc))
     # matn
     parts = p.get("matn_parts") or [{"title": "", "from": min(verses) if verses else 1}]
     rows = []
@@ -217,22 +269,25 @@ def guidebook(p: dict) -> str:
         tn = T(sec["teacher_note"]) if sec.get("teacher_note") else ""
         # only the first part starts a new page; the next parts follow on, so a short
         # tail never leaves a page nearly empty
-        B.append(f'<section class="{"pg" if si == 0 else "flow"}">{SEC(sec.get("kicker") or "الشرح", sec.get("heading") or "")}{body}{tn}</section>')
+        # every part flows on from what is before it (intro, recap or matn), so no page
+        # is left mostly blank between them
+        B.append(f'<section class="flow">{SEC(sec.get("kicker") or "الشرح", sec.get("heading") or "")}{body}{tn}</section>')
     # research
     B.append(research_section(p.get("research")))
     # glossary + fawaid
     gl = "".join(f"<tr><td>{esc(g.get('word'))}</td><td>{_saw(esc(g.get('meaning')))}</td></tr>" for g in p.get("glossary") or [])
     fw = "".join(f"<li>{_saw(esc(strip_marks(x)))}</li>" for x in p.get("fawaid") or [])
-    B.append(f'''<section class="pg">{SEC('المراجعة', 'معاني الكلمات')}
+    B.append(f'''<section class="flow">{SEC('المراجعة', 'معاني الكلمات')}
 <table class="tb gl"><tr><th>الكلمة</th><th>معناها</th></tr>{gl}</table>
 <div class="brk"></div>{SEC('الخلاصة', 'فوائد الدرس')}
 <ol class="fw">{fw}</ol>
 </section>''')
     qa = p.get("questions") or []
-    B.append(f'''<section class="pg">{SEC('المراجعة', 'أسئلة المراجعة')}
+    B.append(f'''<section class="flow">{SEC('المراجعة', 'أسئلة المراجعة')}
 <ol class="qs">{''.join(f'<li>{_saw(esc(x.get("q")))}<span class="ln"></span></li>' for x in qa)}</ol>
 <div class="brk"></div>{SEC('للمعلم', 'أجوبة مختصرة')}
 <ol class="ans">{''.join(f'<li><b>{_saw(esc(x.get("q")))}</b> {_saw(esc(x.get("a")))}</li>' for x in qa)}</ol>
+{_next_box(rc) if rc else ''}
 <div class="end">{ORN}<p>{CLOSING}</p></div>
 </section>''')
     title_line = f"{title} · الدرس {word}"
@@ -240,9 +295,16 @@ def guidebook(p: dict) -> str:
 {pack_fonts.head()}<style>{css_for(title_line)}</style></head><body>{''.join(B)}</body></html>'''
     # keep a verse box with the paragraph after it, and a heading with what follows (as the reference does)
     doc = re.sub(r'(<div class="vb">.*?</div>)\s*(<p>.*?</p>)', r'<div class="keep">\1\2</div>', doc, flags=re.S)
+    # a heading is glued to what follows it. The pair moves to the next page as one block
+    # only when it is short; a long block is not moved (that left pages nearly empty) and
+    # the heading then holds on by break-after:avoid
+    def glue(m):
+        # a list or a table is never moved whole (its height is not known from its text)
+        short = not m.group(2).startswith(("<ol", "<table")) and len(re.sub(r"<[^>]+>", "", m.group(2))) <= 450
+        return f'<div class="keep{" hk" if short else ""}">{m.group(1)}{m.group(2)}</div>'
     doc = re.sub(r'(<div class="sec">.*?<div class="orn">.*?</div></div>)\s*(<p>.*?</p>|<div class="keep">.*?</div></div>|<table.*?</table>|<ol.*?</ol>)',
-                 r'<div class="keep">\1\2</div>', doc, flags=re.S)
-    return doc
+                 glue, doc, flags=re.S)
+    return _with_tashkil(doc, p)
 
 
 # ------------------------------------------------------------ slide deck
@@ -359,19 +421,27 @@ def deck(p: dict) -> str:
         out.append(f'<section lang="ar" dir="rtl"{c}>\n{body}\n{foot}\n<aside>{esc(notes)}</aside>\n</section>')
 
     D = ["", " d1", " d2", " d3", " d4"]
+
+    def chunks(xs, n):  # no item is ever dropped: more items = more slides
+        return [xs[i:i + n] for i in range(0, len(xs), n)] or [[]]
+
+    def more(head, part, total):
+        return head if total == 1 else f"{head} ({part + 1}/{total})"
     out.append(f'''<section lang="ar" dir="rtl" class="cover"><div class="frame"><p class="school">{SCHOOL}</p>
 <h1>{esc(title)}</h1><p class="sub">{esc(p.get("subtitle"))}</p><p class="pill">{esc(p.get("level") or "")}{" · " if p.get("level") else ""}الدرس {esc(word)}</p>
 </div><aside>{esc(p.get("cover_note") or "")}</aside></section>''')
     goals = p.get("goals") or []
-    if goals:
-        rows = "".join(f'<div class="li anim{D[min(i, 4)]}"><p class="num">{i + 1}</p><p>{_saw(esc(g))}</p></div>' for i, g in enumerate(goals[:5]))
-        sec(_head(f"الدرس {word}", "ماذا سنتعلم اليوم؟") + f'<div class="list">{rows}</div>', "نعرض الأهداف، ونقول للطلبة: في آخر الدرس سنسأل عن كل واحد منها.")
+    gch = chunks(goals, 5) if goals else []
+    for gi, part in enumerate(gch):
+        rows = "".join(f'<div class="li anim{D[min(i, 4)]}"><p class="num">{gi * 5 + i + 1}</p><p>{_saw(esc(g))}</p></div>' for i, g in enumerate(part))
+        sec(_head(f"الدرس {word}", more("ماذا سنتعلم اليوم؟", gi, len(gch))) + f'<div class="list">{rows}</div>', "نعرض الأهداف، ونقول للطلبة: في آخر الدرس سنسأل عن كل واحد منها.")
     intro = p.get("nazim_intro") or {}
     cards = intro.get("cards") or []
-    if cards:
-        sec(_head("التعريف", intro.get("heading") or "الناظم والمنظومة") + '<div class="cards c2">' +
+    cch = chunks(cards, 2) if cards else []
+    for ci, part in enumerate(cch):
+        sec(_head("التعريف", more(intro.get("heading") or "الناظم والمنظومة", ci, len(cch))) + '<div class="cards c2">' +
             "".join(_card(c.get("h", ""), _saw(esc(c.get("p", ""))), f'<p class="ex">{_saw(esc(c["ex"]))}</p>' if c.get("ex") else "", "anim" + D[min(i, 4)])
-                    for i, c in enumerate(cards[:2])) + "</div>", intro.get("slide_note") or "")
+                    for i, c in enumerate(part)) + "</div>", intro.get("slide_note") or "")
     verses = {int(v["n"]): v for v in p.get("matn") or [] if str(v.get("n", "")).isdigit()}
     used_poem = set()
     words_done = False
@@ -385,43 +455,76 @@ def deck(p: dict) -> str:
                     "نقرأ الأبيات قراءة واضحة، ثم يرددها الطلبة بيتا بيتا.", "dark")
         if not words_done and si == 0 and p.get("words_slide"):
             words_done = True
-            ws = p["words_slide"][:6]
-            sec(_head("المفردات", "معاني الكلمات") + '<div class="cards c3">' +
-                "".join(_card(w.get("word", ""), _saw(esc(w.get("meaning", ""))), "", "anim" + D[min(i // 2, 4)]) for i, w in enumerate(ws)) + "</div>",
-                "نسأل الطلبة عن كل كلمة قبل عرض معناها.")
+            wch = chunks(p["words_slide"], 6)
+            for wi, ws in enumerate(wch):
+                sec(_head("المفردات", more("معاني الكلمات", wi, len(wch))) + '<div class="cards c3">' +
+                    "".join(_card(w.get("word", ""), _saw(esc(w.get("meaning", ""))), "", "anim" + D[min(i // 2, 4)]) for i, w in enumerate(ws)) + "</div>",
+                    "نسأل الطلبة عن كل كلمة قبل عرض معناها.")
         sl = s.get("slide") or {}
         if not sl:
             continue
-        body = _head(sl.get("kicker") or s.get("kicker") or "", sl.get("title") or s.get("heading") or "")
-        k = 1
-        if sl.get("lead"):
-            body += f'<p class="lead anim">{inline(sl["lead"], s, deck=True)}</p>'
+        kick, ttl = sl.get("kicker") or s.get("kicker") or "", sl.get("title") or s.get("heading") or ""
+        note_ = sl.get("note") or s.get("teacher_note") or ""
         pts = sl.get("points") or []
-        if pts:
-            body += f'<div class="cards c{2 if len(pts) != 3 else 3}">' + "".join(
-                _card(x.get("h", ""), inline(x.get("p", ""), s, deck=True), "", "anim" + D[min(k + i, 4)]) for i, x in enumerate(pts[:4])) + "</div>"
-            k += 1
+        extra, k = "", 1
         ay = s.get("ayat") or []
         ai = sl.get("ayah")
         if isinstance(ai, int) and 1 <= ai <= len(ay) and ay[ai - 1].get("text"):
-            body += _ayah(ay[ai - 1]["text"], ayah_ref(ay[ai - 1]), "anim" + D[min(k, 4)])
-            k += 1
+            extra += _ayah(ay[ai - 1]["text"], ayah_ref(ay[ai - 1]), "anim" + D[1])
         hd = s.get("ahadith") or []
         hi = sl.get("hadith")
         if isinstance(hi, int) and 1 <= hi <= len(hd):
-            body += _had(hd[hi - 1].get("text", ""), hd[hi - 1].get("source", ""), "anim" + D[min(k, 4)])
-            k += 1
+            extra += _had(hd[hi - 1].get("text", ""), hd[hi - 1].get("source", ""), "anim" + D[2])
         if sl.get("chips"):
-            body += '<div class="chips anim' + D[min(k, 4)] + '">' + "".join(f'<p class="chip">{esc(c)}</p>' for c in sl["chips"][:8]) + "</div>"
-        sec(body, sl.get("note") or s.get("teacher_note") or "")
+            extra += '<div class="chips anim' + D[3] + '">' + "".join(f'<p class="chip">{esc(c)}</p>' for c in sl["chips"]) + "</div>"
+        pch = chunks(pts, 4)
+        # a slide with more than 2 points AND an ayah or hadith does not fit: the evidence
+        # gets its own slide right after, so nothing is cut
+        has_ev = ("class=\"ayah" in extra) or ("class=\"had" in extra)
+        split = has_ev and (len(pts) > 2 or len(pch) > 1)
+        total = len(pch) + (1 if split else 0)
+        for pi, part in enumerate(pch):
+            body = _head(kick, more(ttl, pi, total))
+            if pi == 0 and sl.get("lead"):
+                body += f'<p class="lead anim">{inline(sl["lead"], s, deck=True)}</p>'
+            if part:
+                body += f'<div class="cards c{2 if len(part) != 3 else 3}">' + "".join(
+                    _card(x.get("h", ""), inline(x.get("p", ""), s, deck=True), "", "anim" + D[min(k + i, 4)]) for i, x in enumerate(part)) + "</div>"
+            if not split and pi == len(pch) - 1:
+                body += extra
+            sec(body, note_)
+        if split:
+            sec(_head(kick, more(ttl, total - 1, total)) + extra, note_)
+    rc = recap_of(p)
+    if rc:
+        cards = [{"h": pt["title"], "p": "؛ ".join(pt["points"])} for pt in rc["parts"]]
+        if rc["rulings"]:
+            cards.append({"h": "الأحكام", "p": "؛ ".join(rc["rulings"])})
+        rch = chunks(cards, 4)
+        for ri, part in enumerate(rch):
+            body = _head("الخلاصة", more("خلاصة الدرس", ri, len(rch)))
+            if ri == 0 and rc["headline"]:
+                body += f'<p class="lead anim">{_saw(esc(rc["headline"]))}</p>'
+            if part:
+                body += f'<div class="cards c{2 if len(part) != 3 else 3}">' + "".join(
+                    _card(c["h"], _saw(esc(c["p"])), "", "anim" + D[min(i + 1, 4)]) for i, c in enumerate(part)) + "</div>"
+            sec(body, "نراجع الدرس كله بهذه العناوين قبل الفوائد والأسئلة.")
+        nx = ([f"وقفنا عند: {rc['stopped_at']}"] if rc["stopped_at"] else []) + rc["next_time"]
+        nch = chunks(nx, 5) if nx else []
+        for ni, part in enumerate(nch):
+            rows = "".join(f'<div class="li anim{D[min(i, 4)]}"><p class="num">{ni * 5 + i + 1}</p><p>{_saw(esc(x))}</p></div>' for i, x in enumerate(part))
+            sec(_head("للحصة القادمة", more("نبدأ بها الدرس القادم", ni, len(nch))) + f'<div class="list">{rows}</div>',
+                "نبدأ الحصة القادمة بهذه النقاط، فلا نبدأ من الصفر.")
     fw = p.get("fawaid") or []
-    if fw:
-        rows = "".join(f'<div class="li anim{D[min(i, 4)]}"><p class="num">{i + 1}</p><p>{_saw(esc(strip_marks(x)))}</p></div>' for i, x in enumerate(fw[:5]))
-        sec(_head("الخلاصة", "فوائد الدرس") + f'<div class="list">{rows}</div>', "نطلب من الطلبة كتابة هذه الفوائد في كراس الفوائد.")
+    fch = chunks(fw, 5) if fw else []
+    for fi, part in enumerate(fch):
+        rows = "".join(f'<div class="li anim{D[min(i, 4)]}"><p class="num">{fi * 5 + i + 1}</p><p>{_saw(esc(strip_marks(x)))}</p></div>' for i, x in enumerate(part))
+        sec(_head("الخلاصة", more("فوائد الدرس", fi, len(fch))) + f'<div class="list">{rows}</div>', "نطلب من الطلبة كتابة هذه الفوائد في كراس الفوائد.")
     qs = p.get("questions") or []
-    if qs:
-        cards = "".join(f'<div class="card anim{D[min(i // 2, 4)]}"><p class="num">{i + 1}</p><p>{_saw(esc(x.get("q")))}</p></div>' for i, x in enumerate(qs[:6]))
-        sec(_head("المراجعة", "أسئلة المراجعة") + f'<div class="cards c2">{cards}</div>', "نسأل الطلبة، ونثني على كل جواب صحيح.")
-    return (f'<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{esc(title)} · الدرس {esc(word)}</title>{pack_fonts.head()}<style>{DECK_CSS}</style></head>'
-            f'<body>{"".join(out)}{DECK_JS}</body></html>')
+    qch = chunks(qs, 6) if qs else []
+    for qi, part in enumerate(qch):
+        cards = "".join(f'<div class="card anim{D[min(i // 2, 4)]}"><p class="num">{qi * 6 + i + 1}</p><p>{_saw(esc(x.get("q")))}</p></div>' for i, x in enumerate(part))
+        sec(_head("المراجعة", more("أسئلة المراجعة", qi, len(qch))) + f'<div class="cards c2">{cards}</div>', "نسأل الطلبة، ونثني على كل جواب صحيح.")
+    return _with_tashkil(f'<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                         f'<title>{esc(title)} · الدرس {esc(word)}</title>{pack_fonts.head()}<style>{DECK_CSS}</style></head>'
+                         f'<body>{"".join(out)}{DECK_JS}</body></html>', p)

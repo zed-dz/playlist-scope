@@ -31,7 +31,7 @@ ul,ol{margin:0 0 3mm;padding-inline-start:7mm}li{margin-bottom:1.5mm}
 .s{color:#A8844A}
 .q{font-family:Amiri,serif;font-weight:700;font-size:13.5pt;color:#244437}
 .h{font-family:Amiri,serif;font-weight:700;font-size:13pt;color:#2E5446}
-.ref{font-family:Alexandria,sans-serif;font-size:8.5pt;color:#A8844A;white-space:nowrap}
+.ref{font-family:Alexandria,sans-serif;font-size:8.5pt;color:#A8844A}
 .qb{background:#FBF7EE;border:0.8pt solid #D8C293;border-radius:3mm;padding:3mm 6mm;margin:2mm 0 4mm;text-align:center;break-inside:avoid}
 .qb .qt{font-family:Amiri,serif;font-weight:700;font-size:15pt;line-height:2;color:#244437;margin:0}
 .hb .qt{color:#2E5446}
@@ -47,11 +47,13 @@ ul,ol{margin:0 0 3mm;padding-inline-start:7mm}li{margin-bottom:1.5mm}
 .tch p{margin:0;font-size:10.5pt;line-height:1.85}
 .key{display:flex;gap:6mm;justify-content:center;background:#F3F6F0;border:0.6pt solid #A7BBA8;border-radius:3mm;padding:2mm 4mm;margin:2mm 0 4mm;font-size:10pt}
 .key p{margin:0}
-.tb{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:10.5pt;break-inside:avoid}
+.tb{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:10.5pt}
+.tb tr{break-inside:avoid}
 .tb th{background:#2E5446;color:#FBF7EE;font-family:Alexandria,sans-serif;font-weight:600;padding:1.8mm 3mm;text-align:right}
 .tb td{border-bottom:0.6pt solid #A7BBA8;padding:1.8mm 3mm;vertical-align:top}
 .tb tr:nth-child(even) td{background:#F3F6F0}
-.tb td:first-child{font-weight:600;color:#2E5446;white-space:nowrap}
+.tb td:first-child{font-weight:600;color:#2E5446}
+.tb td.nw,.gl td:first-child{white-space:nowrap}
 .gl{break-inside:auto}
 .fw li,.ans li{margin-bottom:2mm}
 .qs li{margin-bottom:5mm}
@@ -61,7 +63,7 @@ ul,ol{margin:0 0 3mm;padding-inline-start:7mm}li{margin-bottom:1.5mm}
 
 .keep{break-inside:auto}
 .keep>p{orphans:3;widows:3}
-.brk{break-before:page}
+.brk{height:7mm}  /* a gap, not a forced new page: a one-row spill never leaves a page almost empty */
 .matn{padding:3mm 5mm}
 .matn .vb{margin:1.3mm 0;padding:1.4mm 4mm}
 .matn .vb .v{font-size:13pt;line-height:1.6}
@@ -74,3 +76,15 @@ ul,ol{margin:0 0 3mm;padding-inline-start:7mm}li{margin-bottom:1.5mm}
 .rq .rab{font-family:Alexandria,sans-serif;font-size:9.5pt;font-weight:600;color:#A8844A;margin:0 0 1mm}
 .rq .rt{font-family:Amiri,serif;font-weight:700;font-size:12.5pt;line-height:1.9;color:#2E5446;margin:0 0 1mm}
 .rq .ref{white-space:normal}
+
+/* lesson recap */
+.rch{font-family:Alexandria,sans-serif;font-size:13pt;font-weight:600;color:#2E5446;background:#F3F6F0;border-right:2.5pt solid #A8844A;border-radius:2mm;padding:3mm 4mm;margin:2mm 0 5mm}
+.rcp{border:0.6pt solid #A7BBA8;border-radius:3mm;padding:2.5mm 4mm 1mm;margin:0 0 4mm;break-inside:avoid}
+.rcp h3{font-family:Alexandria,sans-serif;font-size:11.5pt;color:#2E5446;margin:0 0 1.5mm}
+.rcp ul,.rcn ul{margin:0 0 2mm;padding-right:5mm}
+.rcp li,.rcn li{margin-bottom:1mm}
+.rcr{background:#FBF7EE;border-color:#D8C293}
+.rcm{background:#F3F6F0}
+.rcn{border:1pt solid #A8844A;border-radius:3mm;background:#FBF7EE;padding:3mm 4mm 1mm;margin:6mm 0 4mm;break-inside:avoid}
+.rcn h3{font-family:Alexandria,sans-serif;font-size:12pt;color:#A8844A;margin:0 0 2mm}
+.hk{break-inside:avoid}  /* a heading never ends a page alone */

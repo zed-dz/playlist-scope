@@ -38,7 +38,7 @@ CACHE = DATA_DIR / "research" / "_cache"
 CACHE.mkdir(parents=True, exist_ok=True)
 CACHE_DAYS = 60
 PAUSE = 0.35          # seconds between calls (light use)
-VERSION = 1
+VERSION = 2  # 2: no caps on masail, topics or items per kind
 
 # book id (Shamela) -> group. Several editions of one book may be listed.
 IJMA = {12445: "ijma", 151100: "ijma", 12446: "ijma", 13624: "ijma", 21113: "ijma"}
@@ -236,9 +236,9 @@ PLAN_SCHEMA = """أعد كائن JSON بهذا الشكل:
  "topics": ["موضوع عام في كلمتين يصلح للبحث عن فوائد وآثار"]
 }
 - shari: هل الدرس في علم شرعي (فقه، عقيدة، تفسير، حديث، آداب شرعية)؟ إن لم يكن فأعد false والقوائم فارغة.
-- masail: من 0 إلى 6 مسائل محددة تكلم فيها الشيخ (حكم أو اعتقاد)، لا عناوين عامة.
+- masail: كل المسائل المحددة التي تكلم فيها الشيخ (حكم أو اعتقاد)، لا عناوين عامة.
 - search: كلمات بحث بالعربية بلا تشكيل، من كلمتين إلى أربع، كما تكتب في كتب الفقهاء (مثال: "الصلاة على النبي التشهد").
-- topics: من 0 إلى 3."""
+- topics: كل الموضوعات العامة في الدرس."""
 
 PICK_SYSTEM = """أنت باحث شرعي دقيق. أمامك صفحات من كتب أهل العلم، ولكل صفحة رمز مثل P3.
 مهمتك أن تختار من هذه الصفحات فقط جملًا تفيد طالب العلم في مسائل الدرس، وأن تنقلها حرفيًا.
@@ -326,7 +326,7 @@ def collect(doc: dict, plan: dict, note=lambda s: None) -> list[dict]:
                       "dalail_url": p.get("dalailUrl") or "", "text": p.get("text") or "",
                       "clip": _clip(p.get("text") or "", around)}
 
-    for m in (plan.get("masail") or [])[:6]:
+    for m in plan.get("masail") or []:
         issue = str(m.get("issue") or "")
         aq = m.get("kind") == "aqida"
         groups = ([IJMA, AQIDA] if aq else
@@ -364,7 +364,7 @@ def collect(doc: dict, plan: dict, note=lambda s: None) -> list[dict]:
         r = tool("study_ayah", {"surah": su, "ayah": ay, "context": 0, "limit": 12}) or {}
         n = 0
         for loc in r.get("loci") or []:
-            if _ok_book(loc) and int(loc["bookId"]) in TAFSIR and n < 2:
+            if _ok_book(loc) and int(loc["bookId"]) in TAFSIR:
                 add(loc, "tafsir", f"{su}:{ay}", text[:60])
                 n += 1
         imla = norm(((r.get("ayah") or {}).get("textImlaei")) or text).split()
@@ -375,7 +375,7 @@ def collect(doc: dict, plan: dict, note=lambda s: None) -> list[dict]:
         got = set()
         for q in tries:
             for h in search(q, NAHW, limit=6, mode="phrase"):
-                if int(h["bookId"]) not in got and len(got) < 2:
+                if int(h["bookId"]) not in got:
                     got.add(int(h["bookId"]))
                     add(h, "nahw", f"{su}:{ay}", q)
 
@@ -386,7 +386,7 @@ def collect(doc: dict, plan: dict, note=lambda s: None) -> list[dict]:
             for h in search(" ".join(words), {1711: 1, 1673: 1, 4268: 1, 10443: 1, 949: 1}, limit=4)[:2]:
                 add(h, "fawaid", said[:60], " ".join(words))
 
-    for t in (plan.get("topics") or [])[:3]:
+    for t in plan.get("topics") or []:
         note(f"فوائد وآثار: {t}")
         for h in search(str(t), FAWAID, limit=6)[:2]:
             add(h, "fawaid", str(t), str(t))
@@ -430,7 +430,7 @@ def pick_consensus(plan: dict, pages: list[dict]) -> dict:
         return {"ijma": [], "jumhur": []}
     issues = "\n".join(f"- {m.get('issue')}" for m in plan.get("masail") or [])
     body = "\n".join(f"C{i}: [{pages[c['p'] - 1]['book']}] {c['text']}" for i, c in enumerate(cands, 1))
-    got = _ask_json(CAND_SYSTEM, f"مسائل الدرس:\n{issues}\n\nالجمل:\n{body}", 1500)
+    got = _ask_json(CAND_SYSTEM, f"مسائل الدرس:\n{issues}\n\nالجمل:\n{body}", 8000)
     out = {"ijma": [], "jumhur": []}
     for cat in out:
         for it in got.get(cat) or []:
@@ -449,7 +449,7 @@ def pick(doc: dict, plan: dict, pages: list[dict]) -> dict:
     ayat = "\n".join(f"- {su}:{ay}" for su, ay, _ in _ayat(doc))
     prompt = (f"الدرس: {doc.get('title') or ''}\nمسائل الدرس:\n{issues or '-'}\nآيات الدرس:\n{ayat or '-'}\n\n"
               f"الصفحات:\n\n" + "\n\n".join(blocks) + "\n\n" + PICK_SCHEMA)
-    return _ask_json(PICK_SYSTEM, prompt, 5000)
+    return _ask_json(PICK_SYSTEM, prompt, 16000)
 
 
 def _about_ayah(n: str, words: set) -> bool:
@@ -530,7 +530,7 @@ def dedupe(items: dict) -> dict:
                 continue
             seen.append(n)
             keep.append(it)
-        out[cat] = keep[:4]
+        out[cat] = keep
     return out
 
 
@@ -540,7 +540,7 @@ def run(doc: dict, note=lambda s: None) -> dict | None:
     if (doc.get("ui") or "ar") != "ar":
         return None
     note("تحديد المسائل")
-    plan = _ask_json(PLAN_SYSTEM, lesson_brief(doc) + "\n\n" + PLAN_SCHEMA, 1500)
+    plan = _ask_json(PLAN_SYSTEM, lesson_brief(doc) + "\n\n" + PLAN_SCHEMA, 6000)
     if not plan.get("shari"):
         return {"version": VERSION, "made": time.time(), "shari": False, "items": {c: [] for c in CATS}}
     pages = collect(doc, plan, note)

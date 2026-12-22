@@ -7,6 +7,7 @@ Keys come from config.load_secrets(); they never reach the browser.
 from __future__ import annotations
 
 import json
+import re
 import os
 import time
 
@@ -545,7 +546,15 @@ def complete(req: dict, user_key: str | None = None) -> dict:
             continue
         t0 = time.time()
         try:
-            text = fn(req)
+            try:
+                text = fn(req)
+            except ProviderError as e:
+                # a smaller model refuses a big output size: try it once at 8192
+                big = int(req.get("max_tokens") or 0) > 8192
+                if not (big and e.status == 400 and re.search(r"max.?tokens|max_completion|output.*token|too large",
+                                                               (e.message or "").lower())):
+                    raise
+                text = fn({**req, "max_tokens": 8192})
             if not (text or "").strip():
                 raise ProviderError(label, "server_error", 200, "empty answer")
             ms = int((time.time() - t0) * 1000)
@@ -565,3 +574,7 @@ def complete(req: dict, user_key: str | None = None) -> dict:
     err = last or ProviderError("none", "no_api_key", 0, "No AI provider answered.")
     err.tried = tried  # type: ignore[attr-defined]
     raise err
+
+
+# shared helpers for AI replies live in aitext.py (pure Python: the phone runs it too)
+from aitext import parse_json_obj, clean_tashkil, apply_tashkil  # noqa: E402,F401
