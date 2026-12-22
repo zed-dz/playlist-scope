@@ -43,22 +43,27 @@ export async function ear(buf, { name, mime, lang, seconds }) {
   const auth = { Authorization: `Bearer ${env('HF_TOKEN')}` };
   try {
     host ||= await wake(auth, Date.now() + 100e3);
-    const fd = new FormData();
-    fd.set('files', new Blob([buf], { type: mime }), name);
-    const up = await fetch(`${host}/gradio_api/upload`, { method: 'POST', headers: auth, body: fd, signal: AbortSignal.timeout(60000) });
-    if (!up.ok) throw new Error(`upload ${up.status}`);
-    const [path] = await up.json();
     const known = lang === 'ar' || lang === 'en' || lang === 'fr' ? lang : '';
-    const call = await fetch(`${host}/gradio_api/call/transcribe`, {
-      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30000),
-      body: JSON.stringify({ data: [{ path, meta: { _type: 'gradio.FileData' } }, known, PROMPT[known] || '', Number(seconds) || 600, env('FAHM_EAR_KEY')] }),
-    });
-    if (!call.ok) throw new Error(`call ${call.status}`);
-    const { event_id: id } = await call.json();
-    const res = await fetch(`${host}/gradio_api/call/transcribe/${id}`, { headers: auth, signal: AbortSignal.timeout(150000) });
-    const text = await res.text();
-    const m = /event: (complete|error)\r?\ndata: (.*)/.exec(text);
-    if (!m) throw new Error('no answer');
+    let m;
+    for (let t = 0; t < 2; t++) {   // `null` = no free machine at Hugging Face for 60 s: try once more
+      // (the Space deletes the sound after each try, so it is sent again)
+      const fd = new FormData();
+      fd.set('files', new Blob([buf], { type: mime }), name);
+      const up = await fetch(`${host}/gradio_api/upload`, { method: 'POST', headers: auth, body: fd, signal: AbortSignal.timeout(60000) });
+      if (!up.ok) throw new Error(`upload ${up.status}`);
+      const [path] = await up.json();
+      const call = await fetch(`${host}/gradio_api/call/transcribe`, {
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30000),
+        body: JSON.stringify({ data: [{ path, meta: { _type: 'gradio.FileData' } }, known, PROMPT[known] || '', Number(seconds) || 600, env('FAHM_EAR_KEY')] }),
+      });
+      if (!call.ok) throw new Error(`call ${call.status}`);
+      const { event_id: id } = await call.json();
+      const res = await fetch(`${host}/gradio_api/call/transcribe/${id}`, { headers: auth, signal: AbortSignal.timeout(150000) });
+      const text = await res.text();
+      m = /event: (complete|error)\r?\ndata: (.*)/.exec(text);
+      if (!m) throw new Error('no answer');
+      if (m[1] !== 'error' || !/^(null)?$/.test(m[2].trim())) break;
+    }
     if (m[1] === 'error') {
       if (/quota/i.test(m[2])) offUntil = Date.now() + quotaWait(m[2]);
       throw new Error(m[2].slice(0, 160));

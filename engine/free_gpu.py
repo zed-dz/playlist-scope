@@ -23,6 +23,10 @@ WAKE = 240             # a sleeping Space needs a minute or two
 _state = {"off_until": 0.0, "why": ""}
 
 
+class _Crowded(Exception):
+    """No free machine at Hugging Face for 60 s (it answers `error: null`). A second try mostly works."""
+
+
 class NoGpu(RuntimeError):
     """The free GPU cannot do this piece now (used up, asleep too long, not set up)."""
 
@@ -120,6 +124,16 @@ def _wake(c: httpx.Client, space: str, note) -> str:
 
 
 def _call(c: httpx.Client, host: str, part: dict, lang: str, prompt: str, key: str, stop) -> dict:
+    try:
+        return _call_once(c, host, part, lang, prompt, key, stop)
+    except _Crowded:
+        try:
+            return _call_once(c, host, part, lang, prompt, key, stop)
+        except _Crowded:
+            raise NoGpu("no free GPU now (all are taken, or today's minutes are used up)") from None
+
+
+def _call_once(c: httpx.Client, host: str, part: dict, lang: str, prompt: str, key: str, stop) -> dict:
     with open(part["file"], "rb") as f:
         r = c.post(f"{host}/gradio_api/upload", files={"files": (Path(part["file"]).name, f, "audio/flac")}, timeout=600)
     r.raise_for_status()
@@ -140,6 +154,8 @@ def _call(c: httpx.Client, host: str, part: dict, lang: str, prompt: str, key: s
                 if re.search(r"quota", msg, re.I):
                     _rest("today's free GPU minutes are used up", quota_wait(msg))
                     raise NoGpu("today's free GPU minutes are used up")
+                if msg in ("null", "") or "No GPU" in msg:
+                    raise _Crowded()
                 raise NoGpu(f"the free GPU stopped: {msg[:160]}")
     raise NoGpu("the free GPU closed the connection")
 
