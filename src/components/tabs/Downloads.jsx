@@ -281,6 +281,8 @@ function BookmarkletLink() {
 
 export function EngineOffline() {
   const engine = useEngine();
+  // On a phone the PC steps do not help first: show the ways to work without it on top.
+  const onPhone = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   return (
@@ -290,8 +292,9 @@ export function EngineOffline() {
         <p className="text-sm" style={{ color: 'var(--text-1)' }}>Downloads, transcription and Studio need the engine. It can run on your PC or on a server.</p>
         {engine.authFailed && <p className="text-sm mt-2" style={{ color: 'var(--danger)' }}>The server refused the access token. Check it and connect again.</p>}
       </div>
+      {onPhone && <CloudPicker />}
       <div>
-        <div className="text-xs uppercase tracking-wider mb-1" style={{ color: 'var(--text-3)' }}>On this PC</div>
+        <div className="text-xs uppercase tracking-wider mb-1" style={{ color: 'var(--text-3)' }}>{onPhone ? 'On your PC' : 'On this PC'}</div>
         <ol className="text-sm space-y-1 list-decimal ml-5" style={{ color: 'var(--text-1)' }}>
           <li>Double-click <code>Playlist Scope.cmd</code> (or the desktop shortcut).</li>
           {ENGINE_BASE === ''
@@ -305,7 +308,7 @@ export function EngineOffline() {
           </div>
         )}
       </div>
-      <CloudPicker />
+      {!onPhone && <CloudPicker />}
       <form className="space-y-2" onSubmit={e => { e.preventDefault(); if (url) connectRemoteEngine(url, token); }}>
         <div className="text-xs uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>On a server</div>
         <input className="input-base font-mono" placeholder="https://your-engine.example.com" value={url} onChange={e => setUrl(e.target.value)} inputMode="url" />

@@ -7,6 +7,7 @@ import { timingSafeEqual } from 'node:crypto';
 
 const PROMPT = { ar: 'مرحبًا بكم. هذا نص عربي مكتوب بعلامات ترقيم صحيحة، ونقاط، وفواصل.' };
 let offUntil = 0;
+let lastErr = '';
 let host = '';
 
 const env = (k) => globalThis.process?.env?.[k] || '';
@@ -16,6 +17,8 @@ export function isOwner(req) {
   return !!want && got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
 }
 export const earReady = () => !!(env('HF_TOKEN') && env('FAHM_HF_SPACE') && env('FAHM_EAR_KEY')) && Date.now() >= offUntil;
+
+export const earWhy = () => (Date.now() < offUntil ? `Free GPU: resting ${Math.ceil((offUntil - Date.now()) / 1000)} s after: ${lastErr}` : 'Free GPU: not set up');
 
 // "Try again in 5:12:33" -> ms
 export function quotaWait(msg) {
@@ -73,6 +76,7 @@ export async function ear(buf, { name, mime, lang, seconds }) {
     return { ok: true, data: { segments, text: segments.map(s => s.text).join(' '), duration: j.duration || 0, lang: j.lang || 'auto', model: 'free-gpu whisper turbo' } };
   } catch (e) {
     host = '';
+    lastErr = e?.message || String(e);
     if (offUntil < Date.now()) offUntil = Date.now() + 60e3;  // do not make every piece wait again
     return { ok: false, status: 502, error: `Free GPU: ${e?.message || e}` };
   }
