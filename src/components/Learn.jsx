@@ -6,16 +6,16 @@ import { useEngine } from '../lib/engine.js';
 import { onNotes } from '../lib/phoneJobs.js';
 import { download } from '../lib/transcript.js';
 import * as L from '../lib/learn.js';
-import { lessonNames, arNum, isAr } from '../lib/names.js';
-import { useViewer, canOpenHere } from './Viewer.jsx';
+import { lessonNames, arNum, isAr, fileName } from '../lib/names.js';
+import { useViewer, canOpenHere, here, lessonRow } from './Viewer.jsx';
 
 // Learn: what a student does once the notes are made. The same card on the PC, on the phone with the
 // PC, and on the phone alone. Review · Test · Ask · Listen · Linked lessons · Saved lines · Exports.
 // part "today": your lesson, your cards. part "tools": listen, linked lessons, exports.
 export default function Learn({ toast, part = 'today', onGoTab, sig = '' }) {
   const engine = useEngine();
-  const [docs, setDocs] = useState(null);
-  const [prog, setProg] = useState(null);
+  const [docs, setDocs] = useState(L.peekDocs);
+  const [prog, setProg] = useState(L.peekProgress);
   const [from, setFrom] = useState('');          // '' = every lesson, else a series name
   const [view, setView] = useState('');          // review | test | ask
   const [show, viewer] = useViewer(() => L.syncProgress().then(setProg));
@@ -36,7 +36,8 @@ export default function Learn({ toast, part = 'today', onGoTab, sig = '' }) {
   const plan = useMemo(() => (prog ? L.plan(cards, prog) : null), [cards, prog]);
   const open = useCallback((id, line, place) => {
     const d = (docs || []).find(x => x.id === id);
-    if (d?.onPhone || (!engine.online && canOpenHere(id))) { setView(''); show({ id, title: d?.title || '', line, place }); return; }
+    if (d?.onPhone || (!engine.online && canOpenHere(id))) { show(lessonRow(d || { id, title: '' }, { line, place })); return; }
+    if (engine.online && here()) { show(lessonRow(d || { id, title: '' }, { src: place ? `${L.openUrl(id)}#go` : L.openUrl(id, line) })); return; }
     if (engine.online) { window.open(place ? `${L.openUrl(id)}#go` : L.openUrl(id, line), '_blank', 'noopener'); return; }
     toast?.push('This lesson is on your PC. It opens when the PC is on.', { type: 'info' });
   }, [docs, engine.online, toast, show]);
@@ -74,10 +75,10 @@ export default function Learn({ toast, part = 'today', onGoTab, sig = '' }) {
     </div>
     <Saved marks={prog.marks} open={open} onRemove={async (k, m) => setProg(await L.saveProgress({ marks: { [k]: { ...m, at: Date.now(), off: true } } }))} />
     <Reminder toast={toast} />
-    {viewer}
     {view === 'review' && <Review queue={plan.queue} prog={prog} setProg={setProg} open={open} onClose={() => setView('')} />}
     {view === 'test' && <Test docs={mine} all={docs} prog={prog} setProg={setProg} open={open} onClose={() => setView('')} />}
     {view === 'ask' && <Ask ids={from ? new Set(mine.map(d => d.id)) : null} from={from} open={open} onClose={() => setView('')} />}
+    {viewer}
   </section>;
 }
 
@@ -333,16 +334,20 @@ function Linked({ docs, open }) {
 
 // ------------------------------------------------------------ exports
 function Exports({ docs, cards, toast }) {
+  // the file says which lessons are in it, and the day
+  const all = [...new Set(docs.map(d => d.series))], ar = docs.some(d => isAr(d.title));
+  const row = { title: all.length === 1 && all[0] ? all[0] : ar ? `كل الدروس (${docs.length})` : `All lessons (${docs.length})` };
+  const zipName = fileName(row, 'obsidian', '').concat(` ${L.today()}.zip`), ankiName = fileName(row, 'anki', '').concat(` ${L.today()}.txt`);
   const saveZip = async () => {
     const files = L.obsidianFiles(docs), blob = L.zip(files);
-    if (native.ok && window.PSNative?.saveBase64) window.PSNative.saveBase64('fahm-obsidian.zip', 'application/zip', await blobToB64(blob));
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'fahm-obsidian.zip'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
-    toast?.push(`${docs.length} lessons saved in fahm-obsidian.zip. Look in Downloads.`, { type: 'success' });
+    if (native.ok && window.PSNative?.saveBase64) window.PSNative.saveBase64(zipName, 'application/zip', await blobToB64(blob));
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = zipName; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+    toast?.push(`${docs.length} lessons saved. Look in Downloads.`, { type: 'success' });
   };
   return <details className="stx-find">
     <summary><Icon name="download" size={15} /> <b>Take your notes out</b><small>Anki cards or an Obsidian vault</small></summary>
     <div className="lrn-row">
-      <button className="btn-ghost" type="button" disabled={!cards.length} onClick={() => { download('fahm-anki.txt', L.ankiText(cards)); toast?.push(`${cards.length} cards saved in fahm-anki.txt. In Anki: File, Import.`, { type: 'success' }); }}><Icon name="cards" size={14} /> Anki · {cards.length} cards</button>
+      <button className="btn-ghost" type="button" disabled={!cards.length} onClick={() => { download(ankiName, L.ankiText(cards)); toast?.push(`${cards.length} cards saved in Downloads. In Anki: File, Import.`, { type: 'success' }); }}><Icon name="cards" size={14} /> Anki · {cards.length} cards</button>
       <button className="btn-ghost" type="button" onClick={saveZip}><Icon name="folder" size={14} /> Obsidian · {docs.length} lessons</button>
     </div>
   </details>;

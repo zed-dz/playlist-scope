@@ -337,6 +337,7 @@ def _render_raw(doc: dict, token: str = "", media_url: str = "", doubts: dict | 
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1C2421">
 <title>{E(title)}</title>
+<meta name="fahm-file" content="{E(aitext.file_name({**doc, "topic": doc.get("ai_title")}, "notes"))}">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;600;700&family=Reem+Kufi:wght@500;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>{CSS}</style></head><body>
@@ -408,6 +409,8 @@ fetch('/api/learn/mark'+(tok?'?token='+encodeURIComponent(tok):''),{{method:'POS
 # On the PC's page the place goes to the engine; inside the app the page tells the app (fahmPlace).
 PARTS_JS = r"""
 var au=document.getElementById('au');
+(function(){var m=document.querySelector('meta[name="fahm-file"]'),was='';if(!m)return;   // "Save as PDF" takes its name from the title
+addEventListener('beforeprint',function(){was=document.title;document.title=m.content;});addEventListener('afterprint',function(){if(was)document.title=was;was='';});})();
 (function(){var H=document.documentElement,D=document,PLACE=__PLACE__,parts=[].slice.call(D.querySelectorAll('.part')),tabs=[].slice.call(D.querySelectorAll('.tabs a')),
 babs=[].slice.call(D.querySelectorAll('.bab')),cur=null,started=false,timer=0,last='',all=D.getElementById('allb'),nav=D.querySelector('.tabs');
 var p=location.pathname,k='/api/study/',vid=p.indexOf(k)===0&&p.slice(-5)==='.html'&&location.protocol!=='file:'?decodeURIComponent(p.slice(k.length,-5)):'',
@@ -431,7 +434,7 @@ function line(){if(cur!=='matn')return 0;var s=D.querySelectorAll('.bab:not(.shu
 for(var i=0;i<s.length;i++)if(s[i].getBoundingClientRect().bottom>nav.offsetHeight+60)return +s[i].id.slice(1);return s.length?+s[s.length-1].id.slice(1):0;}
 function at(){var n=D.querySelectorAll('.matn span[id^="l"]').length,l=line(),o={part:cur};if(l){o.line=l;o.pct=n?l/n:0;}if(au&&au.currentTime>1)o.sec=Math.floor(au.currentTime);return o;}
 function save(){if(!started)return;var o=at(),s=JSON.stringify(o);if(s===last)return;last=s;
-if(inApp){parent.postMessage({fahmPlace:o},'*');return;}if(!vid)return;o.id=vid;o.title=D.title;
+if(vid){o.id=vid;o.title=D.title;}if(inApp){parent.postMessage({fahmPlace:o},'*');return;}if(!vid)return;
 fetch('/api/learn/place'+(tok?'?token='+encodeURIComponent(tok):''),{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','x-ps-client':'1'},body:JSON.stringify(o)}).catch(function(){last='';});}
 function soon(){started=true;clearTimeout(timer);timer=setTimeout(save,1200);}
 babs.forEach(function(b){shut(b,babs.length>1);var t=b.querySelector('.bt');if(t)t.onclick=function(){shut(b,!b.classList.contains('shut'));sync();soon();};});sync();
@@ -631,7 +634,7 @@ def render_series(title: str, channel: str, rows: list[dict], token: str = "") -
         else:
             items.append(f'<li><div class="row off">{num}<span class="t">{E(r["title"])}<small>{E(r.get("state_label") or "لم يُفرَّغ بعد")}</small></span></div></li>')
     return f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{E(title)}</title><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;700&family=Reem+Kufi:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<title>{E(title)}</title><meta name="fahm-file" content="{E(aitext.file_name({"title": title}, "series"))}"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;700&family=Reem+Kufi:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>{CSS}
 .list{{list-style:none;margin:0;padding:0;display:grid;gap:8px}}
 .row{{display:flex;gap:12px;align-items:flex-start;text-decoration:none;color:var(--ink);background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:12px 14px}}

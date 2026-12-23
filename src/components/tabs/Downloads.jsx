@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 import AiRouter from '../AiRouter.jsx';
 import CloudPicker from '../CloudPicker.jsx';
@@ -45,6 +45,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   const [showSettings, setShowSettings] = useState(false);
   const [filter, setFilter] = useState('all');
   const [showDone, setShowDone] = useState(false);
+  const again = useRef(() => {});
 
   useEffect(() => { if (initialUrl) setInput(initialUrl); }, [initialUrl]);
 
@@ -58,11 +59,14 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
         setJobs(d.jobs);
         setSettings(s => s || d.settings);
         setWhisper(w.jobs.filter(j => ['queued', 'running'].includes(j.status) || Date.now() / 1000 - j.created < 600));
-      } catch {}
+        return d.jobs.some(j => ['starting', 'queued', 'downloading', 'processing'].includes(j.status)) || w.jobs.some(j => ['queued', 'running'].includes(j.status));
+      } catch { return true; }
     };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => { alive = false; clearInterval(id); };
+    let id;                                        // each second while something runs, else every 5
+    const loop = async () => { const busy = await tick(); if (alive) id = setTimeout(loop, busy ? 1000 : 5000); };
+    again.current = () => { clearTimeout(id); loop(); };
+    loop();
+    return () => { alive = false; clearTimeout(id); };
   }, [engine.online]);
 
   const urls = useMemo(() => input.split(/[\s,]+/).map(s => s.trim()).filter(s => /^https?:\/\//i.test(s)), [input]);
@@ -72,7 +76,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
     try {
       await downloadsApi.add({ urls, kind, quality, subs, transcribe: !!settings?.auto_transcribe_downloads });
       toast.push(`${urls.length} link${urls.length > 1 ? 's' : ''} added`, { type: 'success' });
-      setInput('');
+      setInput(''); again.current();
     } catch (e) { toast.push('Could not add: ' + e.message, { type: 'error' }); }
   };
 
@@ -84,7 +88,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   };
 
   const act = async (id, action) => {
-    try { await downloadsApi.action(id, action); } catch (e) { toast.push(e.message, { type: 'error' }); }
+    try { await downloadsApi.action(id, action); again.current(); } catch (e) { toast.push(e.message, { type: 'error' }); }
   };
 
   const updateSetting = async (patch) => {

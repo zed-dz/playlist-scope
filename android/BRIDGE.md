@@ -14,7 +14,7 @@ Kotlin calls it with `web.evaluateJavascript("window.PSNativeEvent&&window.PSNat
 on the UI thread. `job` is the id the web app passed in.
 
 ## Version
-- `PSNative.bridgeVersion(): Int` -> 6 for this contract (2 = models and jobs, 4 = `grab`, 5 = `speak`, 6 = `kvGet`/`kvSet`).
+- `PSNative.bridgeVersion(): Int` -> 8 for this contract (2 = models and jobs, 4 = `grab`, 5 = `speak`, 6 = `kvGet`/`kvSet`).
 - `PSNative.kvGet(key): String`, `PSNative.kvSet(key, value): Boolean`: app files shared by the PC's page and
   the bundled app (two origins, two browser storages). Keys: `ps:learn:pc`, `ps:learn:progress`.
 
@@ -101,4 +101,11 @@ shell (`--ez shell false` goes back to normal). If an APK was built without `dis
 - `PSNative.setReminder(at, title, text)` -> one notification a day at `HH:MM` (`""` = off). It stays quiet when
   `learn-progress.json` shows cards done that day. False = Android does not allow notifications. `getReminder()` -> `HH:MM` or `""`.
   Code: `Remind.kt`. A tap runs `window.psToday()`.
+
+## Storage (bridge 8)
+- `PSNative.storage()` -> JSON in bytes `{models, notes, media, inUse, unused, recordings, yours, page}`. `unused` = sound from links no note names,
+  `recordings` = `rec-*` and shared files no note names (maybe the only copy: they never go by themselves), `yours` = their names.
+- `PSNative.cleanUnused(how)` -> bytes freed, as text. `auto` = unused files older than 3 days, `hand` = all unused files,
+  `all` = also the recordings. It does nothing while a job runs.
+- `window.psHold()`: true = you read or type now, so the app does not move to the PC's page.
 - The Back button calls `window.psBack()`: true = the page did something, else the app goes back or closes.

@@ -496,17 +496,14 @@ class TG:
         return jobs
 
     def _worker(self, channel, items, jobs, language, transcriber, downloads):
-        root = Path(config.load_settings()["download_dir"]) / "Telegram" / safe(channel.get("title") or str(channel["id"]), 60)
         for it, job in zip(items, jobs):
             while job["status"] == "paused":
                 time.sleep(0.5)
             if job["status"] == "canceled":
                 continue
             try:
-                folder = root / safe(it.get("series") or "Other", 60)
-                folder.mkdir(parents=True, exist_ok=True)
-                ext = Path(it.get("file_name") or "").suffix or (".ogg" if it.get("kind") == "voice" else ".mp3")
-                dest = folder / f"{int(it['msg_id']):05d} - {safe(it.get('title') or '', 80)}{ext}"
+                dest = self._dest(channel, it)
+                dest.parent.mkdir(parents=True, exist_ok=True)
                 if not (dest.exists() and dest.stat().st_size == (it.get("size") or -1)):
                     job.update(status="running" if job["status"] != "paused" else "paused", stage="downloading")
                     while True:
@@ -572,6 +569,75 @@ class TG:
         finally:
             if not keep:
                 part.unlink(missing_ok=True)
+
+    @staticmethod
+    def _dest(channel: dict, it: dict) -> Path:
+        folder = Path(config.load_settings()["download_dir"]) / "Telegram" / safe(channel.get("title") or str(channel["id"]), 60) / safe(it.get("series") or "Other", 60)
+        ext = Path(it.get("file_name") or "").suffix or (".ogg" if it.get("kind") == "voice" else ".mp3")
+        return folder / f"{int(it['msg_id']):05d} - {safe(it.get('title') or '', 80)}{ext}"
+
+    def still_there(self, video_ids: list[str]) -> dict[str, int]:
+        """video id -> size of the file Telegram has now. An id that is not in the answer is gone."""
+        by: dict[str, list[int]] = {}
+        for v in video_ids:
+            _, ch, msg = v.split("-")
+            by.setdefault(ch, []).append(int(msg))
+        out, asked = {}, False
+
+        async def go(ch, channel, ids):
+            c = await self._client()
+            ent = await c.get_entity(channel.get("username") or int(channel["id"]))
+            for i in range(0, len(ids), 100):
+                for m in await c.get_messages(ent, ids=ids[i:i + 100]):
+                    if m and m.media and m.file:
+                        out[f"tg-{ch}-{m.id}"] = m.file.size or 0
+        for ch, ids in by.items():
+            data = self.cached(ch)
+            if not data:             # a lesson added by its own link: this channel was never read, so its files stay
+                continue
+            asked = True
+            self.run(go(ch, data["channel"], ids), 180)
+        if not asked:
+            raise ValueError("Read this Telegram channel again first.")
+        return out
+
+    def sound_again(self, video_id: str, downloads) -> dict:
+        """The sound was cleaned to save space: get it again, only the file (the words are here)."""
+        if j := next((j for j in self.list_jobs() if j["video_id"] == video_id and j["status"] in ("queued", "running", "paused")), None):
+            return j
+        _, ch, msg = video_id.split("-")
+        data = self.cached(ch) or {}
+        it = next((x for x in data.get("items") or [] if str(x["msg_id"]) == msg), None)
+        if not it:
+            raise ValueError("Read this Telegram channel again first.")
+        job = {"id": uuid.uuid4().hex[:12], "video_id": video_id, "msg_id": it["msg_id"], "title": it.get("title") or "", "series": it.get("series") or "",
+               "status": "running", "stage": "downloading", "progress": 0.0, "error": None, "file": None, "transcribe_job": None, "sound_only": True, "created": time.time()}
+        with self.lock:
+            self.jobs[job["id"]] = job
+
+        def go():
+            try:
+                dest = self._dest(data["channel"], it)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                while True:
+                    try:
+                        self._download(data["channel"], it["msg_id"], dest, job)
+                        break
+                    except RuntimeError as e:
+                        if str(e) != "paused":
+                            raise
+                        while job["status"] == "paused":
+                            time.sleep(0.5)
+                        if job["status"] == "canceled":
+                            dest.with_suffix(dest.suffix + ".part").unlink(missing_ok=True)
+                            raise
+                downloads.register_file(video_id, str(dest), it.get("title") or dest.stem, "audio")
+                job.update(status="done", stage="done", progress=1.0, file=str(dest))
+            except Exception as e:  # noqa: BLE001
+                if job["status"] != "canceled":
+                    job.update(status="error", error=str(e)[:300])
+        threading.Thread(target=go, daemon=True).start()
+        return job
 
     def channels(self) -> list[dict]:
         """Channels read before (cached scans), newest first, without the item lists."""

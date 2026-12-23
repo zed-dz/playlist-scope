@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { fileName } from '../lib/names.js';
 import Icon from './Icon.jsx';
 import { Storage } from '../lib/storage.js';
 import { makeStudyCards, nextCard, ts } from '../lib/textTools.js';
@@ -60,7 +61,7 @@ export default function StudyCards({ storeKey, notesKey, text, segments, lang, o
   };
   const exportCsv = () => {
     const esc = (s) => `"${String(s).replace(/"/g, '""')}"`;
-    download(`${title}.csv`, '﻿' + ['question,answer,quote,time', ...cards.map(c => [c.q, c.a, c.quote, ts(c.time)].map(esc).join(','))].join('\n'), 'text/csv');
+    download(fileName({ title }, 'cards', 'csv'), '﻿' + ['question,answer,quote,time', ...cards.map(c => [c.q, c.a, c.quote, ts(c.time)].map(esc).join(','))].join('\n'), 'text/csv');
   };
 
   const mastered = cards.filter(c => (c.box || 1) >= 4).length;

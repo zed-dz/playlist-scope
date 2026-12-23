@@ -61,6 +61,7 @@ object Grab {
                 val got = File(info.getString("filepath"))
                 val f = Files.newFile(got.name)
                 got.copyTo(f, overwrite = true)
+                Files.markNet(f, true)
                 fun s(k: String) = if (info.isNull(k)) "" else info.optString(k)
                 val yt = s("extractor_key").startsWith("Youtube", true)
                 val id = if (yt) s("id") else "vid-" + "${s("extractor_key")}-${s("id")}".lowercase().replace(Regex("[^a-z0-9_-]+"), "_").take(90)

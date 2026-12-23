@@ -6,7 +6,8 @@ import Player from '../Player.jsx';
 import { useToast } from '../Toast.jsx';
 import { callClaude, parseJsonLoose } from '../../lib/api.js';
 import { LANG_LABELS, langKey, isArabic } from '../../lib/i18n.js';
-import { formatNum, formatChars, slugify } from '../../lib/format.js';
+import { fileName } from '../../lib/names.js';
+import { formatNum, formatChars } from '../../lib/format.js';
 import { handleTimestampClick } from '../../lib/markdown.jsx';
 import { useEngine, eFetch, downloadsApi } from '../../lib/engine.js';
 import { fmtTime, parseTime, timestampedText, transcriptText } from '../../lib/transcript.js';
@@ -238,7 +239,7 @@ ${notesLocal ? `## My Notes\n\n${notesLocal}\n` : ''}
 
 ${ts}
 `;
-    download(`${video.index}_${slugify(video.title)}.md`, md, 'text/markdown');
+    download(fileName({ title: video.title || video.id }, 'page', 'md'), md, 'text/markdown');
     toast.push('Exported as Markdown', { type: 'success' });
   };
 
@@ -336,7 +337,7 @@ ${ts}
           {tab === 'studio' && <StudioTab video={video} transcriptObj={tObj} currentTime={currentTime} toast={toast} />}
           {tab === 'tafrigh' && <TafrighTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} toast={toast} />}
           {tab === 'study' && (fullText
-            ? <StudyCards storeKey={`cards:${video.id}`} notesKey={`linenotes:${video.id}`} text={fullText} segments={segments} lang={lang} onSeek={seek} title={`${slugify(video.title || video.id)}-cards`} />
+            ? <StudyCards storeKey={`cards:${video.id}`} notesKey={`linenotes:${video.id}`} text={fullText} segments={segments} lang={lang} onSeek={seek} title={video.title || video.id} />
             : <div className="text-sm" style={{ color: 'var(--text-2)' }}>No transcript yet. Open the Transcript tab first.</div>)}
           {tab === 'ask' && <AskTab video={video} transcriptObj={tObj} lang={lang} onSeek={seek} />}
         </div>

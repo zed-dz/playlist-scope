@@ -57,6 +57,8 @@ const emit = () => subs.forEach(f => f([...jobs]));
 // The Android app asks this before it moves from the bundled app back to the PC: never in the
 // middle of work on the phone (a job or a recording).
 if (typeof window !== 'undefined') {
+  // …nor while you read, or type: the page would change under your finger.
+  window.psHold = () => !!document.querySelector('[aria-modal="true"], .stx-viewer') || (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') && !!document.activeElement.value);
   window.psBusy = () => jobs.some(j => j.status === 'waiting' || j.status === 'running') || !!window.__psRec;
 }
 

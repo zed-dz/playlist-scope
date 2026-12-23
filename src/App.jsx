@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense } from 'react';
+import { Caught } from './components/Caught.jsx';
 import { Storage } from './lib/storage.js';
 import { useLibrary } from './hooks/useLibrary.js';
 import { useToast } from './components/Toast.jsx';
@@ -6,18 +7,7 @@ import Icon from './components/Icon.jsx';
 import LoadingScreen from './components/LoadingScreen.jsx';
 import { formatChars } from './lib/format.js';
 
-import BriefingTab from './components/tabs/Briefing.jsx';
-import VideosTab from './components/tabs/Videos.jsx';
-import SearchTab from './components/tabs/Search.jsx';
-import ToolsTab from './components/tabs/Tools.jsx';
-import LinksTab from './components/tabs/Links.jsx';
-import ChannelsTab from './components/tabs/Channels.jsx';
-import ReportsTab from './components/tabs/Reports.jsx';
-import CompareTab from './components/tabs/Compare.jsx';
-import LibraryView from './components/tabs/Library.jsx';
-import DownloadsTab from './components/tabs/Downloads.jsx';
-import WorkshopTab from './components/tabs/Workshop.jsx';
-import TelegramTab from './components/tabs/Telegram.jsx';
+import { later, warmAll } from './lib/later.js';
 import StudyTab from './components/tabs/Study.jsx';
 import { probeEngine, useEngine, ENGINE_BASE } from './lib/engine.js';
 import { native } from './lib/native.js';
@@ -25,18 +15,33 @@ import { syncAll } from './lib/keepNotes.js';
 import { useLang } from './lib/lang.js';
 import './lib/phoneJobs.js'; // registers window.psStudyFromMedia and the share-sheet handler
 
-import VideoModal from './components/modal/VideoModal.jsx';
-import AddModal from './components/modal/AddModal.jsx';
-import AskPlaylistModal from './components/modal/AskPlaylistModal.jsx';
-import CommandPalette from './components/CommandPalette.jsx';
-import EnrichmentPanel from './components/EnrichmentPanel.jsx';
-import SettingsModal from './components/SettingsModal.jsx';
-import WatchPanel from './components/modal/WatchPanel.jsx';
 import InstallButton from './components/InstallButton.jsx';
 import { mergeVideoIntoPayload } from './lib/ingest.js';
 import { getWatchlist, checkWatchlist, freshCount, CHECK_EVERY_MS } from './lib/watchlist.js';
 import { useEnrichmentAgent } from './hooks/useEnrichmentAgent.js';
 import { autoCloud } from './lib/cloudEngine.js';
+
+// Only the lessons load at the start. Every other screen is its own small file, fetched right after.
+const BriefingTab = later(() => import('./components/tabs/Briefing.jsx'));
+const VideosTab = later(() => import('./components/tabs/Videos.jsx'));
+const SearchTab = later(() => import('./components/tabs/Search.jsx'));
+const ToolsTab = later(() => import('./components/tabs/Tools.jsx'));
+const LinksTab = later(() => import('./components/tabs/Links.jsx'));
+const ChannelsTab = later(() => import('./components/tabs/Channels.jsx'));
+const ReportsTab = later(() => import('./components/tabs/Reports.jsx'));
+const CompareTab = later(() => import('./components/tabs/Compare.jsx'));
+const LibraryView = later(() => import('./components/tabs/Library.jsx'));
+const DownloadsTab = later(() => import('./components/tabs/Downloads.jsx'));
+const WorkshopTab = later(() => import('./components/tabs/Workshop.jsx'));
+const TelegramTab = later(() => import('./components/tabs/Telegram.jsx'));
+const VideoModal = later(() => import('./components/modal/VideoModal.jsx'));
+const AddModal = later(() => import('./components/modal/AddModal.jsx'));
+const AskPlaylistModal = later(() => import('./components/modal/AskPlaylistModal.jsx'));
+const CommandPalette = later(() => import('./components/CommandPalette.jsx'));
+const EnrichmentPanel = later(() => import('./components/EnrichmentPanel.jsx'));
+const SettingsModal = later(() => import('./components/SettingsModal.jsx'));
+const WatchPanel = later(() => import('./components/modal/WatchPanel.jsx'));
+const Wait = <p className="stx-busy" style={{ padding: '1rem 0' }}><span className="stx-spin" /></p>;
 
 // Nothing is preloaded: the app opens on the start screen, or on the item the
 // user had open last time.
@@ -54,12 +59,11 @@ const parentOf = (t) => (PLAY.includes(t) ? 'library' : IN_MORE[t] ? 'more' : t 
 const OLD = { start: 'today', study: 'lessons' };        // names from before
 
 export default function App() {
-  const [ready, setReady] = useState(false);
-  useEffect(() => { autoCloud(); }, []);
+  const [ready, setReady] = useState(ENGINE_BASE === '');     // the engine sent this page: nothing to wait for
+  useEffect(() => { autoCloud(); warmAll(); }, []);
   useEffect(() => {
     // Know whether the local engine runs before the first AI/ingest call.
-    // Served by the engine itself: it is surely there, so wait longer for it.
-    probeEngine(ENGINE_BASE === '' ? 5000 : 1500).finally(() => setReady(true));
+    probeEngine(ENGINE_BASE === '' ? 6000 : 1500).finally(() => setReady(true));
   }, []);
   if (!ready) return <LoadingScreen message="Starting…" />;
   return <AppShell />;
@@ -78,7 +82,14 @@ function AppShell() {
   const hasData = !!activeData;
 
   const [tab, setTabRaw] = useState('today');
-  const setTab = useCallback((t) => { setTabRaw(OLD[t] || t); window.scrollTo(0, 0); }, []);
+  // Each main place keeps where you scrolled to. A tap on the place you are in goes to its top.
+  const tabNow = useRef('today'), spots = useRef({});
+  const setTab = useCallback((t) => {
+    const to = OLD[t] || t, from = tabNow.current;
+    if (to === from) { spots.current[to] = 0; window.scrollTo(0, 0); return; }
+    spots.current[from] = window.scrollY; tabNow.current = to; setTabRaw(to);
+  }, []);
+  useLayoutEffect(() => { window.scrollTo(0, MAIN_IDS.includes(tab) ? spots.current[tab] || 0 : 0); }, [tab]);
   const [lang, setLang] = useLang();
   const [openVideo, setOpenVideo] = useState(null);
   const [videosFilter, setVideosFilter] = useState(null);
@@ -532,6 +543,7 @@ function AppShell() {
             onDownload={(url) => { setDownloadUrl(url); setTab('downloads'); }}
             more={{ library, activeTitle: hasData ? data.meta.playlist_title : '', onSettings: () => setSettingsOpen(true), onWatch: () => setWatchOpen(true) }} />
         </div>
+        <Caught at={tab}><Suspense fallback={Wait}>
         {!loadingActive && hasData && tab === 'briefing' && (
           <BriefingTab data={data} onOpenVideo={setOpenVideo} onAskPlaylist={() => setAskOpen(true)}
             enrichmentPanel={<EnrichmentPanel agent={agent} onOpenSettings={() => setSettingsOpen(true)} hasApiKey={hasApiKey} />} />
@@ -554,10 +566,12 @@ function AppShell() {
         {!loadingActive && tab === 'library' && <LibraryView library={library} activeId={activeId}
           onSwitch={switchTo} onAddClick={() => setAddOpen(true)}
           onDelete={async (id) => { await library.deletePlaylist(id); if (activeId === id) switchTo(null); toast.push('Deleted', { type: 'success' }); }} />}
+        </Suspense></Caught>
       </main>
 
       {nav('nav-bot')}
 
+      <Caught at={`${openVideo?.id}${paletteOpen}${addOpen}${watchOpen}${askOpen}${settingsOpen}`}><Suspense fallback={null}>
       {openVideo && (
         <VideoModal video={openVideo} data={data} onClose={() => setOpenVideo(null)}
           isBookmarked={!!bookmarks[openVideo.id]} onToggleBookmark={toggleBookmark}
@@ -580,6 +594,7 @@ function AppShell() {
         onOpenVideo={(v) => { setOpenVideo(v); setAskOpen(false); }} />}
 
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      </Suspense></Caught>
     </div>
   );
 }

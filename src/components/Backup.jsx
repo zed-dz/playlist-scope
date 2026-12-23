@@ -20,17 +20,18 @@ export default function Backup({ toast }) {
   const now = run('now', async () => { await syncAll(); setS(await backupApi.run()); toast?.push('Backup done.', { type: 'success' }); });
   const back = (ids) => run('back', async () => { const r = await backupApi.restore(ids); toast?.push(r.restored === 1 ? '1 lesson is back.' : `${r.restored} lessons are back.`, { type: 'success' }); await load(); });
   const all = s?.missing?.length > 1;
-  const save = run('save', async () => { const d = await exportFile(); download(`fahm-backup-${today()}.json`, JSON.stringify(d), 'application/json'); toast?.push(`${d.notes.length} notes saved. Look in Downloads.`, { type: 'success' }); });
+  const save = run('save', async () => { const d = await exportFile(); download(`Fahm backup - ${d.notes.length} notes - ${today()}.json`, JSON.stringify(d), 'application/json'); toast?.push(`${d.notes.length} notes saved. Look in Downloads.`, { type: 'success' }); });
   const read = (f) => f && run('read', async () => { const n = await importFile(await f.text()); toast?.push(n === 1 ? '1 note came back.' : `${n} notes came back.`, { type: 'success' }); })();
   let last = 0; try { last = +localStorage.getItem(LAST) || 0; } catch { /* none */ }
   return <details className="stx-find" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary><Icon name="refresh" size={15} /> <b>Backup</b><small>A second copy of your lessons, notes and progress</small></summary>
+    <summary><Icon name="refresh" size={15} /> <b>Backup</b><small>A second copy, only when you ask for it</small></summary>
     {engine.online && s?.at && <div className="bk">
       <p className="bk-ok"><Icon name="check" size={15} /> <span>Last backup: {when(s.at * 1000)}</span></p>
-      <p className="tgx-hint">{s.in_drive ? 'It is in your Google Drive folder. It runs by itself every 30 minutes.' : 'It is on this PC. It runs by itself every 30 minutes.'} <code dir="ltr">{s.folder}</code></p>
+      <p className="tgx-hint">{s.in_drive ? 'It is in your Google Drive folder.' : 'It is on this PC.'} <code dir="ltr">{s.folder}</code></p>
       {s.wiped > 0 && <p className="tg-err">{s.wiped} lessons are gone from the app at once. The backup kept them all.</p>}
     </div>}
     {engine.online && s?.old && <p className="tgx-hint">The PC program is older than this page. Start it again to get the backup.</p>}
+    {engine.online && !s?.old && <p className="tgx-hint">Nothing is copied by itself. The backup takes space, so make one only when you want it.</p>}
     {engine.online && <div className="lrn-row">
       <button className="btn-ghost" type="button" disabled={!!busy} onClick={now}><Icon name="refresh" size={14} /> {busy === 'now' ? 'Copying…' : 'Back up now'}</button>
       {s?.can_open && <button className="btn-ghost" type="button" onClick={() => studyApi.openFolder('backup').catch(e => toast?.push(friendly(e.message), { type: 'error' }))}><Icon name="folder" size={14} /> Open folder</button>}

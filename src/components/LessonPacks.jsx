@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { friendly } from './Toast.jsx';
 import { packApi } from '../lib/engine.js';
+import { useViewer, linkTo } from './Viewer.jsx';
 
 // Lesson pack: paste a link (or pick a lesson already here) and the PC makes the
 // teaching pack: a slide deck, a guidebook as PDF and Word, and a proofreading report.
@@ -28,6 +29,7 @@ export default function LessonPacks({ toast, request, onRequestDone }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const ref = useRef(null);
+  const [show, viewer] = useViewer();
   const fileRef = useRef(null);
 
   const refresh = useCallback(async () => {
@@ -86,11 +88,12 @@ export default function LessonPacks({ toast, request, onRequestDone }) {
       </button>
       <p className="tgx-hint">Or press <span style={{ display: 'inline-flex', verticalAlign: '-2px' }}><Icon name="layers" size={13} /></span> on a lesson in your list. Without a printed matn, the verses are checked in the Shamela books.</p>
     </form>
-    {items && items.length > 0 && <ul className="lpk-list">{items.map(p => <Pack key={p.id} p={p} onStop={stop} onDelete={remove} />)}</ul>}
+    {items && items.length > 0 && <ul className="lpk-list">{items.map(p => <Pack key={p.id} p={p} onStop={stop} onDelete={remove} show={show} />)}</ul>}
+    {viewer}
   </details>;
 }
 
-function Pack({ p, onStop, onDelete }) {
+function Pack({ p, onStop, onDelete, show }) {
   const [ask, setAsk] = useState(false);
   const r = p.result;
   const title = r ? `${r.title || ''}${r.lesson ? ` · الدرس ${r.lesson}` : ''}` : (p.src?.title || 'Lesson pack');
@@ -108,11 +111,11 @@ function Pack({ p, onStop, onDelete }) {
     {p.status === 'stopped' && <p className="lpk-err">Stopped.</p>}
     {r && <>
       <div className="lpk-files">
-        <a className="btn-primary" href={packApi.fileUrl(p.id, r.files.deck)} target="_blank" rel="noopener"><Icon name="play" size={14} /> Slides</a>
+        <a className="btn-primary" {...linkTo({ id: `${p.id}:d`, title, src: packApi.fileUrl(p.id, r.files.deck), noPdf: true }, show)}><Icon name="play" size={14} /> Slides</a>
         <a className="btn-ghost" href={packApi.fileUrl(p.id, r.files.pdf)} target="_blank" rel="noopener"><Icon name="book" size={14} /> Guidebook PDF</a>
         <a className="btn-ghost" href={packApi.fileUrl(p.id, r.files.docx, true)}><Icon name="file" size={14} /> Word</a>
         <a className="btn-ghost" href={packApi.fileUrl(p.id, r.files.deck_pdf, true)}><Icon name="download" size={14} /> Slides PDF</a>
-        <a className="btn-ghost" href={packApi.fileUrl(p.id, r.files.report)} target="_blank" rel="noopener"><Icon name="check" size={14} /> Report</a>
+        <a className="btn-ghost" {...linkTo({ id: `${p.id}:r`, title, src: packApi.fileUrl(p.id, r.files.report), noPdf: true }, show)}><Icon name="check" size={14} /> Report</a>
       </div>
       {c && <p className={`lpk-check ${c.pages_match ? 'ok' : 'bad'}`}>
         {c.slides} slides · {c.pdf_pages} pages · Word {c.pages_match ? 'has the same pages' : `has ${c.docx_pages} pages (check it)`}

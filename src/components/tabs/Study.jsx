@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 import { friendly } from '../Toast.jsx';
-import { useEngine, studyApi, ENGINE_BASE, uploadForTranscription, fixStats, backupApi } from '../../lib/engine.js';
+import { useEngine, studyApi, storageApi, ENGINE_BASE, uploadForTranscription, fixStats, backupApi } from '../../lib/engine.js';
 import PhoneStudy, { AddHead, Explore } from '../PhoneStudy.jsx';
 import LessonList, { IDLE } from '../LessonList.jsx';
-import { useViewer } from '../Viewer.jsx';
+import { useViewer, linkTo, lessonRow } from '../Viewer.jsx';
 import { useProgress } from '../../hooks/useProgress.js';
 import { listNotes, onNotes, removeNote } from '../../lib/phoneJobs.js';
 import Backup from '../Backup.jsx';
+import Storage from '../Storage.jsx';
+import { fmtSize } from '../../lib/size.js';
 import More from '../More.jsx';
 import LessonPacks from '../LessonPacks.jsx';
 import Learn from '../Learn.jsx';
@@ -37,6 +39,10 @@ export const phoneItem = (r) => ({ video_id: r.id, title: r.title, topic: '', se
 
 // One screen, four faces (view): today | lessons | add | more. It stays mounted, so an upload or a
 // recording goes on when you look at another tab.
+// The list from last time shows at once; the new one replaces it a moment later.
+const ITEMS = 'ps_study_items';
+const lastItems = () => { try { const l = JSON.parse(localStorage.getItem(ITEMS) || 'null'); return Array.isArray(l) ? l : null; } catch { return null; } };
+
 export default function StudyTab(props) {
   const { toast, onGoTab, view = 'today' } = props;
   const engine = useEngine();
@@ -45,7 +51,7 @@ export default function StudyTab(props) {
   const onPhone = !engine.online ? !(ENGINE_BASE === '' && (!engine.checkedAt || engine.looking)) : phoneUp.current && !!window.psBusy?.();
   phoneUp.current = onPhone;
   const [link, setLink] = useState('');
-  const [items, setItems] = useState(null);
+  const [items, setItems] = useState(lastItems);
   const [mine, setMine] = useState([]);            // notes the phone made alone
   const [prog, again] = useProgress();
   const [openHere, viewer] = useViewer(again);
@@ -57,7 +63,8 @@ export default function StudyTab(props) {
   const camRef = useRef(null);
 
   const refresh = useCallback(async () => {
-    try { const r = await studyApi.list(); setItems(r.items || []); setJobs(r.jobs || []); }
+    try { const r = await studyApi.list(); setItems(r.items || []); setJobs(r.jobs || []);
+      try { localStorage.setItem(ITEMS, JSON.stringify((r.items || []).filter(i => i.status === 'done').map(({ summary, ...i }) => i))); } catch { /* full */ } }
     catch (e) { setErr(friendly(e.message)); }
   }, []);
   useEffect(() => { if (engine.online) refresh(); }, [engine.online, refresh]);
@@ -87,7 +94,7 @@ export default function StudyTab(props) {
     return () => window.removeEventListener('ps-study-link', onLink);
   }, [onPhone, engine.online]);
 
-  const running = (items || []).some(it => !IDLE.includes(it.status) || it.check) || jobs.some(j => j.status === 'running');
+  const running = (items || []).some(it => !IDLE.includes(it.status) || it.check || it.getting != null) || jobs.some(j => j.status === 'running');
   useEffect(() => {
     if (!running) return;
     const t = setInterval(refresh, 4000);
@@ -164,7 +171,8 @@ export default function StudyTab(props) {
       await refresh();
     } catch (e) { setErr(friendly(e.message)); }
   };
-  const act = { onRemake: remake, onControl: control, onPack: (it) => setPackReq({ video_id: it.video_id, title: it.title }), onOpen: (it, place) => openHere({ id: it.video_id, title: it.title, place }), toast };
+  const sound = async (it) => { try { await storageApi.sound(it.video_id); refresh(); } catch (e) { setErr(friendly(e.message)); } };
+  const act = { onSound: sound, onRemake: remake, onControl: control, onPack: (it) => setPackReq({ video_id: it.video_id, title: it.title }), onOpen: (it, place) => openHere(lessonRow(it, { place })), show: openHere, toast };
 
   const all = useMemo(() => { const ids = new Set((items || []).map(i => i.video_id)); return [...(items || []), ...mine.filter(m => !ids.has(m.video_id))]; }, [items, mine]);
 
@@ -216,18 +224,19 @@ export default function StudyTab(props) {
 
     {view === 'today' && <>
       {live.length > 0 && !activeJobs.length && <button type="button" className="now-l" onClick={() => onGoTab('lessons')}><span className="stx-spin" /> <span>{live.length === 1 ? '1 lesson is being made' : `${live.length} lessons are being made`}</span></button>}
-      {items && <Learn part="today" toast={toast} onGoTab={onGoTab} sig={`${done}:${mine.length}`} />}
+      <Learn part="today" toast={toast} onGoTab={onGoTab} sig={`${done}:${mine.length}`} />
     </>}
     {view === 'add' && <Following toast={toast} />}
     {view === 'lessons' && <>
       <h2 className="stx-h">Lessons</h2>
       {items && all.length > 0 && <LessonList items={all} act={act} places={prog?.places} />}
       {items && !all.length && !activeJobs.length && <Empty onGoTab={onGoTab} />}
-      {done > 0 && <TeachFinder toast={toast} sig={done} />}
+      {done > 0 && <TeachFinder toast={toast} sig={done} show={openHere} />}
       {items && <Learn part="tools" toast={toast} sig={`${done}:${mine.length}`} />}
       <LessonPacks toast={toast} request={packReq} onRequestDone={() => setPackReq(null)} />
     </>}
-    {view === 'more' && <More {...props.more} onGoTab={onGoTab}>
+    {view === 'more' && <More {...props.more} onGoTab={onGoTab} toast={toast}>
+      <Storage toast={toast} />
       <Backup toast={toast} />
       <Folders toast={toast} />
       <WordChecks />
@@ -247,7 +256,7 @@ const KINDS = [
 
 // Find & teach: every verse, hadith, ruling, term, benefit and question across all notes,
 // with search, so a student can find what to teach, share or revise.
-function TeachFinder({ toast, sig }) {
+function TeachFinder({ toast, sig, show }) {
   const [q, setQ] = useState('');
   const [kind, setKind] = useState('');
   const [res, setRes] = useState(null);
@@ -279,7 +288,7 @@ function TeachFinder({ toast, sig }) {
         {h.ref && <small dir="auto" className="stx-ref">{h.ref}</small>}
         {h.extra && <p dir="auto" className="stx-hit-x">{h.extra}</p>}
         <span className="stx-hit-a">
-          <a href={studyApi.pageUrl(h.video_id) + (h.line ? `#l${h.line}` : '')} target="_blank" rel="noopener" dir="auto">{h.title || 'Open'}</a>
+          <a {...linkTo({ id: h.video_id, title: h.title, src: studyApi.pageUrl(h.video_id) + (h.line ? `#l${h.line}` : '') }, show)} dir="auto">{h.title || 'Open'}</a>
           <button type="button" className="stx-ic" onClick={() => copy(h)} aria-label="Share or copy" title="Share or copy"><Icon name="share" size={14} /></button>
         </span>
       </li>)}</ul>}
@@ -315,8 +324,6 @@ function WordChecks() {
         </div>}
   </details>;
 }
-
-const fmtSize = (b) => b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b > 1e6 ? `${Math.round(b / 1e6)} MB` : b > 1e3 ? `${Math.round(b / 1e3)} KB` : `${b || 0} B`;
 
 // Where every file lives on the PC, with an Open button (on the PC itself).
 function Folders({ toast }) {

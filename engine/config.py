@@ -48,6 +48,7 @@ DEFAULT_SETTINGS = {
     "auto_whisper": False,  # run Whisper automatically when YouTube only has auto-captions
     "auto_transcribe_downloads": False,  # transcribe every finished download
     "whisper_backend": "auto",  # auto | local (this PC's GPU/CPU) | cloud (Groq/Gemini speech APIs)
+    "storage_auto": True,  # clean what is not needed by itself, once a day (storage.py)
     "free_gpu": True,  # no GPU here: listen on the owner's free Hugging Face GPU first (free_gpu.py)
     "ai_backend": "auto",  # auto (free cloud keys, local last) | local (this PC's model first) | local_only
 }

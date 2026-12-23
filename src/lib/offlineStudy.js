@@ -6,6 +6,7 @@
 import studySrc from '../../engine/study.py?raw';
 import pageSrc from '../../engine/study_page.py?raw';
 import aitextSrc from '../../engine/aitext.py?raw';
+import doubtsSrc from '../../engine/doubts.py?raw';
 import { Storage } from './storage.js';
 import { native } from './native.js';
 
@@ -46,7 +47,7 @@ export function loadPython() {
   if (!pyPromise) {
     pyPromise = (async () => {
       const { loadPyodide } = await import(/* @vite-ignore */ `${pyodideBase()}pyodide.mjs`);
-      const py = await loadPyodide({ indexURL: pyodideBase() });
+      const py = await loadPyodide({ indexURL: pyodideBase(), convertNullToNone: true })   // else an empty time stops the page;
       py.runPython(STUBS);
       py.FS.mkdirTree('/ps/study');
       const m = await Storage.get(MUSHAF_KEY);
@@ -55,6 +56,7 @@ export function loadPython() {
       py.FS.writeFile('/pslib/study.py', studySrc);
       py.FS.writeFile('/pslib/study_page.py', pageSrc);
       py.FS.writeFile('/pslib/aitext.py', aitextSrc);
+      py.FS.writeFile('/pslib/doubts.py', doubtsSrc);
       py.runPython('import sys\nsys.path.insert(0, "/pslib")\nimport json, study, study_page');
       return py;
     })().catch((e) => { pyPromise = null; throw e; });

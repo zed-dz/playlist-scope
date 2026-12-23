@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { fileName } from '../../lib/names.js';
 import Icon from '../Icon.jsx';
 import StudyCards from '../StudyCards.jsx';
 import { friendly } from '../Toast.jsx';
@@ -190,7 +191,7 @@ export default function WorkshopTab({ data, toast, onAdded }) {
           {ocrFiles.some(f => f.status !== 'done') && <button className="btn-primary" disabled={busy} onClick={runOcr}><Icon name="sparkles" size={14} /> {busy ? 'Reading…' : 'Read text'}</button>}
           {ocrText && <>
             <button className="btn-ghost" onClick={() => { navigator.clipboard?.writeText(ocrText); toast?.push('Copied', { type: 'success' }); }}><Icon name="copy" size={14} /> Copy</button>
-            <button className="btn-ghost" onClick={() => download('text-from-pictures.txt', ocrText)}><Icon name="download" size={14} /> .txt</button>
+            <button className="btn-ghost" onClick={() => download(fileName({ title: ocrText.trim().split('\n')[0].slice(0, 80) }, 'ocr', 'txt'), ocrText)}><Icon name="download" size={14} /> .txt</button>
             <button className="btn-primary" onClick={makeReadingNotes}><Icon name="book" size={14} /> Make reading notes</button>
             <button className="btn-ghost" onClick={() => { setSource(ocrText); setSourceVideo(''); setTool('summary'); }}><Icon name="sparkles" size={14} /> Use this text</button>
           </>}

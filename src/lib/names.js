@@ -53,3 +53,34 @@ export function lessonNames(rows) {
   cache.set(rows, out);
   return out;
 }
+
+// ------------------------------------------------------------ names of saved files
+// "<series> - الدرس 3 - <what it is about> - شرائح.pdf": the name says what is inside.
+// The same rule in Python: engine/aitext.py file_name(). Keep both the same.
+const KIND = {
+  notes: ['مذكرة الدرس', 'Notes'], slides: ['شرائح', 'Slides'], guide: ['دليل الدرس', 'Guidebook'], report: ['تقرير المراجعة', 'Check report'],
+  series: ['فهرس السلسلة', 'Series'], book: ['كتاب السلسلة', 'Series book'], text: ['النص الكامل', 'Full text'], subs: ['ترجمة مرئية', 'Subtitles'], tafrigh: ['تفريغ', 'Transcript'],
+  anki: ['بطاقات Anki', 'Anki cards'], obsidian: ['ملفات Obsidian', 'Obsidian notes'], cards: ['بطاقات الأسئلة', 'Study cards'], page: ['صفحة الفيديو', 'Video page'], ocr: ['نص من الصور', 'Text from pictures'], picture: ['صورة', 'Picture'], video: ['لقطة', 'Clip'],
+};
+const bytes = (s) => new TextEncoder().encode(s).length;
+const tidy = (s) => String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f\u200e\u200f\u202a-\u202e]+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.-]+|[\s.-]+$/g, '');
+function topicOf({ topic = '', title = '', series = '' }) {
+  if (!series) return topic || title || '';
+  const drop = new Set([...PLAIN, ...keys(series)]);
+  for (const t of [topic, title]) { const p = parts(t, drop); if (p.length) return p.join(isAr(p[0]) ? '، ' : ', '); }
+  return '';
+}
+const OLD_END = /\.(pdf|docx?|pptx?|epub|txt|md|html?|jpe?g|png|webp|heic|mp3|m4a|m4b|aac|wav|ogg|opus|flac|mp4|mkv|webm|mov|3gp)$/i;      // "book.txt" makes "book - Notes.pdf"
+/** row: {series, lesson, topic, title}. kind: a key of KIND, or your own words. more: the language, for example. */
+export function fileName(row, kind, ext = '', more = '') {
+  const { series = '', lesson = null } = row || {};
+  const [topic, title] = [row?.topic, row?.title].map(x => String(x || '').replace(OLD_END, ''));
+  const ar = isAr(`${series}${topic}${title}`), k = KIND[kind];
+  const head = [tidy(series), lesson && series ? (ar ? `الدرس ${lesson}` : `Lesson ${lesson}`) : '', tidy(topicOf({ topic, title, series }))]
+    .filter((x, i, a) => x && a.indexOf(x) === i).join(' - ') || (ar ? 'درس' : 'Lesson');
+  const tail = `${kind ? ` - ${k ? k[ar ? 0 : 1] : tidy(kind)}` : ''}${more ? ` (${tidy(more)})` : ''}${ext ? `.${ext}` : ''}`;
+  let h = head;
+  while (bytes(h) + bytes(tail) > 200) h = (h.includes(' ') ? h.slice(0, h.lastIndexOf(' ')) : [...h].slice(0, -1).join('')).replace(   // whole words only
+    /[\s.،-]+$/u, '');
+  return h + tail;
+}

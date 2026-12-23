@@ -2,6 +2,7 @@
 (Pyodide, offline) runs the same code as the PC."""
 import json
 import re
+import unicodedata
 
 
 def parse_json_obj(text: str) -> dict:
@@ -74,3 +75,85 @@ def apply_tashkil(html: str, items: list[dict]) -> str:
         parts[i] = part
     return "".join(parts)
 
+
+# ------------------------------------------------------------ names of saved files
+# "<series> - الدرس 3 - <what it is about> - شرائح.pdf": the name says what is inside.
+# The same rule in JavaScript: src/lib/names.js fileName(). Keep both the same.
+_KIND = {"notes": ("مذكرة الدرس", "Notes"), "slides": ("شرائح", "Slides"), "guide": ("دليل الدرس", "Guidebook"),
+         "report": ("تقرير المراجعة", "Check report"), "series": ("فهرس السلسلة", "Series")}
+_MARKS = "\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0300-\u036f"
+_SPLIT = re.compile(rf"(?:[^\w{_MARKS}]|_)+")
+_AR = re.compile(r"[\u0600-\u06FF]")
+
+
+def _bare(w: str) -> str:
+    w = re.sub(r"[\u064B-\u065F\u0670\u0640\u0300-\u036f]", "", unicodedata.normalize("NFKD", w))
+    return re.sub("[أإآٱ]", "ا", w).replace("ى", "ي").replace("ة", "ه").lower()
+
+
+def _stem(b: str) -> str:
+    return re.sub(r"^و?(ال|لل)", "", b) if len(b) > 4 else b
+
+
+def _words(s: str) -> list[str]:
+    return [w for w in _SPLIT.split(str(s or "")) if w]
+
+
+def _keys(s: str) -> set[str]:
+    return {k for w in _words(s) for k in (_bare(w), _stem(_bare(w)))}
+
+
+_PLAIN = _keys("شرح المجلس الدرس التعليق على في من عن رسالة الشيخ للعلامة رقم الجزء تفسير ابن lesson part episode class session ep the of on no")
+_NUMBER = _keys("الأول الأولى الثاني الثانية الثالث الثالثة الرابع الخامس السادس السابع الثامن التاسع العاشر الحادي عشر العشرون والعشرون الثلاثون")
+
+
+def _parts(text: str, drop: set[str]) -> list[str]:
+    def is_num(w):
+        return all(re.fullmatch(r"[\d٠-٩]+", x) or _bare(x) in _NUMBER for x in _words(w))
+
+    def dull(w):
+        return is_num(w) or all((b := _bare(x)) in drop or _stem(b) in drop or re.sub("^و", "", b) in drop for x in _words(w))
+    t = re.sub(r"\.(m4a|mp3|ogg|opus|wav|mp4|pdf)$", "", str(text or ""), flags=re.I).replace("_", " ")
+    t = re.sub(r"(^|\s)(لل|ال)(شيخ|علام[ةه]|علَّامة)\s[^:/()\[\]،|]*", " ", t)
+    out = []
+    for seg in re.split(r"\s[-–—|]\s|[:/()\[\]،]", t):
+        ws = [w for w in seg.split() if _words(w)]
+        if not ws or all(map(dull, ws)):
+            continue
+        a, b = 0, len(ws)                   # only the two ends are cut, never the middle
+        while dull(ws[a]):
+            a += 1
+        while dull(ws[b - 1]):
+            b -= 1
+        while b < len(ws) and is_num(ws[b]):
+            b += 1
+        out.append(re.sub(r"^[^\w«\"﴿]+|[\s.,،؛]+$", "", " ".join(ws[a:b])))
+    return list(dict.fromkeys(x for x in out if x))
+
+
+def _tidy(s) -> str:
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f\u200e\u200f\u202a-\u202e]+', " ", str(s or ""))
+    return re.sub(r"^[\s.-]+|[\s.-]+$", "", re.sub(r"\s+", " ", s))
+
+
+def file_name(row: dict, kind: str, ext: str = "") -> str:
+    """row: {series, lesson, topic, title}. kind: a key of _KIND, or your own words."""
+    series, topic, title, lesson = (row.get("series") or "", row.get("topic") or "", row.get("title") or "", row.get("lesson"))
+    topic, title = (re.sub(r"(?i)\.(pdf|docx?|pptx?|epub|txt|md|html?|jpe?g|png|webp|heic|mp3|m4a|m4b|aac|wav|ogg|opus|flac|mp4|mkv|webm|mov|3gp)$", "", x) for x in (topic, title))      # "book.txt" makes "book - Notes.pdf"
+    ar = bool(_AR.search(series + topic + title))
+    about = topic or title
+    if series:
+        drop, about = _PLAIN | _keys(series), ""
+        for t in (topic, title):
+            p = _parts(t, drop)
+            if p:
+                about = ("، " if _AR.search(p[0]) else ", ").join(p)
+                break
+    num = f"{'الدرس' if ar else 'Lesson'} {lesson}" if lesson and series else ""
+    head = " - ".join(dict.fromkeys(x for x in (_tidy(series), num, _tidy(about)) if x)) or ("درس" if ar else "Lesson")
+    k = _KIND.get(kind)
+    tail = (f" - {k[0 if ar else 1] if k else _tidy(kind)}" if kind else "") + (f".{ext}" if ext else "")
+    while len((head + tail).encode("utf-8")) > 200:
+        cut = head[:-1] if " " not in head else head[:head.rindex(" ")]      # whole words only
+        head = re.sub(r"[\s.،-]+$", "", cut)
+    return head + tail

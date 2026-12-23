@@ -29,8 +29,8 @@ android {
         applicationId = "com.zeddz.playlistscope"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "3.1"
+        versionCode = 5
+        versionName = "3.2"
         // The Mi 9T and every phone this is for are 64-bit ARM; keeps the APK small.
         ndk { abiFilters += listOf("arm64-v8a") }
     }

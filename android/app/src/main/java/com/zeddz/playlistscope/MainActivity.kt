@@ -129,7 +129,7 @@ class MainActivity : Activity() {
         web.addJavascriptInterface(Bridge(), "PSNative")
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
-        web.setDownloadListener { url, _, disposition, mime, _ -> downloadUrl(url, URLUtil.guessFileName(url, disposition, mime)) }
+        web.setDownloadListener { url, _, disposition, mime, _ -> downloadUrl(url, nameIn(disposition) ?: URLUtil.guessFileName(url, disposition, mime)) }
         // The bundled app registers /sw.js: let its fetches hit the bundled files too (else it is harmless).
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) {
@@ -285,7 +285,8 @@ class MainActivity : Activity() {
         web.loadDataWithBaseURL(null, waitingPage(), "text/html", "utf-8", null)
         lastCheck = System.currentTimeMillis()
         io.execute {
-            val base = findPc()
+            // One short look. No answer: the app opens now, and pcRetry looks for the PC behind it.
+            val base = pcBase()?.takeIf { alive(it, 900) }
             runOnUiThread { if (base != null) loadPc(base) else loadShell() }
         }
     }
@@ -325,7 +326,7 @@ class MainActivity : Activity() {
             if (base == null) return@execute
             runOnUiThread {
                 if (onPc || !resumed) return@runOnUiThread
-                web.evaluateJavascript("(window.psBusy && window.psBusy()) ? 1 : 0") { v ->
+                web.evaluateJavascript("((window.psBusy && window.psBusy()) || (window.psHold && window.psHold())) ? 1 : 0") { v ->
                     if (v?.trim('"') != "1" && !onPc) { ui.removeCallbacks(pcRetry); loadPc(base) }
                 }
             }
@@ -601,6 +602,12 @@ class MainActivity : Activity() {
         catch (_: Exception) { Toast.makeText(this, "No app can open this link", Toast.LENGTH_SHORT).show() }
     }
 
+    /** The real name from "filename*=UTF-8''…": Android's own reader does not know it, and Arabic names got lost. */
+    private fun nameIn(disposition: String?): String? =
+        Regex("filename\\*\\s*=\\s*UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(disposition ?: "")?.groupValues?.get(1)
+            ?.let { try { Uri.decode(it.trim().trim('"')) } catch (_: Exception) { null } }
+            ?.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_")?.takeIf { it.isNotBlank() }
+
     private fun downloadUrl(url: String, name: String) {
         if (!url.startsWith("http")) return
         try {
@@ -650,6 +657,7 @@ class MainActivity : Activity() {
         v.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) {
                 val t = title?.takeIf { it.isNotBlank() }
+                    ?: Regex("<title>(.*?)</title>").find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }?.let { android.text.Html.fromHtml(it, 0).toString() }
                     ?: Regex("<h1>(.*?)</h1>").find(html)?.groupValues?.get(1)?.take(60) ?: "Fahm"
                 print(view, t)
             }
@@ -686,7 +694,7 @@ class MainActivity : Activity() {
         }
 
         // ---------------------------------------------------------------- contract v2
-        @JavascriptInterface fun bridgeVersion(): Int = 7
+        @JavascriptInterface fun bridgeVersion(): Int = 8
 
         /** Review progress and the small lesson copies: the same for the PC's page and the bundled app. */
         @JavascriptInterface fun kvGet(key: String): String = Files.kvGet(key)
@@ -726,6 +734,11 @@ class MainActivity : Activity() {
         @JavascriptInterface fun readFileBase64(path: String, offset: Double, length: Int): String = Files.readBase64(path, offset.toLong(), length)
         @JavascriptInterface fun fileInfo(path: String): String = Files.info(path)
         @JavascriptInterface fun deleteFile(path: String): Boolean = Files.delete(path)
+
+        /** What Fahm keeps on this phone, in bytes: {models, notes, media, inUse, unused, recordings, page}. */
+        @JavascriptInterface fun storage(): String = Files.storage()
+        /** Deletes sound that no note needs; returns the bytes freed as text. "auto" = files older than 3 days, "hand" = all, "all" = recordings too. */
+        @JavascriptInterface fun cleanUnused(how: String): String = Files.cleanUnused(how == "all", how != "auto").toString()
 
         @JavascriptInterface fun pickMedia(job: String) = runOnUiThread {
             pickJob?.let { Hub.emit(it, "error", mapOf("message" to "cancelled")) }

@@ -70,8 +70,13 @@ object Files {
         val base = safe.substringBeforeLast('.', safe)
         val ext = if (safe.contains('.')) "." + safe.substringAfterLast('.') else ""
         while (f.exists()) f = File(mediaDir(), "$base-${n++}$ext")
+        markNet(f, false)      // the name can be an old one: a new file is yours until Grab says it came from a link
         return f
     }
+
+    // Files Fahm got from a link. Only these go by themselves, because the link gives them again.
+    private fun netPrefs() = Hub.app.getSharedPreferences("net-files", 0)
+    fun markNet(f: File, on: Boolean) { netPrefs().edit().apply { if (on) putBoolean(f.name, true) else remove(f.name) }.commit() }
 
     private fun roots(): List<File> = listOfNotNull(Hub.app.filesDir, Hub.app.cacheDir, Hub.app.getExternalFilesDir(null))
         .map { it.canonicalFile }
@@ -121,6 +126,41 @@ object Files {
     }
 
     fun delete(path: String): Boolean = checked(path)?.delete() ?: false
+
+    // ---- Storage: sound files no note needs. A file is needed when a note made on this phone names it.
+    private const val DAY = 86_400_000L
+    private fun size(f: File): Long = f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+    private class Sound(val needed: List<File>, val unused: List<File>, val recs: List<File>)
+    @Synchronized private fun sound(): Sound {
+        val text = notesDir().listFiles { f -> f.name.endsWith(".meta") }?.filter {
+            try { org.json.JSONObject(it.readText()).optString("kind") == "mine" } catch (_: Exception) { true }
+        }?.map { File(it.path.removeSuffix(".meta") + ".json") }?.filter { it.exists() }?.map { it.readText() } ?: emptyList()
+        val busy = open.values.map { it.first.path }.toSet()
+        val (needed, free) = (mediaDir().listFiles()?.filter { it.isFile } ?: emptyList()).partition { f -> f.path in busy || text.any { it.contains(f.name) } }
+        val (recs, unused) = free.partition { it.name.startsWith("rec-") || !netPrefs().getBoolean(it.name, false) }
+        return Sound(needed, unused, recs)
+    }
+    fun storage(): String {
+        val s = sound(); val app = Hub.app
+        val web = listOf(app.cacheDir, File(app.dataDir, "app_webview")).sumOf { size(it) }
+        val media = listOf(s.needed, s.unused, s.recs).map { l -> l.sumOf { it.length() } }
+        return JSONObject().put("models", size(File(app.filesDir, "models"))).put("notes", size(notesDir())).put("media", media.sum())
+            .put("inUse", media[0]).put("unused", media[1]).put("recordings", media[2]).put("yours", org.json.JSONArray(s.recs.map { it.name })).put("page", web).toString()
+    }
+    /** Bytes freed. byHand: the Free up space button. By itself only link files older than 3 days go, never a recording or a file you shared. */
+    fun cleanUnused(recordings: Boolean, byHand: Boolean): Long {
+        if (Hub.active.isNotEmpty()) return 0      // something is listening or downloading now
+        val now = System.currentTimeMillis()
+        var n = 0L
+        fun drop(f: File) { val b = size(f); if (f.deleteRecursively()) n += b }
+        val s = sound()
+        s.unused.filter { byHand || now - it.lastModified() > 3 * DAY }.forEach(::drop)
+        if (recordings && byHand) s.recs.forEach(::drop)
+        File(Hub.app.cacheDir, "grab").listFiles()?.filter { now - it.lastModified() > DAY }?.forEach(::drop)
+        // half a model that nobody finished for two weeks
+        File(Hub.app.filesDir, "models").walkBottomUp().filter { it.isFile && it.name.endsWith(".part") && now - it.lastModified() > 14 * DAY }.toList().forEach(::drop)
+        return n
+    }
 
     /** Copies a content:// file (picker, share sheet) into the media folder. Returns (file, display name, mime). */
     fun importUri(uri: Uri, fallbackMime: String? = null): Triple<File, String, String> {

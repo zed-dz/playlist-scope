@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from './Icon.jsx';
+import { fileName } from '../lib/names.js';
 import { native } from '../lib/native.js';
 import { buildSearch, searchNotes, seriesGroups, makeBook } from '../lib/studyTools.js';
 
@@ -23,7 +24,7 @@ export default function StudyTools({ list, onOpen, toast }) {
     setBusyBook(g.name);
     try {
       const html = await makeBook(g.name, g.rows);
-      if (!native.printToPdf(html, g.name)) {
+      if (!native.printToPdf(html, fileName({ title: g.name }, 'book'))) {
         const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
         const w = window.open(url, '_blank');
         if (!w) throw new Error('Allow pop-ups to make the book.');

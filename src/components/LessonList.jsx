@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { studyApi } from '../lib/engine.js';
+import { linkTo, lessonRow } from './Viewer.jsx';
 import { lessonNames, arNum, isAr } from '../lib/names.js';
 
 // The list of lessons: one card for each series, one row for each lesson. The same on the PC,
@@ -23,11 +24,15 @@ function srcOf(it) {
 }
 const flat = (s) => String(s || '').normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640\u0300-\u036f]/g, '').replace(/[أإآٱ]/g, 'ا').toLowerCase();
 
+// What you picked and which series is open: still there when you come back to this place.
+const was = { filter: 'all', q: '', openS: null };
+
 /** items: rows of /api/study, or the phone's notes in the same shape with `local` (and `away`: only on the PC) */
 export default function LessonList({ items, act, places = {} }) {
-  const [filter, setFilter] = useState('all');
-  const [q, setQ] = useState('');
-  const [openS, setOpenS] = useState(null);
+  const [filter, setFilter] = useState(was.filter);
+  const [q, setQ] = useState(was.q);
+  const [openS, setOpenS] = useState(was.openS);
+  useEffect(() => { Object.assign(was, { filter, q, openS }); }, [filter, q, openS]);
   const names = useMemo(() => lessonNames(items), [items]);
   const view = useMemo(() => {
     const need = flat(q).split(/\s+/).filter(Boolean);
@@ -54,13 +59,13 @@ export default function LessonList({ items, act, places = {} }) {
     </div>}
     <ul className="tgx-series ll">
       {view.map(v => (v.it ? <li key={v.it.video_id} className="tgx-s stx-one">{row(v.it, false)}</li>
-        : <Series key={`s:${v.name}`} g={v} places={places} open={q.trim() ? true : openS === v.name} onToggle={() => setOpenS(o => (o === v.name ? null : v.name))} row={row} />))}
+        : <Series key={`s:${v.name}`} g={v} places={places} open={q.trim() ? true : openS === v.name} onToggle={() => setOpenS(o => (o === v.name ? null : v.name))} row={row} show={act.show} />))}
     </ul>
     {!view.length && <p className="tgx-hint">No lesson matches.</p>}
   </>;
 }
 
-function Series({ g, open, onToggle, row, places }) {
+function Series({ g, open, onToggle, row, places, show }) {
   const live = g.rows.filter(r => !IDLE.includes(r.status)).length;
   const seen = g.rows.filter(r => places[r.video_id]).length;
   const book = g.rows.some(r => r.status === 'done' && !r.local);
@@ -72,7 +77,7 @@ function Series({ g, open, onToggle, row, places }) {
     </button>
     {open && <>
       <ol className="tgx-lessons">{g.rows.map(r => <li key={r.video_id}>{row(r, true)}</li>)}</ol>
-      {book && <div className="tgx-s-actions"><a className="btn-ghost" href={studyApi.seriesUrl(g.name)} target="_blank" rel="noopener"><Icon name="book" size={14} /> Open the series as one book</a></div>}
+      {book && <div className="tgx-s-actions"><a className="btn-ghost" {...linkTo({ id: `s:${g.name}`, title: g.name, src: studyApi.seriesUrl(g.name), noPdf: true }, show)}><Icon name="book" size={14} /> Open the series as one book</a></div>}
     </>}
   </li>;
 }
@@ -91,6 +96,8 @@ function Row({ it, name, act, inSeries, place }) {
         {it.quality === 'quick' ? <em className="ph-q">Quick notes</em> : it.quality === 'short' ? <em className="ph-q">Phone AI</em> : null}
         {it.away ? <span>On your PC</span> : place ? <span className="ll-in">{place.pct > 0.02 ? `Read to ${Math.round(place.pct * 100)}%` : 'Opened'}</span> : <span>{it.sections} sections</span>}
         {!inSeries && it.channel ? <span dir="auto"> · {it.channel}</span> : null}
+        {it.getting != null && <span className="stx-check"> · Getting the sound {Math.round(it.getting * 100)}%</span>}
+        {it.sound_error && <em> · The sound did not come. Open ⋯ to try again.</em>}
         {it.check && <span className="stx-check"> · {it.check_note || 'Checking unsure words'}{it.check_progress ? ` ${Math.round(it.check_progress * 100)}%` : '…'}</span>}</>
     : it.status === 'listening' && it.stage === 'loading model' ? (it.note || 'Loading the speech model…')
     : it.status === 'listening' && it.progress ? `Listening · ${Math.round(it.progress * 100)}%` : st.label;
@@ -108,7 +115,7 @@ function Row({ it, name, act, inSeries, place }) {
     <div className={`tgx-l stx-rowd ${done ? 'done' : ''} ${it.away ? 'away' : ''}`}>
       {!done ? <span className="stx-open as-text">{body}</span>
         : it.local ? <button type="button" className="stx-open" onClick={() => act.onOpen(it, place)}>{body}</button>
-        : <a className="stx-open" href={`${studyApi.pageUrl(it.video_id)}${place ? '#go' : ''}`} target="_blank" rel="noopener">{body}</a>}
+        : <a className="stx-open" {...linkTo(lessonRow(it, { src: `${studyApi.pageUrl(it.video_id)}${place ? '#go' : ''}` }), act.show)}>{body}</a>}
       <span className="stx-ctl">
         {live && it.status !== 'paused' && <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'pause')} aria-label="Pause" title="Pause"><Icon name="pause" size={15} /></button>}
         {it.status === 'paused' && <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'resume')} aria-label="Resume" title="Resume"><Icon name="play" size={15} /></button>}
@@ -119,13 +126,14 @@ function Row({ it, name, act, inSeries, place }) {
     </div>
     {open === 'menu' && <div className="ll-menu">
       {done && !it.local && <button type="button" onClick={share}><Icon name="share" size={15} /> Share</button>}
+      {done && it.no_sound && it.getting == null && act.onSound && <button type="button" onClick={pick(act.onSound)}><Icon name="headphones" size={15} /> Get the sound again</button>}
       {done && !it.local && act.onPack && <button type="button" onClick={pick(act.onPack)}><Icon name="layers" size={15} /> Make slides and a guidebook</button>}
       {done && (it.local ? it.quality !== 'full' && act.onFull : act.onRemake) && <button type="button" onClick={pick(it.local ? act.onFull : act.onRemake)}><Icon name="sparkles" size={15} /> {it.local ? 'Make full notes' : 'Make the notes again'}</button>}
       <button type="button" className="danger" onClick={() => setOpen('delete')}><Icon name="trash" size={15} /> Delete…</button>
     </div>}
     {open === 'delete' && <div className="stx-ask" role="group" aria-label="Delete this lesson">
       <p>Delete <b dir="auto">{name}</b>?</p>
-      <p className="tgx-hint">{it.local ? 'It goes away from this phone.' : 'You can bring the notes and the text back in More, Backup. A deleted sound file does not come back.'}</p>
+      <p className="tgx-hint">{it.local ? 'It goes away from this phone.' : 'You can bring the notes and the text back for 30 days: More, then Backup. A deleted sound file does not come back.'}</p>
       <div>
         <button type="button" className="btn-ghost danger" onClick={() => { setOpen(''); act.onControl(it, 'delete'); }}>{it.local ? 'Delete' : 'Notes and text'}</button>
         {!it.local && <button type="button" className="btn-ghost danger" onClick={() => { setOpen(''); act.onControl(it, 'delete', true); }}>Also the sound file</button>}

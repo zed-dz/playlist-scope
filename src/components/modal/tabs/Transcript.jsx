@@ -10,7 +10,7 @@ import { callClaude, parseJsonLoose } from '../../../lib/api.js';
 import { fetchFree, fetchViaSupadata, captionLang, setCaptionLang } from '../../../lib/ingest.js';
 import { fetchUsage } from '../../../lib/usage.js';
 import { Storage } from '../../../lib/storage.js';
-import { slugify } from '../../../lib/format.js';
+import { fileName } from '../../../lib/names.js';
 
 const LANGS = [
   { id: 'auto', label: 'Auto-detect' },
@@ -278,10 +278,10 @@ ${timestampedText(base, 10, 90000)}`,
   const downloadTrack = async (t, fmt) => {
     try {
       const d = await getTrack(t);
-      const name = `${slugify(video.title) || video.id}_${t.lang}${t.kind === 'auto' ? '-auto' : ''}`;
-      if (fmt === 'srt') download(`${name}.srt`, toSRT(d.segments));
-      else if (fmt === 'vtt') download(`${name}.vtt`, toVTT(d.segments), 'text/vtt');
-      else download(`${name}.txt`, d.segments.map(s => s.text).join('\n'));
+      const name = (kind, ext) => fileName({ title: video.title || video.id }, kind, ext, `${t.lang}${t.kind === 'auto' ? ' auto' : ''}`);
+      if (fmt === 'srt') download(name('subs', 'srt'), toSRT(d.segments));
+      else if (fmt === 'vtt') download(name('subs', 'vtt'), toVTT(d.segments), 'text/vtt');
+      else download(name('text', 'txt'), d.segments.map(s => s.text).join('\n'));
     } catch (e) { toast.push(e.message, { type: 'error' }); }
   };
   const pickDefault = (l) => {
@@ -292,17 +292,17 @@ ${timestampedText(base, 10, 90000)}`,
   // ---------------------------------------------------------------- export (respects "hide skipped parts" and the times switch)
   const keep = (s) => !(hiding && inSkip(s.start));
   const visible = hasSegments ? segments.filter(keep) : [];
-  const fileBase = `${video.index || 1}_${slugify(video.title) || video.id}_${lang}`;
+  const fileFor = (kind, ext, l = lang) => fileName({ title: video.title || video.id }, kind, ext, l);
   const plain = hasSegments
     ? visible.map(s => (stamps ? `[${fmtTime(s.start)}] ${s.text}` : s.text)).join('\n')
     : transcriptText(transcriptObj);
   const bilingual = () => base.map((s, i) => ({ ...s, text: `${s.text}\n${second?.[i]?.text || ''}`.trim() })).filter(keep);
   const exportAs = (fmt) => {
-    if (fmt === 'srt') download(`${fileBase}.srt`, toSRT(visible));
-    else if (fmt === 'srt2') download(`${fileBase}+${pairLang}.srt`, toSRT(bilingual()));
-    else if (fmt === 'vtt') download(`${fileBase}.vtt`, toVTT(visible), 'text/vtt');
-    else if (fmt === 'md') download(`${fileBase}.md`, `# ${video.title}\n\n${video.url}\n\n` + (hasSegments ? visible.map(s => `**[${fmtTime(s.start)}]** ${s.text}`).join('\n\n') : plain), 'text/markdown');
-    else download(`${fileBase}.txt`, plain);
+    if (fmt === 'srt') download(fileFor('subs', 'srt'), toSRT(visible));
+    else if (fmt === 'srt2') download(fileFor('subs', 'srt', `${lang} + ${pairLang}`), toSRT(bilingual()));
+    else if (fmt === 'vtt') download(fileFor('subs', 'vtt'), toVTT(visible), 'text/vtt');
+    else if (fmt === 'md') download(fileFor('text', 'md'), `# ${video.title}\n\n${video.url}\n\n` + (hasSegments ? visible.map(s => `**[${fmtTime(s.start)}]** ${s.text}`).join('\n\n') : plain), 'text/markdown');
+    else download(fileFor('text', 'txt'), plain);
   };
   const toggleStamps = () => {
     setStamps(v => { try { localStorage.setItem('ps:stampCopy', v ? '0' : '1'); } catch { /* private mode */ } return !v; });

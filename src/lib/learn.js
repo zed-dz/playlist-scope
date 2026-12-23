@@ -51,27 +51,41 @@ export const Shared = {
 };
 const until = (ms) => AbortSignal.timeout(ms);   // a PC that went away must not freeze the page
 
+// The PC's lessons in memory, and which version they are (the PC sends the 2 MB again only when something changed).
+const VER = 'ps:learn:pcv';
+let pcMem = null, phoneMem = { sig: null, docs: [] }, lastDocs = null, lastFrom = [];
+const mark = (docs) => `${docs.length}:${Math.max(0, ...docs.map(d => d.made || 0))}`;
+export async function setPc(docs, v = '') { pcMem = docs; await Shared.set(PC, docs); await Storage.set(VER, { v, is: mark(docs) }); }
+/** What was shown last, at once (null: nothing yet) */
+export const peekDocs = () => lastDocs;
 let pcAt = 0;
 let asking = null;                    // two panels ask at the same time: one trip to the PC
 /** cached: only what this device already has (at once) */
 export async function loadDocs({ fresh = false, cached = false } = {}) {
-  let pc = (await Shared.get(PC)) || [];
+  let pc = pcMem || (await Shared.get(PC)) || [];
+  if (!Array.isArray(pc)) pc = [];
   if (!cached && engineState.online && (fresh || !pc.length || Date.now() - pcAt > 60000)) {
-    try { asking ||= (async () => { const d = (await eFetch('/api/learn/notes', { signal: until(40000) })).docs || []; pcAt = Date.now();
+    try { asking ||= (async () => {
+      const cloud = !!engineState.health?.cloud, had = cloud ? null : await Storage.get(VER);
+      const r = await eFetch(`/api/learn/notes${had?.v && had.is === mark(pc) ? `?have=${encodeURIComponent(had.v)}` : ''}`, { signal: until(40000) });
+      pcAt = Date.now();
+      if (r.same) return pc;
       // the cloud engine knows only what it made: its lessons join the PC's, they do not replace them
-      const all = engineState.health?.cloud ? [...d, ...(Array.isArray(pc) ? pc : []).filter(o => !d.some(x => x.id === o.id))] : d;
-      await Shared.set(PC, all); return all; })().finally(() => { asking = null; });
+      const d = r.docs || [], all = cloud ? [...d, ...pc.filter(o => !d.some(x => x.id === o.id))] : d;
+      await setPc(all, cloud ? '' : r.v || ''); return all; })().finally(() => { asking = null; });
       pc = await asking; } catch { /* an older engine, or it went away: use the copy */ }
   }
-  if (!Array.isArray(pc)) pc = [];
+  pcMem = pc;
   const have = new Set(pc.map(d => d.id));
-  const mine = [];
-  for (const r of await listNotes()) {
-    if (have.has(r.id)) continue;
-    const d = await Storage.get(jsonKey(r.id));
-    if (d) mine.push(lightFromPhone(r, d));
+  const rows = (await listNotes()).filter(r => !have.has(r.id)), sig = JSON.stringify(rows.map(r => [r.id, r.made, r.title, r.series, r.lesson]));
+  if (sig !== phoneMem.sig) {
+    const mine = [];
+    for (const r of rows) { const d = await Storage.get(jsonKey(r.id)); if (d) mine.push(lightFromPhone(r, d)); }
+    phoneMem = { sig, docs: mine };
   }
-  return [...mine, ...pc];
+  // the same list object when nothing changed: the cards are not worked out again
+  if (!lastDocs || lastFrom[0] !== pc || lastFrom[1] !== phoneMem.docs) { lastFrom = [pc, phoneMem.docs]; lastDocs = [...phoneMem.docs, ...pc]; }
+  return lastDocs;
 }
 
 // ------------------------------------------------------------ cards
@@ -100,6 +114,8 @@ export function verseCard(e) {
 }
 
 // ------------------------------------------------------------ progress
+let lastProg = null;
+export const peekProgress = () => lastProg;
 const EMPTY = () => ({ cards: {}, days: {}, marks: {}, missed: {}, places: {} });
 export async function loadProgress() {
   const p = { ...EMPTY(), ...((await Shared.get(PROG)) || {}) };
@@ -112,7 +128,7 @@ export async function loadProgress() {
     }
     await Shared.set(PROG, p); await Storage.delete(OLD);
   }
-  return p;
+  return (lastProg = p);
 }
 export function mergeProgress(a, b) {
   const out = { ...EMPTY(), ...a, cards: { ...a.cards }, days: { ...a.days }, marks: { ...a.marks }, missed: { ...a.missed }, places: { ...a.places } };
@@ -124,7 +140,7 @@ let chain = Promise.resolve();
 const locked = (fn) => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
 export const saveProgress = (part) => locked(async () => {
   const next = mergeProgress(await loadProgress(), part);
-  await Shared.set(PROG, next);
+  await Shared.set(PROG, next); lastProg = next;
   if (engineState.online) eFetch('/api/learn/progress', { method: 'POST', body: part, signal: until(15000) }).catch(() => {});
   return next;
 });
@@ -135,8 +151,8 @@ export async function syncProgress() {
   try { theirs = await eFetch('/api/learn/progress', { method: 'POST', body: mine, signal: until(15000) }); } catch { return loadProgress(); }
   return locked(async () => {   // a card graded while the PC answered is in the newest copy
     const all = mergeProgress(await loadProgress(), theirs);
-    await Shared.set(PROG, all);
-    return all;
+    if (JSON.stringify(all) !== JSON.stringify(await loadProgress())) await Shared.set(PROG, all);
+    return (lastProg = all);
   });
 }
 

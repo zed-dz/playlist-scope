@@ -3,7 +3,7 @@ import { useState, useCallback, useRef } from 'react';
 import { toPng } from 'html-to-image';
 import Icon from '../../Icon.jsx';
 import { FORMATS, generateVisualization, visualizationToMarkdown } from '../../../lib/visualize.js';
-import { slugify } from '../../../lib/format.js';
+import { fileName } from '../../../lib/names.js';
 import { parseTime, timestampedText, transcriptText } from '../../../lib/transcript.js';
 
 const COLOR_MAP = {
@@ -45,11 +45,12 @@ export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast
     }
   }, [format, hasTranscript, video, text, timed, lang, arabic, toast]);
 
+  const nameOf = (ext) => fileName({ title: video.title || video.id }, FORMATS.find(f => f.id === data.format)?.label || data.format, ext);
   const savePng = async () => {
     if (!canvasRef.current) return;
     try {
       const url = await toPng(canvasRef.current, { pixelRatio: 2, backgroundColor: '#14110f', cacheBust: true });
-      const name = `${slugify(video.title) || video.id}_${data.format}.png`;
+      const name = nameOf('png');
       if (window.PSNative?.saveBase64) window.PSNative.saveBase64(name, 'image/png', url.split(',')[1]);
       else { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }
       toast.push('Saved as image', { type: 'success' });
@@ -64,7 +65,7 @@ export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast
   const exportMarkdown = () => {
     if (!data) return;
     const md = visualizationToMarkdown(data.format, data.body, video);
-    download(`${slugify(video.title)}_${data.format}.md`, md, 'text/markdown');
+    download(nameOf('md'), md, 'text/markdown');
     toast.push('Exported as Markdown', { type: 'success' });
   };
 

@@ -4,6 +4,7 @@ import Icon from '../Icon.jsx';
 import { useToast } from '../Toast.jsx';
 import { callClaude, exportToNotion, exportToDrive, exportToGmail } from '../../lib/api.js';
 import { renderMarkdown, MindmapSVG } from '../../lib/markdown.jsx';
+import { fileName } from '../../lib/names.js';
 import { slugify } from '../../lib/format.js';
 
 export const REPORT_STYLES = [
@@ -146,7 +147,7 @@ Return ONLY the report content in markdown. No preamble, no meta-commentary like
   const exportReport = () => {
     if (!cachedResult) return;
     const scope_label = scope === 'video' ? (data.videos.find(v => v.id === videoId)?.title || 'video') : data.meta.playlist_title;
-    download(`${slugify(scope_label)}_${style}_${language}.md`, cachedResult, 'text/markdown');
+    download(fileName({ title: scope_label }, selectedStyle?.name || style, 'md', selectedLang?.label), cachedResult, 'text/markdown');
     toast.push('Exported as Markdown', { type: 'success' });
   };
 

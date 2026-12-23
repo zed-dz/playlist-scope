@@ -75,7 +75,8 @@ export function connectEngine(url = `http://127.0.0.1:${DEFAULT_PORT}`) {
 }
 export const engineOpenUrl = `http://127.0.0.1:${DEFAULT_PORT}`;
 
-export const engineState = { online: false, health: null, checkedAt: 0, looking: engineAllowed() };
+// The page came from the engine itself: it is there. Two misses turn it off.
+export const engineState = { online: ENGINE_BASE === '', health: null, checkedAt: 0, looking: engineAllowed() };
 const listeners = new Set();
 
 // The Vercel cloud engine stops by itself after its time is up: while the app is open on it,
@@ -127,14 +128,16 @@ export async function probeEngine(timeoutMs = 6000) {
   return engineState.online;
 }
 
-// React hook: live engine status, re-checked every 10 s.
+// React hook: live engine status. One check every 10 s for the whole app, however many parts use it.
+let users = 0, clockId = null;
 export function useEngine() {
   const [state, setState] = useState({ ...engineState });
   useEffect(() => {
     listeners.add(setState);
-    if (Date.now() - engineState.checkedAt > 3000) probeEngine();
-    const id = setInterval(() => probeEngine(), 10000);
-    return () => { listeners.delete(setState); clearInterval(id); };
+    setState({ ...engineState });
+    if (!users && Date.now() - engineState.checkedAt > 3000) probeEngine();
+    if (!users++) clockId = setInterval(() => probeEngine(), 10000);
+    return () => { listeners.delete(setState); if (!--users) clearInterval(clockId); };
   }, []);
   return state;
 }
@@ -271,6 +274,7 @@ export function uploadForTranscription(file, { language = 'auto', onProgress, si
     xhr.onerror = () => reject(new Error('Upload failed: the engine did not answer.'));
     xhr.onabort = () => reject(new Error('stopped'));
     signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    window.__psUp = (window.__psUp || 0) + 1; xhr.onloadend = () => { window.__psUp--; };   // no reload during an upload
     xhr.send(file);
   });
 }
@@ -306,6 +310,11 @@ export const studyApi = {
 };
 
 // A second copy of the lessons (engine/backup.py) and the notes the phone made alone
+export const storageApi = {
+  get: () => eFetch('/api/storage'),
+  clean: (keys) => eFetch('/api/storage/clean', { method: 'POST', body: { keys } }),
+  sound: (id) => eFetch(`/api/storage/sound/${encodeURIComponent(id)}`, { method: 'POST' }),
+};
 export const backupApi = {
   status: () => eFetch('/api/backup'),
   run: () => eFetch('/api/backup/run', { method: 'POST' }),

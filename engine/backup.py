@@ -4,7 +4,9 @@ Plain files, not a zip, so every copy is the exact file and can be opened by han
   <folder>/latest/...            the same files as in the app
   <folder>/older/<day>/...       a file that was changed or deleted later, as it was before
                                  (a second version on one day goes to <day> <time>/...)
-The folder sits in My Drive when there is one, so Google Drive sends it off this PC too.
+It runs only when you press "Back up now": nothing makes a second copy by itself. A lesson pack is saved as its
+words only (the slides and the guidebook are made from them again).
+A deleted lesson waits 30 days in <data>/deleted, so it can come back without any backup.
 Secrets never go in: no phone token, no Telegram login, no keys. The sound files stay out (they are big
 and can be fetched again).
 """
@@ -23,7 +25,7 @@ FOLDERS = ("transcripts", "study", "research", "packs", "phone-notes")
 FILES = ("review.json", "settings.json", "follow.json", "downloads.json", "checked_hadith.json", "hadith_grades.json")
 SKIP = {"_mushaf.json", "_quran.json"}      # downloaded again by itself
 STATE = "backup.json"
-EVERY = 30 * 60
+PACK_NEEDS = {"pack.json", "job.json", "result.json"}
 _lock = threading.Lock()
 _last: dict = {}
 
@@ -43,7 +45,8 @@ def _mine() -> dict[str, Path]:
         root = config.DATA_DIR / name
         if root.is_dir():
             for f in root.rglob("*"):
-                if f.is_file() and f.name not in SKIP and f.suffix != ".tmp" and "_cache" not in f.parts:
+                if (f.is_file() and f.name not in SKIP and f.suffix != ".tmp" and "_cache" not in f.parts
+                        and (name != "packs" or f.name in PACK_NEEDS)):
                     out[f.relative_to(config.DATA_DIR).as_posix()] = f
     for name in FILES:
         f = config.DATA_DIR / name
@@ -81,10 +84,14 @@ def _older(rel: str, src: Path) -> Path | None:
     return base / time.strftime("%Y-%m-%d %H-%M-%S") / rel
 
 
+def _bin() -> Path:
+    return config.DATA_DIR / "deleted"
+
+
 def _roots() -> list[Path]:
     """Every place a copy can be, the newest first."""
     old = folder() / "older"
-    return [folder() / "latest", *(sorted((d for d in old.iterdir() if d.is_dir()), reverse=True) if old.is_dir() else [])]
+    return [_bin(), folder() / "latest", *(sorted((d for d in old.iterdir() if d.is_dir()), reverse=True) if old.is_dir() else [])]
 
 
 def _is_lesson(rel: str) -> bool:
@@ -142,13 +149,13 @@ def run() -> dict:
 
 
 def keep(video_id: str) -> None:
-    """Just before a lesson is deleted: its newest words and notes go to older/, so it can come back."""
+    """Just before a lesson is deleted: its words and notes go to the deleted folder for 30 days, so it can come back."""
     with _lock:
         for name in ("study", "transcripts", "phone-notes"):
             f = config.DATA_DIR / name / f"{video_id}.json"
-            to = _older(f"{name}/{f.name}", f) if f.exists() else None
-            if to:
-                _copy(f, to)
+            if f.exists():
+                _copy(f, _bin() / name / f.name)
+                os.utime(_bin() / name / f.name)     # the 30 days start now
 
 
 def _title(f: Path) -> str:
@@ -168,6 +175,9 @@ def missing() -> list[dict]:
             if f.name.startswith("_") or rel in have or f.stem in out:
                 continue
             out[f.stem] = {"id": f.stem, "title": _title(f) or f.stem, "at": f.stat().st_mtime, "from": root}
+    for f in (_bin() / "transcripts").glob("*.json"):      # words that never had notes
+        if f.stem not in out and f"study/{f.name}" not in have and f"transcripts/{f.name}" not in have:
+            out[f.stem] = {"id": f.stem, "title": _title(f) or f.stem, "at": f.stat().st_mtime, "from": _bin(), "words": True}
     return sorted(out.values(), key=lambda r: -r["at"])
 
 
@@ -200,7 +210,7 @@ def restore(ids: list[str] | None = None) -> dict:
                 src = next((p for r in [m["from"], *roots] if (p := r / name / dst.name).exists()), None)
                 if src and not dst.exists():
                     _copy(src, dst)
-                    n += name == "study"
+                    n += name == ("transcripts" if m.get("words") else "study")
         if want is None:                  # a new PC: progress and settings too
             for root in reversed(roots):
                 f = root / "review.json"
@@ -209,20 +219,20 @@ def restore(ids: list[str] | None = None) -> dict:
                         learn.save_review(json.loads(f.read_text(encoding="utf-8")))
                     except (OSError, ValueError, AttributeError, TypeError):
                         continue
-            for rel, f in _saved(roots[0]).items():
+            for rel, f in _saved(folder() / "latest").items():
                 dst = config.DATA_DIR / rel
                 if not dst.exists():
                     _copy(f, dst)
+    if want is None:
+        threading.Thread(target=_draw_packs, daemon=True).start()
     return {"restored": n}
 
 
-def start() -> None:
-    def go():
-        time.sleep(60)
-        while True:
+def _draw_packs() -> None:
+    """A lesson pack comes back as its words: draw its slides and its guidebook again."""
+    for f in (config.DATA_DIR / "packs").glob("*/pack.json"):
+        if (f.parent / "result.json").exists() and not (f.parent / "deck.pdf").exists():
             try:
-                run()
-            except Exception as e:  # noqa: BLE001  the app must work without a backup disk
-                print(f"backup: {type(e).__name__}: {e}", flush=True)
-            time.sleep(EVERY)
-    threading.Thread(target=go, daemon=True, name="backup").start()
+                __import__("lesson_pack").rerender(f.parent.name)
+            except Exception as e:  # noqa: BLE001   the words are safe; "make again" draws it later
+                print(f"pack {f.parent.name}: {type(e).__name__}: {e}", flush=True)

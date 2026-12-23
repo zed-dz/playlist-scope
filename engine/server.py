@@ -8,6 +8,8 @@ captions, Whisper transcription, AI answers and video clips. Listens on
 """
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import hmac
 import re
@@ -95,6 +97,14 @@ async def guard(request: Request, call_next):
             return JSONResponse({"error": {"type": "forbidden", "message": "missing client header"}}, status_code=403)
     with idle_stop.use(request.url.path):
         return await call_next(request)
+
+
+def _zipped(request: Request, body: bytes, kind: str, headers: dict | None = None) -> Response:
+    """Text goes over the Wi-Fi packed: 5 to 8 times smaller. Only for whole answers, never for sound or video."""
+    h = {"Vary": "Accept-Encoding", **(headers or {})}
+    if len(body) > 2000 and "gzip" in (request.headers.get("accept-encoding") or ""):
+        body, h["Content-Encoding"] = gzip.compress(body, 5), "gzip"
+    return Response(body, media_type=kind, headers=h)
 
 
 # The phone app's visits: when it comes back after a gap (screen off, Wi-Fi lost, app in
@@ -436,6 +446,7 @@ def media_for_video(video_id: str):
     j = downloads.find_file(video_id, "video") or downloads.find_file(video_id)
     if not j:
         raise HTTPException(404, "not downloaded")
+    __import__("storage").played(video_id)
     return FileResponse(j["filepath"])
 
 
@@ -555,8 +566,8 @@ def _folders() -> list[dict]:
         {"key": "uploads", "label": "Uploads (PDF, pictures, recordings)", "path": str(dl / "Uploads")},
         {"key": "transcripts", "label": "Transcripts (word for word)", "path": str(config.TRANSCRIPT_CACHE)},
         {"key": "notes", "label": "Study notes", "path": str(study.STUDY_DIR)},
-        {"key": "backup", "label": "Backup (a second copy of your lessons)", "path": str(__import__("backup").folder())},
-        {"key": "audio", "label": "Audio kept for listening (YouTube)", "path": str(config.AUDIO_CACHE)},
+        {"key": "backup", "label": "Backup (only when you make one)", "path": str(__import__("backup").folder())},
+        {"key": "audio", "label": "Sound from YouTube (to write the words)", "path": str(config.AUDIO_CACHE)},
     ]
 
 
@@ -565,6 +576,33 @@ def _size(p: Path) -> int:
         return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.is_dir() else (p.stat().st_size if p.exists() else 0)
     except OSError:
         return 0
+
+
+@app.get("/api/storage")
+def storage_report():
+    import storage
+    return storage.report(downloads.list())
+
+
+@app.post("/api/storage/clean")
+def storage_clean(data: dict = Body(default={})):
+    """{keys: [sound, cache, left, words]}: only the groups you ticked."""
+    import storage
+    if _busy():
+        raise HTTPException(409, "Fahm is working now. Try again when it is done.")
+    r = storage.clean([str(k) for k in data.get("keys") or []], downloads, _tg)
+    return {**r, **storage.report(downloads.list())}
+
+
+@app.post("/api/storage/sound/{video_id}")
+def storage_sound(video_id: str):
+    """Get a cleaned Telegram sound again."""
+    if not re.fullmatch(r"tg-\d+-\d+", video_id):
+        raise HTTPException(400, "This lesson has no Telegram sound.")
+    try:
+        return _tg().sound_again(video_id, downloads)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/engine/warm")
@@ -999,6 +1037,10 @@ def _study_row(p: Path) -> dict | None:
 
 
 @app.get("/api/study")
+def study_list_zipped(request: Request):
+    return _zipped(request, json.dumps(study_list(), ensure_ascii=False).encode("utf-8"), "application/json")
+
+
 def study_list():
     """Every study document, plus the ones still being made (newest first)."""
     rows = {}
@@ -1047,6 +1089,11 @@ def study_list():
             rows[vid]["check"] = cj["check"]
             rows[vid]["check_progress"] = cj.get("check_progress")
             rows[vid]["check_note"] = cj.get("check_note")
+    here = {j["video_id"] for j in downloads.list() if j.get("status") == "done" and j.get("filepath") and Path(j["filepath"]).exists()}
+    getting = {j["video_id"]: j for j in _tg().list_jobs() if j.get("sound_only") and j["status"] in ("running", "paused", "error")} if "telegram_src" in sys.modules else {}
+    for vid, r in rows.items():         # a Telegram sound that was cleaned: the list offers to get it again
+        if r.get("status") == "done" and vid.startswith("tg-") and vid not in here:
+            rows[vid] = {**r, "no_sound": True, **({} if vid not in getting else {"sound_error": getting[vid]["error"] or "?"} if getting[vid]["status"] == "error" else {"getting": getting[vid]["progress"]})}
     out = sorted(rows.values(), key=lambda r: -(r.get("made") or 0))
     return {"items": out, "jobs": [j for j in source_jobs.list() if time.time() - j["created"] < 6 * 3600]}
 
@@ -1196,14 +1243,15 @@ async def study_control(video_id: str, request: Request):
         study.queue.stop(video_id)
     elif action == "delete":
         removed = []
+        try:
+            __import__("backup").keep(study.path(video_id).stem)   # so it can be brought back
+        except OSError as e:
+            print(f"copy before delete: {e}", flush=True)
+            raise HTTPException(507, "The lesson was not deleted: its 30-day copy could not be saved. Is the disk full?")
         for j in tgjs:
             tg.cancel(j["id"])
         transcriber.forget(video_id)
         study.queue.forget(video_id)
-        try:
-            __import__("backup").keep(study.path(video_id).stem)   # so it can be brought back
-        except OSError as e:
-            print(f"backup before delete: {e}", flush=True)
         for p in (study.path(video_id), cache_path(video_id)):
             if p.exists():
                 p.unlink()
@@ -1284,12 +1332,16 @@ def pack_rerender(pid: str):
 
 # ------------------------------------------------------------ learn: review, tests, ask, saved lines
 @app.get("/api/learn/notes")
-def learn_notes():
+def learn_notes(request: Request, have: str = ""):
     """A small copy of every note (no word-for-word text): the app makes cards and tests from it."""
     import learn
     docs = learn.all_light()
     learn.warm()
-    return {"docs": docs}
+    raw = json.dumps(docs, ensure_ascii=False, separators=(",", ":"))
+    v = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+    if have == v:                       # the phone has exactly these: 2 MB less to send, read and save
+        return {"same": True, "v": v}
+    return _zipped(request, f'{{"v":"{v}","docs":{raw}}}'.encode("utf-8"), "application/json")
 
 
 @app.get("/api/learn/passages")
@@ -1444,7 +1496,7 @@ def phone_note_delete(note_id: str):
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]{0,119}", note_id):
         raise HTTPException(400, "Bad note.")
     import backup
-    backup.keep(note_id)              # the note goes to older/ first
+    backup.keep(note_id)              # 30 days in the deleted folder
     PHONE_NOTES.mkdir(exist_ok=True)
     (PHONE_NOTES / f"{note_id}.json").unlink(missing_ok=True)
     tmp = PHONE_NOTES / "_gone.tmp"
@@ -1481,7 +1533,6 @@ async def phone_note_save(note_id: str, request: Request):
 
 @app.get("/api/study/{video_id}.html")
 def study_html(video_id: str, request: Request):
-    from fastapi.responses import HTMLResponse
     import study_page
     doc = study.load(video_id)
     if not doc:
@@ -1503,8 +1554,9 @@ def study_html(video_id: str, request: Request):
         import learn
         doubts.rank(segs, learn.lesson_words())
     doubt = {i + 1: x["doubt"] for i, x in enumerate(segs) if x.get("doubt")}
-    return HTMLResponse(study_page.render(doc, token=token, media_url=media, doubts=doubt, checked=tr.get("checked"),
-                                          place=None if copy else _place(video_id)))
+    page = study_page.render(doc, token=token, media_url=media, doubts=doubt, checked=tr.get("checked"),
+                             place=None if copy else _place(video_id))
+    return _zipped(request, page.encode("utf-8"), "text/html; charset=utf-8")
 
 
 @app.get("/api/study/{video_id}")
@@ -1633,8 +1685,19 @@ def pack_file(pid: str, name: str, download: int = 0):
     f = (lesson_pack.PACK_DIR / pid / name).resolve()
     if lesson_pack.PACK_DIR.resolve() not in f.parents or not f.exists():
         raise HTTPException(404, "no such file")
-    return FileResponse(f, filename=name if download else None,
-                        content_disposition_type="attachment" if download else "inline")
+    kind = {"deck": "slides", "report": "report"}.get(f.stem) or ("guide" if f.suffix in (".pdf", ".docx") else "")
+    shown = _pack_name(pid, kind, f.suffix[1:]) if kind else name
+    return FileResponse(f, filename=shown, content_disposition_type="attachment" if download else "inline")
+
+
+def _pack_name(pid: str, kind: str, ext: str) -> str:
+    """The name of the lesson the pack was made from, so two guidebooks never look the same."""
+    import aitext
+    j = (packs.get(pid) if packs else None) or {}
+    r, src = j.get("result") or {}, j.get("src") or {}
+    doc = (study.load(src["video_id"]) if src.get("video_id") else None) or {}
+    return aitext.file_name({"series": doc.get("series") or (r.get("title") if r.get("lesson") else ""), "lesson": r.get("lesson") or doc.get("lesson"),
+                             "topic": doc.get("ai_title"), "title": doc.get("title") or src.get("title") or r.get("title")}, kind, ext)
 
 
 # ------------------------------------------------------------ follow (new uploads of a channel or playlist)
@@ -1816,14 +1879,22 @@ DIST = find_dist()
 
 
 @app.get("/{path:path}")
-def spa(path: str):
+def spa(path: str, request: Request):
     if path.startswith("api/"):
         raise HTTPException(404, "unknown api route")
     if not DIST:
         return JSONResponse({"ok": True, "message": "Engine is running. Build the web app (npm run build) to see the UI here."})
     f = (DIST / path).resolve()
     if path and f.is_file() and DIST.resolve() in f.parents:
-        return FileResponse(f)
+        if not path.startswith("assets/"):
+            return FileResponse(f)
+        # a built file has its version in its name: the phone never asks for it twice
+        keep = {"Cache-Control": "public, max-age=31536000, immutable"}
+        if f.suffix not in (".js", ".css"):
+            return FileResponse(f, headers=keep)
+        return _zipped(request, f.read_bytes(), "text/css" if f.suffix == ".css" else "text/javascript", keep)
+    if path.startswith("assets/"):      # a file of an older version: say so, never send the page in its place
+        raise HTTPException(404, "old file")
     return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
 
 
@@ -1844,8 +1915,8 @@ def main():
         for ip in lan_ips():
             print(f"  Phone (same Wi-Fi): http://{ip}:{config.PORT}/  (secret link: Settings > Phone)", flush=True)
     idle_stop.start(_busy, ACCESS_TOKEN)
-    if not ACCESS_TOKEN and os.environ.get("PS_NO_BACKUP") != "1":   # the cloud engine sends its lessons to the PC instead
-        __import__("backup").start()
+    if not ACCESS_TOKEN and os.environ.get("PS_NO_BACKUP") != "1":   # not on a cloud engine or a test copy
+        __import__("storage").start(downloads, _tg, _busy)
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")
 
 

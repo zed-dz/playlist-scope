@@ -6,6 +6,7 @@ import { htmlKey } from '../lib/phoneJobs.js';
 import { copyHtml, copies } from '../lib/keepNotes.js';
 import { saveProgress, savePlace, loadProgress } from '../lib/learn.js';
 import { backupApi, engineState } from '../lib/engine.js';
+import { fileName } from '../lib/names.js';
 
 const LOST = '<p style="font:16px sans-serif;padding:20px">These notes were not found on this phone.</p>';
 async function htmlOf(row) {
@@ -15,16 +16,29 @@ async function htmlOf(row) {
   return LOST;
 }
 
-/** A lesson inside the app: notes made on the phone, and copies of the PC's lessons. row: {id, title, line?, place?} */
+const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const fileOf = (html) => { const m = /<meta name="fahm-file" content="([^"]*)"/.exec(html || ''); return m ? unesc(m[1]) : ''; };
+
+/** A lesson over the app, so the app itself stays loaded and Close is instant.
+ *  row: {id, title, file?, line?, place?}: notes made on the phone, and copies of the PC's lessons.
+ *  With src it is a page of the PC (its address says the place: #go or #l12). noPdf: a page that has its own PDF. */
 export function Viewer({ row, onClose, html: given }) {
   const [html, setHtml] = useState(given || null);
+  const [ready, setReady] = useState(false);
+  const src = row.src || '', first = useRef('');
   const frame = useRef(null), close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => { if (!given) htmlOf(row).then(setHtml); }, [row.id, given]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!given && !src) htmlOf(row).then(setHtml); }, [row.id, given]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const k = (e) => { if (e.key === 'Escape') close.current(); };
+    const k = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();                         // only this window closes, not the one under it
+      try { const w = frame.current?.contentWindow; if (first.current && w.location.pathname !== first.current) { w.history.back(); return; } } catch { /* another site's page */ }
+      close.current();
+    };
+    const was = document.body.style.overflow;
     document.addEventListener('keydown', k); document.body.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', k); document.body.style.overflow = ''; };
+    return () => { document.removeEventListener('keydown', k); document.body.style.overflow = was; };
   }, []);
   // "Save" on a line and your place in the lesson arrive here from the page (engine/study_page.py).
   useEffect(() => {
@@ -32,12 +46,16 @@ export function Viewer({ row, onClose, html: given }) {
       if (e.source !== frame.current?.contentWindow) return;
       const m = e.data?.fahmMark, p = e.data?.fahmPlace;
       if (m && Number.isInteger(m.line)) saveProgress({ marks: { [`${row.id}:${m.line}`]: { at: Date.now(), id: row.id, line: m.line, text: String(m.text).slice(0, 1500), title: row.title, off: false } } });
-      if (p && typeof p === 'object') savePlace(row, p);
+      if (p && typeof p === 'object') savePlace(p.id ? { id: String(p.id), title: String(p.title || '') } : row, p);
     };
     window.addEventListener('message', f); return () => window.removeEventListener('message', f);
   }, [row.id, row.title]); // eslint-disable-line react-hooks/exhaustive-deps
   const loaded = async () => {
+    setReady(true);
     const w = frame.current?.contentWindow, d = frame.current?.contentDocument; if (!w || !d) return;
+    if (native.inApp) w.print = print;                                 // the page's own print button
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !d.querySelector('.fx:not([hidden])')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    if (src) { if (!first.current) first.current = w.location.pathname; return; }
     const place = row.line ? null : (row.place || (await loadProgress()).places[row.id]);
     if (w.fahm) { if (row.line) w.fahm.open(`l${row.line}`); else if (place) w.fahm.go(place); return; }
     // notes made before the page knew about places: one long page
@@ -46,15 +64,21 @@ export function Viewer({ row, onClose, html: given }) {
     if (place?.pct) w.scrollTo(0, place.pct * tall());
     let t = 0; w.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => savePlace(row, { part: 'page', pct: Math.min(1, root.scrollTop / tall()) }), 900); }, { passive: true });
   };
-  const print = () => { if (!native.printToPdf(html, row.title)) frame.current?.contentWindow?.print(); };
+  const print = async () => {
+    if (!native.inApp) { frame.current?.contentWindow?.print(); return; }
+    let page = html, at = src;
+    if (src) { try { at = frame.current.contentWindow.location.href; } catch { /* another address: the first page */ } page = await fetch(at).then(r => r.text()).catch(() => ''); }
+    if (page) native.printToPdf(page, fileOf(page) || row.file || row.title);
+  };
   return <div className="stx-viewer" role="dialog" aria-modal="true" aria-label={row.title}>
     <div className="stx-viewer-bar">
       <button className="btn-ghost" onClick={onClose}><Icon name="x" size={14} /> Close</button>
       <span className="stx-viewer-t" dir="auto">{row.title}</span>
-      <button className="btn-ghost" onClick={print} disabled={!html}><Icon name="download" size={14} /> PDF</button>
+      {row.noPdf ? <span /> : <button className="btn-ghost" onClick={print} disabled={!ready}><Icon name="download" size={14} /> PDF</button>}
     </div>
-    {html ? <iframe ref={frame} title={row.title} onLoad={loaded} srcDoc={html} sandbox="allow-scripts allow-modals allow-same-origin allow-popups" />
-      : <p className="stx-busy" style={{ padding: 20 }}><span className="stx-spin" /> Opening…</p>}
+    {!ready && <p className="stx-busy stx-viewer-w"><span className="stx-spin" /> Opening…</p>}
+    {(src || html) && <iframe ref={frame} title={row.title} onLoad={loaded} {...(src ? { src } : { srcDoc: html })} className={ready ? '' : 'wait'}
+      sandbox="allow-scripts allow-modals allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads" />}
   </div>;
 }
 
@@ -63,6 +87,12 @@ export function useViewer(onClosed) {
   const [row, setRow] = useState(null);
   const done = useRef(onClosed); done.current = onClosed;
   const close = useCallback(() => { setRow(null); done.current?.(); }, []);
-  return [setRow, row && <Viewer key={row.id} row={row} onClose={close} />];
+  return [setRow, row && <Viewer key={row.src || row.id} row={row} onClose={close} />];
 }
 export const canOpenHere = (id) => copies().has(id);
+/** On a phone a page opens over the app. On a big screen it opens in its own tab. */
+export const here = () => native.inApp || window.matchMedia('(max-width: 820px)').matches;
+export const linkTo = (row, show) => ({ href: row.src, target: '_blank', rel: 'noopener',
+  onClick: (e) => { if (show && here() && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); show(row); } } });
+/** What the viewer needs from a row of the lesson list. */
+export const lessonRow = (it, more) => ({ id: it.video_id || it.id, title: it.title, file: fileName(it, 'notes'), ...more });

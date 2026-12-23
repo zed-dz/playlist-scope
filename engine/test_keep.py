@@ -115,7 +115,7 @@ def test_a_deleted_phone_note_stays_deleted(data, monkeypatch):
     assert c.post("/api/backup/phone/n1/delete").status_code == 200
     r = c.get("/api/backup/phone").json()
     assert "n1" not in r["notes"] and r["gone"]["n1"] > 5
-    assert list(backup.folder().rglob("n1.json"))                            # a copy went to older/
+    assert list((data / "deleted").rglob("n1.json"))                        # a copy waits in the deleted folder
     assert c.post("/api/backup/phone/_gone", json={"row": {}}).status_code == 400
 
 

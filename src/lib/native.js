@@ -154,6 +154,9 @@ export const native = {
     return { job, stop: () => { N().recordStop(job); return done; } };
   },
   fileInfo(path) { return parse(N()?.fileInfo?.(path) || '{}', {}); },
+  // What Fahm keeps on this phone (bridge 8). clean('all') also takes the recordings, 'auto' only old files.
+  storage() { return parse(N()?.storage?.() || 'null', null); },
+  clean(how = 'hand') { try { return Number(N()?.cleanUnused?.(how)) || 0; } catch { return 0; } },
   readChunk(path, offset, length) { return N().readFileBase64(path, offset, length); },
   deleteFile(path) { N()?.deleteFile?.(path); },
 

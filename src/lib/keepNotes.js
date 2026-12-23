@@ -6,7 +6,7 @@
 import { Storage } from './storage.js';
 import { listNotes, htmlKey, jsonKey, putNative, importNote, inTurn, raw, GONE } from './phoneJobs.js';
 import { engineState, backupApi } from './engine.js';
-import { loadDocs, loadProgress, saveProgress, Shared } from './learn.js';
+import { loadDocs, loadProgress, saveProgress, setPc, Shared } from './learn.js';
 
 const N = () => (typeof window !== 'undefined' && typeof window.PSNative?.notePut === 'function' ? window.PSNative : null);
 export const inFiles = () => !!N();
@@ -76,7 +76,16 @@ export async function copyLessons(onStep) {
 }
 
 let going = null;
-const notesNow = async () => { try { await matchFiles(); await sendNotes(); } catch { /* the PC went away: next time */ } };
+const CLEANED = 'ps_cleaned_at';
+/** Once a day: sound that no note uses any more goes. Only after the notes are in the app's files. */
+/** True when every note with sound is in the app's own files, where the clean-up looks for the names it must keep. */
+export async function soundIsSafe() { return !(await listNotes()).some(r => r.audio && !r.kept); }
+async function cleanPhone() {
+  if (!window.PSNative?.cleanUnused || window.psBusy?.() || !(await soundIsSafe())) return;
+  try { if (Date.now() - (+localStorage.getItem(CLEANED) || 0) < 864e5) return; localStorage.setItem(CLEANED, String(Date.now())); } catch { return; }
+  window.PSNative.cleanUnused('auto');
+}
+const notesNow = async () => { try { await matchFiles(); await cleanPhone(); await sendNotes(); } catch { /* the PC went away: next time */ } };
 export function syncAll() {
   if (going) return Promise.all([notesNow(), going]);     // a new note does not wait for the long copy of the lessons
   going = (async () => { await notesNow(); await copyLessons().catch(() => {}); window.dispatchEvent(new CustomEvent('ps-copied')); })().finally(() => { going = null; });
@@ -99,7 +108,7 @@ export async function importFile(text) {
     await importNote(x); await inTurn(() => putNative(x.row)); n++;
   }
   if (d.progress) await saveProgress(d.progress);
-  if (Array.isArray(d.pc) && d.pc.length && !((await Shared.get('ps:learn:pc')) || []).length) await Shared.set('ps:learn:pc', d.pc);
+  if (Array.isArray(d.pc) && d.pc.length && !((await Shared.get('ps:learn:pc')) || []).length) await setPc(d.pc);
   await matchFiles();
   return n;
 }

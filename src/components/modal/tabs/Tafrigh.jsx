@@ -3,7 +3,7 @@ import Icon from '../../Icon.jsx';
 import { Storage } from '../../../lib/storage.js';
 import { isRTL, langKey } from '../../../lib/i18n.js';
 import { fmtTime, download } from '../../../lib/transcript.js';
-import { slugify } from '../../../lib/format.js';
+import { fileName } from '../../../lib/names.js';
 import { buildTafrigh, tafrighToMarkdown, TAFRIGH_VERSION } from '../../../lib/tafrigh.js';
 
 // تفريغ — one structured, word-for-word document: summary, key takeaways,
@@ -30,7 +30,7 @@ const richHtml = (s) => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>'
 
 function printDoc(doc, L, video, rtl) {
   const o = doc.overview || {};
-  const html = `<!doctype html><html lang="${esc(doc.lang || 'en')}" dir="${rtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${esc(o.title || video.title)}</title>
+  const html = `<!doctype html><html lang="${esc(doc.lang || 'en')}" dir="${rtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${esc(fileName({ title: video.title }, 'tafrigh'))}</title>
 <style>
 body{font-family:${rtl ? "'Amiri','Traditional Arabic','Segoe UI',serif" : "Georgia,'Segoe UI',serif"};max-width:760px;margin:32px auto;padding:0 20px;color:#1d1d1f;line-height:${rtl ? 2.1 : 1.75};font-size:${rtl ? '18px' : '16px'}}
 h1{font-size:1.7em;margin:0 0 4px}h2{font-size:1.2em;border-bottom:2px solid #d4a373;padding-bottom:4px;margin-top:2em}h3{font-size:1.05em;color:#7a5530;margin-top:1.6em}
@@ -100,7 +100,7 @@ export default function TafrighTab({ video, transcriptObj, lang, onSeek, toast }
         {busy && <button className="btn-ghost" onClick={() => abortRef.current?.abort()}><Icon name="x" size={14} /> {L.stop}</button>}
         {doc && !busy && <>
           <button className="btn-ghost" onClick={copy}><Icon name="copy" size={14} /> {L.copy}</button>
-          <button className="btn-ghost" onClick={() => download(`${slugify(video.title || 'tafrigh')}-tafrigh.md`, tafrighToMarkdown(doc, video), 'text/markdown')}><Icon name="download" size={14} /> {L.md} .md</button>
+          <button className="btn-ghost" onClick={() => download(fileName({ title: video.title }, 'tafrigh', 'md'), tafrighToMarkdown(doc, video), 'text/markdown')}><Icon name="download" size={14} /> {L.md} .md</button>
           <button className="btn-ghost" onClick={() => { if (!printDoc(doc, L, video, rtl)) toast?.push('Allow pop-ups to print', { type: 'warn' }); }}><Icon name="file" size={14} /> {L.print}</button>
         </>}
       </div>
