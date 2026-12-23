@@ -78,7 +78,7 @@ export default function LessonPacks({ toast, request, onRequestDone }) {
           <input className="input-base" inputMode="numeric" value={lesson} onChange={e => setLesson(e.target.value.replace(/\D/g, '').slice(0, 3))} placeholder="1" /></label>
         <input ref={fileRef} type="file" hidden accept=".pdf,.txt" onChange={e => { setMatn(e.target.files?.[0] || null); e.target.value = ''; }} />
         <button type="button" className="btn-ghost lpk-matn" onClick={() => fileRef.current?.click()}>
-          <Icon name="book" size={14} /> <span dir="auto">{matn ? matn.name : 'Printed matn (optional)'}</span>
+          <Icon name="book" size={14} /> <span dir="auto" data-ui>{matn ? matn.name : 'Printed matn (optional)'}</span>
         </button>
       </div>
       <button className="btn-primary" type="submit" disabled={!link.trim() || busy}>
@@ -103,7 +103,7 @@ function Pack({ p, onStop, onDelete }) {
         <button type="button" className="stx-ic del" onClick={() => setAsk(a => !a)} aria-expanded={ask} aria-label="Delete" title="Delete"><Icon name="trash" size={14} /></button>
       </span>
     </div>
-    {LIVE.includes(p.status) && <p className="stx-busy" aria-live="polite"><span className="stx-spin" /> <span dir="auto">{p.stage}</span></p>}
+    {LIVE.includes(p.status) && <p className="stx-busy" aria-live="polite"><span className="stx-spin" /> <span dir="auto" data-ui>{p.stage}</span></p>}
     {p.status === 'error' && <p className="lpk-err">{p.error}</p>}
     {p.status === 'stopped' && <p className="lpk-err">Stopped.</p>}
     {r && <>

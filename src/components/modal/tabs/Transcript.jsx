@@ -478,9 +478,9 @@ ${timestampedText(base, 10, 90000)}`,
           <div className="flex items-center gap-2 mb-2">
             <div className="relative flex-1 min-w-0">
               <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search in transcript…"
-                     className="input-base text-sm" style={{ paddingLeft: 30 }} />
-              <span style={{ position: 'absolute', left: 9, top: 9, color: 'var(--text-3)' }}><Icon name="search" size={13} /></span>
-              {matches && <span className="num text-xs" style={{ position: 'absolute', right: 10, top: 9, color: 'var(--text-2)' }}>{matches.size}</span>}
+                     className="input-base text-sm" style={{ paddingInlineStart: 30 }} />
+              <span style={{ position: 'absolute', insetInlineStart: 9, top: 9, color: 'var(--text-3)' }}><Icon name="search" size={13} /></span>
+              {matches && <span className="num text-xs" style={{ position: 'absolute', insetInlineEnd: 10, top: 9, color: 'var(--text-2)' }}>{matches.size}</span>}
             </div>
             {hasSegments && (
               <button className={`btn-ghost text-xs flex-shrink-0 ${follow ? 'active' : ''}`} onClick={() => setFollow(f => !f)}

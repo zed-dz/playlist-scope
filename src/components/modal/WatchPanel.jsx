@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Modal from '../Modal.jsx';
 import Icon from '../Icon.jsx';
 import { addWatch, removeWatch, markSeen, checkWatchlist } from '../../lib/watchlist.js';
+import { dateLang } from '../../lib/lang.js';
 
 // Followed playlists and channels, with the videos you have not seen yet.
 export default function WatchPanel({ list, setList, onClose, onRead, toast }) {
@@ -67,7 +68,7 @@ export default function WatchPanel({ list, setList, onClose, onRead, toast }) {
               <div className="min-w-0">
                 <div className="text-sm font-medium truncate" style={{ color: 'var(--text-0)' }} dir="auto">{w.title}</div>
                 <div className="text-xs" style={{ color: 'var(--text-3)' }}>
-                  {w.kind === 'channel' ? 'Channel' : 'Playlist'} · checked {new Date(w.lastCheck).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {w.kind === 'channel' ? 'Channel' : 'Playlist'} · checked {new Date(w.lastCheck).toLocaleTimeString(dateLang(), { hour: '2-digit', minute: '2-digit' })}
                   {w.error && <span style={{ color: 'var(--accent-bright)' }}> · {w.error}</span>}
                 </div>
               </div>

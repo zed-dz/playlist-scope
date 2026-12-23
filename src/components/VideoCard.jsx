@@ -20,7 +20,7 @@ export default function VideoCard({ video, onOpen, query, isBookmarked, isSelect
           </div>
         )}
         {selectMode && (
-          <div className="bookmark-overlay" style={{ right: 6, left: 'auto', background: isSelected ? 'var(--accent)' : 'rgba(0,0,0,0.85)' }}>
+          <div className="bookmark-overlay" style={{ insetInlineEnd: 6, insetInlineStart: 'auto', background: isSelected ? 'var(--accent)' : 'rgba(0,0,0,0.85)' }}>
             <Icon name={isSelected ? 'check' : 'plus'} size={14} className={isSelected ? '' : 'opacity-70'} />
           </div>
         )}

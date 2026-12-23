@@ -92,3 +92,13 @@ shell (`--ez shell false` goes back to normal). If an APK was built without `dis
 ## Voice (bridge 5)
 - `PSNative.speak(job, text, lang, rate)` -> the phone's own voice reads the text; `done` when it ends or is stopped,
   `error {message}` when the phone has no voice for the language. `PSNative.stopSpeak()` stops it. Code: `Speak.kt`.
+
+## Notes and the reminder (bridge 7)
+- `PSNative.notePut(id, metaJson, bodyJson)` -> true when saved; `noteList()` -> JSON `[{id, kind:"mine"|"pc"|"gone", made}]`;
+  `noteGet(id)` -> bodyJson or `""`; `noteDelete(id)`. Plain files in `filesDir/notes`. "mine" = made on this phone,
+  "pc" = a copy of a PC lesson for reading without the PC,
+  "gone" = you deleted it (made = when).
+- `PSNative.setReminder(at, title, text)` -> one notification a day at `HH:MM` (`""` = off). It stays quiet when
+  `learn-progress.json` shows cards done that day. False = Android does not allow notifications. `getReminder()` -> `HH:MM` or `""`.
+  Code: `Remind.kt`. A tap runs `window.psToday()`.
+- The Back button calls `window.psBack()`: true = the page did something, else the app goes back or closes.

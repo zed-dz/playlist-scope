@@ -1,3 +1,4 @@
+import { download } from '../../lib/transcript.js';
 import { useState } from 'react';
 import Icon from '../Icon.jsx';
 import { useToast } from '../Toast.jsx';
@@ -144,13 +145,8 @@ Return ONLY the report content in markdown. No preamble, no meta-commentary like
 
   const exportReport = () => {
     if (!cachedResult) return;
-    const blob = new Blob([cachedResult], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const scope_label = scope === 'video' ? (data.videos.find(v => v.id === videoId)?.title || 'video') : data.meta.playlist_title;
-    a.href = url;
-    a.download = `${slugify(scope_label)}_${style}_${language}.md`;
-    a.click();
+    download(`${slugify(scope_label)}_${style}_${language}.md`, cachedResult, 'text/markdown');
     toast.push('Exported as Markdown', { type: 'success' });
   };
 

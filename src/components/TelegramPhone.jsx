@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import Icon from './Icon.jsx';
 import * as tg from '../lib/tgPhone.js';
 import { native } from '../lib/native.js';
+import { dateLang } from '../lib/lang.js';
 
 // Telegram on the phone, with no PC: log in with mtcute (lib/tgPhone.js), pick
 // a channel, then "Make notes" downloads a lesson on the phone and hands it to
@@ -15,7 +16,7 @@ const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'nul
 const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* full */ } };
 const mb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b ? `${Math.max(1, Math.round(b / 1e3))} KB` : '');
 const dur = (s) => { s = Math.round(s || 0); if (!s) return ''; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${m} min` : m ? `${m} min` : `${s} s`; };
-const day = (t) => new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const day = (t) => new Date(t * 1000).toLocaleDateString(dateLang() || 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const goStudy = () => window.dispatchEvent(new CustomEvent('ps-go-tab', { detail: 'study' }));
 const KIND_LABEL = { audio: 'Audio', voice: 'Voice note', video: 'Video', pdf: 'PDF' };
 

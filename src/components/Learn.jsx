@@ -1,24 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
+import { Empty } from './tabs/Study.jsx';
 import { native, blobToB64 } from '../lib/native.js';
 import { useEngine } from '../lib/engine.js';
 import { onNotes } from '../lib/phoneJobs.js';
 import { download } from '../lib/transcript.js';
 import * as L from '../lib/learn.js';
+import { lessonNames, arNum, isAr } from '../lib/names.js';
+import { useViewer, canOpenHere } from './Viewer.jsx';
 
 // Learn: what a student does once the notes are made. The same card on the PC, on the phone with the
 // PC, and on the phone alone. Review · Test · Ask · Listen · Linked lessons · Saved lines · Exports.
-export default function Learn({ toast, onOpen, sig = '' }) {
+// part "today": your lesson, your cards. part "tools": listen, linked lessons, exports.
+export default function Learn({ toast, part = 'today', onGoTab, sig = '' }) {
   const engine = useEngine();
   const [docs, setDocs] = useState(null);
   const [prog, setProg] = useState(null);
   const [from, setFrom] = useState('');          // '' = every lesson, else a series name
   const [view, setView] = useState('');          // review | test | ask
+  const [show, viewer] = useViewer(() => L.syncProgress().then(setProg));
 
   const load = useCallback(async () => {
+    L.loadDocs({ cached: true }).then(d => d.length && setDocs(o => o || d));                      // yesterday's list at once, the new one when it comes
+    L.loadProgress().then(p => setProg(o => o || p));
     await Promise.all([L.loadDocs({ fresh: true }).then(setDocs), L.syncProgress().then(setProg)]);   // each on its own: a slow list must not bring old progress back
   }, []);
-  useEffect(() => { load().catch(() => { setDocs([]); setProg({ cards: {}, days: {}, marks: {}, missed: {} }); }); }, [load, engine.online, sig]);
+  useEffect(() => { load().catch(() => { setDocs([]); setProg({ cards: {}, days: {}, marks: {}, missed: {}, places: {} }); }); }, [load, engine.online, sig]);
   useEffect(() => onNotes(() => { load().catch(() => {}); }), [load]);
   // A line saved on a study page in another tab shows up when you come back.
   useEffect(() => { const f = () => { if (!document.hidden) L.syncProgress().then(setProg); }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, []);
@@ -27,25 +34,32 @@ export default function Learn({ toast, onOpen, sig = '' }) {
   const mine = useMemo(() => (docs || []).filter(d => !from || d.series === from), [docs, from]);
   const cards = useMemo(() => L.cardsOf(mine), [mine]);
   const plan = useMemo(() => (prog ? L.plan(cards, prog) : null), [cards, prog]);
-  const open = useCallback((id, line) => {
+  const open = useCallback((id, line, place) => {
     const d = (docs || []).find(x => x.id === id);
-    if (d?.onPhone && onOpen) { setView(''); onOpen(id, line); return; }
-    if (engine.online) { window.open(L.openUrl(id, line), '_blank', 'noopener'); return; }
+    if (d?.onPhone || (!engine.online && canOpenHere(id))) { setView(''); show({ id, title: d?.title || '', line, place }); return; }
+    if (engine.online) { window.open(place ? `${L.openUrl(id)}#go` : L.openUrl(id, line), '_blank', 'noopener'); return; }
     toast?.push('This lesson is on your PC. It opens when the PC is on.', { type: 'info' });
-  }, [docs, onOpen, engine.online, toast]);
+  }, [docs, engine.online, toast, show]);
 
-  if (!docs || !plan) return docs === null ? <p className="tgx-hint">Getting your cards…</p> : null;
-  if (!docs.length) return null;
+  if (!docs || !plan) return docs === null ? <p className="tgx-hint">Getting your lessons…</p> : null;
+  if (!docs.length) return part === 'today' ? <Empty onGoTab={onGoTab} /> : null;
+  if (part === 'tools') return <section className="lrn" aria-label="Study tools">
+    <Listen engine={engine.online} docs={docs} toast={toast} />
+    <Linked docs={docs} open={open} />
+    <Exports docs={docs} cards={cards} toast={toast} />
+    {viewer}
+  </section>;
   const done = prog.days[L.today()] || 0, days = L.streak(prog.days);
   const next = Math.min(L.SESSION, plan.queue.length);
 
-  return <section className="lrn" aria-label="Learn">
+  return <section className="lrn" aria-label="Today">
+    <Continue docs={docs} prog={prog} open={open} />
     <div className="lrn-top">
-      <h3 className="stx-sub">Learn</h3>
+      <h3 className="stx-sub">Review</h3>
       <span className="lrn-day">{done ? `${done} reviewed today` : 'Nothing reviewed today'}{days > 1 ? ` · ${days} days in a row` : ''}</span>
     </div>
     {series.length > 0 && <label className="lrn-from"><span className="sr-only">Lessons to learn from</span>
-      <select value={from} onChange={e => setFrom(e.target.value)} dir="auto">
+      <select value={from} onChange={e => setFrom(e.target.value)}>
         <option value="">All lessons ({docs.length})</option>
         {series.map(s => <option key={s} value={s}>{s} ({docs.filter(d => d.series === s).length})</option>)}
       </select></label>}
@@ -58,14 +72,45 @@ export default function Learn({ toast, onOpen, sig = '' }) {
       <button className="stx-tile" type="button" onClick={() => setView('test')}><Icon name="target" size={18} /><span><b>Practice test</b><small>10 questions, or only your mistakes</small></span></button>
       <button className="stx-tile" type="button" onClick={() => setView('ask')}><Icon name="message" size={18} /><span><b>Ask your notes</b><small>Each answer shows its line</small></span></button>
     </div>
-    <Listen engine={engine.online} docs={mine} toast={toast} />
     <Saved marks={prog.marks} open={open} onRemove={async (k, m) => setProg(await L.saveProgress({ marks: { [k]: { ...m, at: Date.now(), off: true } } }))} />
-    <Linked docs={docs} open={open} />
-    <Exports docs={mine} cards={cards} toast={toast} />
+    <Reminder toast={toast} />
+    {viewer}
     {view === 'review' && <Review queue={plan.queue} prog={prog} setProg={setProg} open={open} onClose={() => setView('')} />}
     {view === 'test' && <Test docs={mine} all={docs} prog={prog} setProg={setProg} open={open} onClose={() => setView('')} />}
     {view === 'ask' && <Ask ids={from ? new Set(mine.map(d => d.id)) : null} from={from} open={open} onClose={() => setView('')} />}
   </section>;
+}
+
+// ------------------------------------------------------------ your lesson
+const PARTS = { sum: 'Summary', map: 'Map', rul: 'Rulings', ev: 'Evidence', res: 'Research', matn: 'Full text', rev: 'Review' };
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function Continue({ docs, prog, open }) {
+  const w = useMemo(() => L.whereToGo(docs, prog), [docs, prog]);
+  const names = useMemo(() => lessonNames(docs), [docs]);
+  if (!w.now) return null;
+  const d = w.now, p = w.place, name = names.get(d.id) || d.title;
+  const num = (x) => (x.lesson ? (isAr(x.series) ? `الدرس ${arNum(x.lesson)}` : `Lesson ${x.lesson}`) : '');
+  const where = p && [PARTS[p.part], p.part === 'matn' && p.line ? `line ${p.line}` : '', p.sec ? clock(p.sec) : ''].filter(Boolean);
+  return <div className="go">
+    <button type="button" className="go-now" onClick={() => open(d.id, null, p)}>
+      {d.series && <span className="go-s" dir="auto">{d.series}{d.lesson ? ` · ${num(d)}` : ''}</span>}
+      <b className="go-t" dir="auto">{name}</b>
+      {p?.pct > 0.02 && <span className="tgx-meter" aria-hidden><i style={{ width: `${Math.round(p.pct * 100)}%` }} /></span>}
+      <span className="go-a"><Icon name="play" size={15} /> <span>{p ? 'Continue' : 'Start'}</span>{where?.length > 0 && <small>{where.map((x, i) => <span key={i}>{x}</span>)}</small>}</span>
+    </button>
+    {w.next && <button type="button" className="go-next" onClick={() => open(w.next.id, null, prog.places?.[w.next.id])}><small>Next</small><span dir="auto">{num(w.next)}{names.get(w.next.id) !== num(w.next) ? ` · ${names.get(w.next.id)}` : ''}</span></button>}
+  </div>;
+}
+
+// ------------------------------------------------------------ reminder (phone app)
+function Reminder({ toast }) {
+  const [at, setAt] = useState(() => native.reminder());      // '' or 'HH:MM'
+  if (!native.canRemind) return null;
+  const set = (v) => { const ok = native.setReminder(v); setAt(native.reminder()); if (v && !ok) toast?.push('Allow notifications for Fahm in the phone settings.', { type: 'error' }); };
+  return <div className="remind"><Icon name="bell" size={17} />
+    <label htmlFor="rem"><b>Remind me every day</b><small>Only when you did not review yet</small></label>
+    {at && <input type="time" value={at} onChange={e => e.target.value && set(e.target.value)} aria-label="Time" />}
+    <input id="rem" type="checkbox" role="switch" className="sw" checked={!!at} onChange={e => set(e.target.checked ? '19:00' : '')} /></div>;
 }
 
 function Sheet({ title, onClose, label, children }) {
@@ -81,7 +126,7 @@ function Sheet({ title, onClose, label, children }) {
   return <div className="stx-viewer sx-rev" role="dialog" aria-modal="true" aria-label={label} ref={box}>
     <div className="stx-viewer-bar">
       <button className="btn-ghost" type="button" onClick={onClose}><Icon name="x" size={14} /> Close</button>
-      <span className="stx-viewer-t" dir="auto">{title}</span><span />
+      <span className="stx-viewer-t" dir="auto" data-ui>{title}</span><span />
     </div>
     {children}
   </div>;
@@ -126,7 +171,7 @@ function Review({ queue: all, prog, setProg, open, onClose }) {
         <small className="lrn-src" dir="auto">{c.kind === 'verse' ? c.ref : c.title}</small>
         {shown && <div aria-live="polite" className="lrn-ans">
           {c.back && <p className={c.kind === 'verse' ? 'lrn-q' : 'sx-back'} dir="auto">{c.back}</p>}
-          {c.said && <blockquote className="lrn-said" dir="auto"><small>{c.back ? 'Said in the lesson' : 'The answer is in these words'}</small>{c.said}</blockquote>}
+          {c.said && <blockquote className="lrn-said" dir="auto"><small data-ui>{c.back ? 'Said in the lesson' : 'The answer is in these words'}</small>{c.said}</blockquote>}
           <button className="btn-ghost sx-src" type="button" onClick={() => open(c.noteId, c.at)}><Icon name="book" size={14} /> Open the lesson{c.at ? ` at line ${c.at}` : ''}</button>
         </div>}
         <div className="sx-grades">
@@ -205,7 +250,7 @@ function Ask({ ids, from, open, onClose }) {
         <small>Written by AI from the lines below. Check the line before you rely on it.</small></div>
         : <p className="tgx-hint">{r.hits.length ? WHY[r.why] : 'Nothing in your notes matches this question.'}</p>}
       <ol className="lrn-srcs">{used.map(n => { const h = r.hits[n - 1]; return h && <li key={n} id={`src-${n}`}><button type="button" onClick={() => open(h.id, h.line)}>
-        <span className="sx-hit-t" dir="auto">{n} · {h.title}{h.line ? ` · line ${h.line}` : ''}{h.kind === 'said' ? '' : ' · from the notes'}</span><span className="sx-hit-x" dir="auto">{h.text}{r.parts.length && h.more ? ` ${h.more}` : ''}</span></button></li>; })}</ol>
+        <span className="sx-hit-t" dir="auto">{n} · {h.title}{h.line ? <i data-ui> · line {h.line}</i> : null}{h.kind === 'said' ? null : <i data-ui> · from the notes</i>}</span><span className="sx-hit-x" dir="auto">{h.text}{r.parts.length && h.more ? ` ${h.more}` : ''}</span></button></li>; })}</ol>
     </div>}
   </div></Sheet>;
 }

@@ -151,14 +151,22 @@ def body_or_400(data: dict, *keys):
 
 
 # ------------------------------------------------------------ health/settings
-_health_slow: dict = {"at": 0.0, "data": {}}
+_health_slow: dict = {"at": 0.0, "data": {}, "run": None}
 
 
 def _health_static() -> dict:
-    """The slow parts of the health check (GPU probe, model folder scan, local AI probe),
-    cached for 60 s so the 10-second status ping stays instant and never times out."""
-    if time.time() - _health_slow["at"] < 60 and _health_slow["data"]:
-        return _health_slow["data"]
+    """The slow parts of the health check (GPU probe, model folder scan, local AI probe) take up to 5 s.
+    They run in their own thread, once a minute: the app waits 1.5 s for this answer before it says "PC off"."""
+    t = _health_slow["run"]
+    if time.time() - _health_slow["at"] > 60 and not (t and t.is_alive()):
+        t = _health_slow["run"] = threading.Thread(target=_health_look, daemon=True)
+        t.start()
+    if not _health_slow["data"] and t:
+        t.join(0.6)
+    return _health_slow["data"] or {"gpu": None, "whisper_models_cached": [], "local_ai": None, "llm_providers": []}
+
+
+def _health_look():
     gpu = None
     try:
         import ctranslate2
@@ -170,7 +178,6 @@ def _health_static() -> dict:
     data = {"gpu": gpu, "whisper_models_cached": cached, "local_ai": llm.find_local(start=False),
             "llm_providers": llm.providers_summary()}
     _health_slow.update(at=time.time(), data=data)
-    return data
 
 
 @app.get("/api/engine/health")
@@ -548,6 +555,7 @@ def _folders() -> list[dict]:
         {"key": "uploads", "label": "Uploads (PDF, pictures, recordings)", "path": str(dl / "Uploads")},
         {"key": "transcripts", "label": "Transcripts (word for word)", "path": str(config.TRANSCRIPT_CACHE)},
         {"key": "notes", "label": "Study notes", "path": str(study.STUDY_DIR)},
+        {"key": "backup", "label": "Backup (a second copy of your lessons)", "path": str(__import__("backup").folder())},
         {"key": "audio", "label": "Audio kept for listening (YouTube)", "path": str(config.AUDIO_CACHE)},
     ]
 
@@ -981,7 +989,7 @@ def _study_row(p: Path) -> dict | None:
         d = __import__("json").loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    row = {"video_id": d.get("video_id"), "title": d.get("title") or d.get("ai_title") or "", "series": d.get("series") or "",
+    row = {"video_id": d.get("video_id"), "title": d.get("title") or d.get("ai_title") or "", "topic": d.get("ai_title") or "", "series": d.get("series") or "",
            "lesson": d.get("lesson"), "channel": d.get("channel") or "", "source": d.get("source") or "",
            "made": d.get("made"), "ui": d.get("ui") or "ar", "summary": (d.get("summary") or "")[:220],
            "sections": len(d.get("sections") or []), "evidence": len(d.get("evidence") or []),
@@ -1000,8 +1008,10 @@ def study_list():
         r = _study_row(p)
         if r and r["video_id"]:
             rows[r["video_id"]] = r
-    with study.queue.lock:
-        pending = [(v, dict(i)) for v, i in study.queue.items.items() if i["status"] != "done"]
+    pending = []
+    if study.queue:
+        with study.queue.lock:
+            pending = [(v, dict(i)) for v, i in study.queue.items.items() if i["status"] != "done"]
     tjobs = {j["video_id"]: j for j in transcriber.list() if j["status"] in ("queued", "running", "error", "paused")}
     checks = {j["video_id"]: j for j in transcriber.list() if j.get("check") in ("waiting", "running")}
     for vid, it in pending:
@@ -1190,6 +1200,10 @@ async def study_control(video_id: str, request: Request):
             tg.cancel(j["id"])
         transcriber.forget(video_id)
         study.queue.forget(video_id)
+        try:
+            __import__("backup").keep(study.path(video_id).stem)   # so it can be brought back
+        except OSError as e:
+            print(f"backup before delete: {e}", flush=True)
         for p in (study.path(video_id), cache_path(video_id)):
             if p.exists():
                 p.unlink()
@@ -1369,6 +1383,102 @@ async def transcript_fix(video_id: str, request: Request):
     return {"ok": True, "text": seg["text"], "left": sum(len(x.get("doubt") or []) for x in segs)}
 
 
+def _place(video_id: str) -> dict | None:
+    import learn
+    return learn.load_review()["places"].get(video_id)
+
+
+@app.post("/api/learn/place")
+async def learn_place(request: Request):
+    import learn
+    try:
+        return learn.place(await request.json())
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(400, "Bad place.")
+
+
+@app.get("/api/backup")
+def backup_status(request: Request):
+    import backup
+    return {**backup.status(), "can_open": config.HOST in LOCAL_HOSTS or _from_this_pc(request)}
+
+
+@app.post("/api/backup/run")
+def backup_run():
+    import backup
+    backup.run()
+    return backup.status()
+
+
+@app.post("/api/backup/restore")
+def backup_restore(data: dict = Body(default={})):
+    import backup
+    return backup.restore(data.get("ids") or None)
+
+
+PHONE_NOTES = config.DATA_DIR / "phone-notes"
+
+
+@app.get("/api/backup/phone")
+def phone_notes():
+    """The notes the phone made alone and sent here for safety: id -> when they were made."""
+    out = {}
+    for f in PHONE_NOTES.glob("*.json"):
+        try:
+            out[f.stem] = json.loads(f.read_text(encoding="utf-8"))["row"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return {"notes": out, "gone": _phone_gone()}
+
+
+def _phone_gone() -> dict:
+    """id -> when you deleted it. The phone does not send it again."""
+    try:
+        return json.loads((PHONE_NOTES / "_gone.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+@app.post("/api/backup/phone/{note_id}/delete")
+def phone_note_delete(note_id: str):
+    if not re.fullmatch(r"[A-Za-z0-9][\w.-]{0,119}", note_id):
+        raise HTTPException(400, "Bad note.")
+    import backup
+    backup.keep(note_id)              # the note goes to older/ first
+    PHONE_NOTES.mkdir(exist_ok=True)
+    (PHONE_NOTES / f"{note_id}.json").unlink(missing_ok=True)
+    tmp = PHONE_NOTES / "_gone.tmp"
+    tmp.write_text(json.dumps({**_phone_gone(), note_id: time.time() * 1000}), encoding="utf-8")
+    tmp.replace(PHONE_NOTES / "_gone.json")
+    return {"ok": True}
+
+
+@app.get("/api/backup/phone/{note_id}")
+def phone_note(note_id: str):
+    f = PHONE_NOTES / f"{note_id}.json"
+    if not re.fullmatch(r"[\w.-]{1,120}", note_id) or not f.is_file():
+        raise HTTPException(404, "This note is not in the backup.")
+    return FileResponse(f, media_type="application/json")
+
+
+@app.post("/api/backup/phone/{note_id}")
+async def phone_note_save(note_id: str, request: Request):
+    raw = await request.body()
+    if not re.fullmatch(r"[A-Za-z0-9][\w.-]{0,119}", note_id) or len(raw) > 40_000_000:
+        raise HTTPException(400, "Bad note.")
+    try:
+        ok = isinstance(json.loads(raw)["row"], dict)
+    except (ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise HTTPException(400, "Bad note.")
+    PHONE_NOTES.mkdir(exist_ok=True)
+    tmp = PHONE_NOTES / f"{note_id}.tmp"
+    tmp.write_bytes(raw)
+    tmp.replace(PHONE_NOTES / f"{note_id}.json")
+    return {"ok": True}
+
+
 @app.get("/api/study/{video_id}.html")
 def study_html(video_id: str, request: Request):
     from fastapi.responses import HTMLResponse
@@ -1376,11 +1486,12 @@ def study_html(video_id: str, request: Request):
     doc = study.load(video_id)
     if not doc:
         raise HTTPException(404, "These notes are not made yet.")
-    if not doc.get("recap") and (doc.get("ui") or "ar") == "ar":
+    copy = "copy" in request.query_params   # a page the phone keeps: no key in it, and no sound (that stays here)
+    if not copy and not doc.get("recap") and (doc.get("ui") or "ar") == "ar":
         study.recap_later(video_id)   # older notes: the recap is made in the background
-    token = request.query_params.get("token", "")
+    token = "" if copy else request.query_params.get("token", "")
     media = ""
-    if downloads.find_file(video_id):
+    if not copy and downloads.find_file(video_id):
         media = f"/api/media/video/{video_id}" + (f"?token={token}" if token else "")
     tr = load_cached(video_id) or {}
     segs = [x for x in (tr.get("segments") or []) if str(x.get("text", "")).strip()]
@@ -1388,8 +1499,12 @@ def study_html(video_id: str, request: Request):
     hist = doubts.history()
     if hist:  # your earlier picks, on older lessons too (the file is not changed)
         doubts.learn(segs, hist)
+    if any(x.get("doubt") for x in segs):
+        import learn
+        doubts.rank(segs, learn.lesson_words())
     doubt = {i + 1: x["doubt"] for i, x in enumerate(segs) if x.get("doubt")}
-    return HTMLResponse(study_page.render(doc, token=token, media_url=media, doubts=doubt, checked=tr.get("checked")))
+    return HTMLResponse(study_page.render(doc, token=token, media_url=media, doubts=doubt, checked=tr.get("checked"),
+                                          place=None if copy else _place(video_id)))
 
 
 @app.get("/api/study/{video_id}")
@@ -1729,6 +1844,8 @@ def main():
         for ip in lan_ips():
             print(f"  Phone (same Wi-Fi): http://{ip}:{config.PORT}/  (secret link: Settings > Phone)", flush=True)
     idle_stop.start(_busy, ACCESS_TOKEN)
+    if not ACCESS_TOKEN and os.environ.get("PS_NO_BACKUP") != "1":   # the cloud engine sends its lessons to the PC instead
+        __import__("backup").start()
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning")
 
 

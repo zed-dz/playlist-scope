@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 import { friendly } from '../Toast.jsx';
-import { useEngine, studyApi, uploadForTranscription, fixStats } from '../../lib/engine.js';
-import PhoneStudy, { Viewer } from '../PhoneStudy.jsx';
-import { listNotes } from '../../lib/phoneJobs.js';
+import { useEngine, studyApi, ENGINE_BASE, uploadForTranscription, fixStats, backupApi } from '../../lib/engine.js';
+import PhoneStudy, { AddHead, Explore } from '../PhoneStudy.jsx';
+import LessonList, { IDLE } from '../LessonList.jsx';
+import { useViewer } from '../Viewer.jsx';
+import { useProgress } from '../../hooks/useProgress.js';
+import { listNotes, onNotes, removeNote } from '../../lib/phoneJobs.js';
+import Backup from '../Backup.jsx';
+import More from '../More.jsx';
 import LessonPacks from '../LessonPacks.jsx';
 import Learn from '../Learn.jsx';
 import Following from '../Following.jsx';
@@ -13,40 +18,10 @@ import Following from '../Following.jsx';
 // The PC reads or listens, writes the full text word for word, and makes a
 // study document: summary, mind map, evidence, rulings, review questions.
 
-const STATE = {
-  queued: { label: 'Waiting', cls: 'wait' },
-  listening: { label: 'Listening', cls: 'run' },
-  notes: { label: 'Writing notes', cls: 'run' },
-  done: { label: 'Read', cls: 'done' },
-  error: { label: 'Failed', cls: 'err' },
-  paused: { label: 'Paused', cls: 'wait' },
-  stopped: { label: 'Stopped', cls: 'err' },
-};
-const IDLE = ['done', 'error', 'stopped'];
-const SOURCES = [
-  { id: 'all', label: 'All' },
-  { id: 'youtube', label: 'YouTube', icon: 'youtube' },
-  { id: 'telegram', label: 'Telegram', icon: 'send' },
-  { id: 'web', label: 'Web pages', icon: 'globe' },
-  { id: 'book', label: 'Books & PDF', icon: 'book' },
-  { id: 'pictures', label: 'Pictures', icon: 'camera' },
-  { id: 'file', label: 'Files', icon: 'file' },
-];
-const ICON = { youtube: 'youtube', telegram: 'send', web: 'globe', book: 'book', pictures: 'camera', file: 'file', link: 'link' };
 const MEDIA_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|webm|mp4|mkv|mov|avi)$/i;
 const DOC_EXT = /\.(pdf|epub|docx|txt|md|html?|jpe?g|png|webp|bmp|gif)$/i;
 const MAX_JSON_MB = 150;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const arNum = (n) => String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
-const isAr = (s) => /[؀-ۿ]/.test(s || '');
-
-function srcOf(it) {
-  if (it.source) return it.source === 'captions' ? 'youtube' : it.source;
-  if (String(it.video_id).startsWith('tg-')) return 'telegram';
-  if (/^[\w-]{11}$/.test(it.video_id)) return 'youtube';
-  return 'file';
-}
-
 function toB64(file) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -56,17 +31,27 @@ function toB64(file) {
   });
 }
 
-export default function StudyTab({ toast, onGoTab }) {
+/** A note made on the phone, as a row of the lesson list. */
+export const phoneItem = (r) => ({ video_id: r.id, title: r.title, topic: '', series: r.series || '', lesson: r.lesson, source: r.source, status: 'done',
+  made: (r.made || 0) / 1000, sections: r.sections || 0, evidence: r.evidence || 0, quality: r.quality, channel: '', local: true, row: r });
+
+// One screen, four faces (view): today | lessons | add | more. It stays mounted, so an upload or a
+// recording goes on when you look at another tab.
+export default function StudyTab(props) {
+  const { toast, onGoTab, view = 'today' } = props;
   const engine = useEngine();
-  const [link, setLink] = useState(() => { try { return localStorage.getItem('ps_study_link') || ''; } catch { return ''; } }); // the phone view reads it too, so it is cleared only when used
+  // The phone's own screen stays while it records or works, also when the PC comes back: a recording must never be cut.
+  const phoneUp = useRef(false);
+  const onPhone = !engine.online ? !(ENGINE_BASE === '' && (!engine.checkedAt || engine.looking)) : phoneUp.current && !!window.psBusy?.();
+  phoneUp.current = onPhone;
+  const [link, setLink] = useState('');
   const [items, setItems] = useState(null);
-  const [onPhone, setOnPhone] = useState(null);     // a lesson kept in this browser, opened from Learn
-  const closePhone = useCallback(() => setOnPhone(null), []);
+  const [mine, setMine] = useState([]);            // notes the phone made alone
+  const [prog, again] = useProgress();
+  const [openHere, viewer] = useViewer(again);
   const [jobs, setJobs] = useState([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
-  const [filter, setFilter] = useState('all');
-  const [openS, setOpenS] = useState(null);
   const [packReq, setPackReq] = useState(null);   // a lesson to turn into a lesson pack
   const fileRef = useRef(null);
   const camRef = useRef(null);
@@ -76,17 +61,31 @@ export default function StudyTab({ toast, onGoTab }) {
     catch (e) { setErr(friendly(e.message)); }
   }, []);
   useEffect(() => { if (engine.online) refresh(); }, [engine.online, refresh]);
-  // The user is here to study: load the speech model now (it can take minutes on a busy PC).
-  useEffect(() => { if (engine.online) studyApi.warm(); }, [engine.online]);
   useEffect(() => {
-    const onLink = (e) => {
-      const d = e.detail; const url = typeof d === 'string' ? d : String(d?.url || '');
-      try { localStorage.removeItem('ps_study_link'); localStorage.removeItem('ps_study_auto'); } catch {}
-      setLink(url); if (d?.auto) setAutoGo(true);
+    if (!engine.online) return;
+    const get = async () => {
+      const here = await listNotes(); let there = {};
+      try { there = (await backupApi.phone()).notes || {}; } catch { /* an older engine */ }
+      const all = new Map(Object.values(there).map(r => [r.id, phoneItem(r)]));
+      for (const r of here) all.set(r.id, phoneItem(r));
+      setMine([...all.values()]);
     };
+    get(); return onNotes(get);
+  }, [engine.online]);
+  // You are about to add something: load the speech model now (it can take minutes on a busy PC).
+  useEffect(() => { if (engine.online && view === 'add') studyApi.warm(); }, [engine.online, view]);
+  useEffect(() => { if (engine.online && props.shown) refresh(); }, [view, props.shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (onPhone || !engine.online) return;            // the phone's screen takes the link then: never both
+    const take = (url, auto) => {
+      try { localStorage.removeItem('ps_study_link'); localStorage.removeItem('ps_study_auto'); } catch {}
+      if (url) setLink(url); if (url && auto) setAutoGo(true);
+    };
+    try { take(localStorage.getItem('ps_study_link'), localStorage.getItem('ps_study_auto') === '1'); } catch { /* private window */ }
+    const onLink = (e) => { const d = e.detail; take(typeof d === 'string' ? d : String(d?.url || ''), d?.auto); };
     window.addEventListener('ps-study-link', onLink);
     return () => window.removeEventListener('ps-study-link', onLink);
-  }, []);
+  }, [onPhone, engine.online]);
 
   const running = (items || []).some(it => !IDLE.includes(it.status) || it.check) || jobs.some(j => j.status === 'running');
   useEffect(() => {
@@ -95,8 +94,8 @@ export default function StudyTab({ toast, onGoTab }) {
     return () => clearInterval(t);
   }, [running, refresh]);
 
-  const [autoGo, setAutoGo] = useState(() => { try { return localStorage.getItem('ps_study_auto') === '1'; } catch { return false; } });
-  useEffect(() => { if (autoGo && link.trim() && engine.online) { setAutoGo(false); try { localStorage.removeItem('ps_study_auto'); } catch {} go(); } }, [autoGo, link, engine.online]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [autoGo, setAutoGo] = useState(false);
+  useEffect(() => { if (autoGo && link.trim() && engine.online) { setAutoGo(false); go(); } }, [autoGo, link, engine.online]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = async () => {
     const url = link.trim();
     if (!url) return;
@@ -156,6 +155,7 @@ export default function StudyTab({ toast, onGoTab }) {
   };
   // pause / resume / stop / delete one lesson (its download, listening and notes together)
   const control = async (it, action, files = false) => {
+    if (it.local) { try { await backupApi.dropPhoneNote(it.video_id); } catch { /* an older engine: the next sync tells it */ } await removeNote(it.row); toast?.push('Deleted.', { type: 'success' }); return; }
     try {
       const r = await studyApi.control(it.video_id, action, files);
       const msg = { pause: 'Paused.', resume: 'Going on.', stop: 'Stopped. Tap “Try again” to start it again.',
@@ -164,49 +164,32 @@ export default function StudyTab({ toast, onGoTab }) {
       await refresh();
     } catch (e) { setErr(friendly(e.message)); }
   };
-  const act = { onRemake: remake, onControl: control, onPack: (it) => setPackReq({ video_id: it.video_id, title: it.title }), toast };
+  const act = { onRemake: remake, onControl: control, onPack: (it) => setPackReq({ video_id: it.video_id, title: it.title }), onOpen: (it, place) => openHere({ id: it.video_id, title: it.title, place }), toast };
 
-  // series (playlist, book parts, Telegram series) become one card; the rest are single rows
-  const view = useMemo(() => {
-    const list = (items || []).filter(it => filter === 'all' || srcOf(it) === filter);
-    const series = new Map(), singles = [];
-    for (const it of list) {
-      if (it.series) {
-        if (!series.has(it.series)) series.set(it.series, []);
-        series.get(it.series).push(it);
-      } else singles.push(it);
-    }
-    const groups = [...series.entries()].map(([name, rows]) => ({
-      name, rows: rows.sort((a, b) => (a.lesson || 0) - (b.lesson || 0)),
-      made: Math.max(...rows.map(r => r.made || 0)),
-    }));
-    const mixed = [...groups.map(g => ({ kind: 'series', ...g })), ...singles.map(s => ({ kind: 'one', made: s.made || 0, it: s }))];
-    return mixed.sort((a, b) => b.made - a.made);
-  }, [items, filter]);
-  const counts = useMemo(() => {
-    const c = {};
-    for (const it of items || []) { const s = srcOf(it); c[s] = (c[s] || 0) + 1; }
-    return c;
-  }, [items]);
+  const all = useMemo(() => { const ids = new Set((items || []).map(i => i.video_id)); return [...(items || []), ...mine.filter(m => !ids.has(m.video_id))]; }, [items, mine]);
 
+  if (onPhone) return <PhoneStudy {...props} />;
   if (!engine.online) {
-    if (!engine.checkedAt) return <section className="tgx-panel stx"><Hero /><p className="stx-busy"><span className="stx-spin" /> Looking for your PC…</p></section>;
-    return <PhoneStudy toast={toast} />;
+    return <section className="tgx-panel stx"><p className="stx-busy"><span className="stx-spin" /> Looking for your PC…</p></section>;
   }
 
   const activeJobs = jobs.filter(j => j.status === 'running' || (j.status === 'error' && Date.now() / 1000 - j.created < 1800));
+  const done = (items || []).filter(i => i.status === 'done').length;
+  const live = (items || []).filter(i => !IDLE.includes(i.status));
   return <section className="tgx-panel stx">
-    <Hero />
     {err && <div className="tg-err" role="alert">{err}</div>}
 
+    {view === 'add' && <>
+    <AddHead />
     <form className="stx-add" onSubmit={e => { e.preventDefault(); go(); }}>
       <label className="sr-only" htmlFor="stx-link">Link</label>
       <input id="stx-link" className="input-base" type="url" inputMode="url" autoComplete="off" value={link}
-             onChange={e => setLink(e.target.value)} placeholder="Paste a link: YouTube, Telegram, web page, PDF…" />
+             onChange={e => setLink(e.target.value)} placeholder="Paste any link" />
       <button className="btn-primary" type="submit" disabled={!link.trim() || !!busy}>
         <Icon name="sparkles" size={14} /> {busy === 'link' ? 'Opening…' : 'Make notes'}
       </button>
     </form>
+    <Explore link={link} onExplore={props.onExplore} onDownload={props.onDownload} />
     <div className="stx-pick">
       <input ref={fileRef} type="file" multiple hidden
              accept=".pdf,.epub,.docx,.txt,.md,.html,.htm,image/*,audio/*,video/*"
@@ -220,6 +203,7 @@ export default function StudyTab({ toast, onGoTab }) {
         <Icon name="camera" size={18} /><span><b>Photograph pages</b><small>Book pages or class notes</small></span>
       </button>
     </div>
+    </>}
     {busy && busy !== 'link' && <p className="stx-busy" aria-live="polite"><span className="stx-spin" /> {busy}</p>}
 
     {activeJobs.length > 0 && <ul className="stx-jobs" aria-live="polite">
@@ -230,122 +214,30 @@ export default function StudyTab({ toast, onGoTab }) {
       </li>)}
     </ul>}
 
-    {items && items.length > 0 && <Learn toast={toast} sig={String(items.filter(i => i.status === 'done').length)}
-      onOpen={async (id, line) => { const r = (await listNotes()).find(x => x.id === id); if (r) setOnPhone({ ...r, line }); }} />}
-    {onPhone && <Viewer row={onPhone} onClose={closePhone} />}
-    {items && items.length > 0 && <>
-      <div className="stx-filter" role="tablist" aria-label="Filter by source">
-        {SOURCES.filter(s => s.id === 'all' || counts[s.id]).map(s =>
-          <button key={s.id} role="tab" aria-selected={filter === s.id} className={filter === s.id ? 'on' : ''} onClick={() => setFilter(s.id)}>
-            {s.icon && <Icon name={s.icon} size={12} />}{s.label}{s.id !== 'all' && <span className="num">{counts[s.id]}</span>}
-          </button>)}
-      </div>
-      <ul className="tgx-series">
-        {view.map(v => v.kind === 'series'
-          ? <Series key={`s:${v.name}`} g={v} open={openS === v.name} onToggle={() => setOpenS(o => o === v.name ? null : v.name)} act={act} />
-          : <li key={v.it.video_id} className="tgx-s stx-one"><Row it={v.it} act={act} /></li>)}
-      </ul>
-      <TeachFinder toast={toast} sig={(items || []).filter(i => i.status === 'done').length} />
+    {view === 'today' && <>
+      {live.length > 0 && !activeJobs.length && <button type="button" className="now-l" onClick={() => onGoTab('lessons')}><span className="stx-spin" /> <span>{live.length === 1 ? '1 lesson is being made' : `${live.length} lessons are being made`}</span></button>}
+      {items && <Learn part="today" toast={toast} onGoTab={onGoTab} sig={`${done}:${mine.length}`} />}
     </>}
-    <Following toast={toast} />
-    <LessonPacks toast={toast} request={packReq} onRequestDone={() => setPackReq(null)} />
-    <WordChecks />
-    <Folders toast={toast} />
-    {items && items.length === 0 && !activeJobs.length && <p className="tgx-hint">Nothing yet. Paste a link above, or add a book or pictures. Your notes will be listed here.</p>}
+    {view === 'add' && <Following toast={toast} />}
+    {view === 'lessons' && <>
+      <h2 className="stx-h">Lessons</h2>
+      {items && all.length > 0 && <LessonList items={all} act={act} places={prog?.places} />}
+      {items && !all.length && !activeJobs.length && <Empty onGoTab={onGoTab} />}
+      {done > 0 && <TeachFinder toast={toast} sig={done} />}
+      {items && <Learn part="tools" toast={toast} sig={`${done}:${mine.length}`} />}
+      <LessonPacks toast={toast} request={packReq} onRequestDone={() => setPackReq(null)} />
+    </>}
+    {view === 'more' && <More {...props.more} onGoTab={onGoTab}>
+      <Backup toast={toast} />
+      <Folders toast={toast} />
+      <WordChecks />
+    </More>}
+    {viewer}
   </section>;
 }
 
-function Hero({ cloud }) {
-  return <header className="stx-hero">
-    <span className="tgx-eyebrow">Study notes</span>
-    <h2 className="stx-h">Learn from anything</h2>
-    <p className="tgx-sub">{cloud
-      ? 'A video, an article or a photo of your notes becomes a study document: the full text word for word, a summary, mind map, evidence and review questions.'
-      : 'A lesson, a playlist, an article, a book or a photo of your notes. The PC writes the full text word for word, then a summary, mind map, evidence and review questions.'}</p>
-  </header>;
-}
-
-function Series({ g, open, onToggle, act }) {
-  const done = g.rows.filter(r => r.status === 'done').length;
-  const run = g.rows.filter(r => r.status !== 'done' && r.status !== 'error').length;
-  const src = srcOf(g.rows[0]);
-  return <li className={`tgx-s ${open ? 'open' : ''}`}>
-    <button className="tgx-s-top" onClick={onToggle} aria-expanded={open}>
-      <span className="tgx-s-name" dir="auto">{g.name}</span>
-      <span className="tgx-s-meta" dir="ltr"><Icon name={ICON[src] || 'file'} size={11} /> {g.rows.length} parts · {done} read{run ? ` · ${run} in progress` : ''}</span>
-      <span className="tgx-meter" aria-hidden><i style={{ width: `${done / g.rows.length * 100}%` }} /></span>
-    </button>
-    <div className="tgx-s-actions">
-      {done > 0 && <a className="btn-ghost" href={studyApi.seriesUrl(g.name)} target="_blank" rel="noopener"><Icon name="book" size={14} /> Open the series</a>}
-      <button className="btn-ghost" onClick={onToggle}>{open ? 'Hide parts' : 'Show parts'}</button>
-    </div>
-    {open && <ol className="tgx-lessons">{g.rows.map(r => <li key={r.video_id}><Row it={r} act={act} inSeries /></li>)}</ol>}
-  </li>;
-}
-
-function Row({ it, act, inSeries }) {
-  const [ask, setAsk] = useState(false);   // the delete question is open
-  const st = STATE[it.status] || STATE.queued;
-  const src = srcOf(it);
-  const ar = isAr(it.title);
-  const live = !IDLE.includes(it.status);
-  const meta = it.status === 'error' ? <em>{it.error || 'Something went wrong.'}</em>
-    : it.status === 'done' ? <>{it.sections ? `${it.sections} sections` : ''}{it.evidence ? ` · ${it.evidence} quotes` : ''}{!inSeries && it.channel ? ` · ${it.channel}` : ''}
-        {it.check && <span className="stx-check"> · {it.check_note || 'Checking unsure words'}{it.check_progress ? ` ${Math.round(it.check_progress * 100)}%` : '…'}</span>}</>
-    : it.status === 'listening' && it.stage === 'loading model' ? (it.note || 'Loading the speech model…')
-    : it.status === 'listening' && it.progress ? `Listening · ${Math.round(it.progress * 100)}%` : st.label;
-  const body = <>
-    <span className="tgx-l-n" aria-hidden>{inSeries && it.lesson ? (ar ? arNum(it.lesson) : it.lesson) : <Icon name={ICON[src] || 'file'} size={13} />}</span>
-    <span className="tgx-l-main">
-      <span className="tgx-l-title" dir="auto">{it.title || it.video_id}</span>
-      <span className="tgx-l-meta">{meta}</span>
-    </span>
-  </>;
-  const share = async () => {
-    const url = studyApi.pageUrl(it.video_id);
-    try {
-      if (navigator.share) await navigator.share({ title: it.title || 'Study notes', url });
-      else { await navigator.clipboard.writeText(url); act.toast?.push?.('Link copied.'); }
-    } catch { /* closed the share sheet */ }
-  };
-  const tools = <span className="stx-ctl">
-    {(it.status === 'listening' || it.status === 'queued' || it.status === 'notes') &&
-      <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'pause')} aria-label="Pause" title="Pause"><Icon name="pause" size={14} /></button>}
-    {it.status === 'paused' &&
-      <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'resume')} aria-label="Resume" title="Resume"><Icon name="play" size={14} /></button>}
-    {live && <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'stop')} aria-label="Stop" title="Stop"><Icon name="x" size={14} /></button>}
-    {it.status === 'done' && <button type="button" className="stx-ic" onClick={share} aria-label="Share" title="Share"><Icon name="share" size={14} /></button>}
-    {it.status === 'done' && act.onPack && <button type="button" className="stx-ic" onClick={() => act.onPack(it)} aria-label="Make a lesson pack" title="Lesson pack: slides + guidebook"><Icon name="layers" size={14} /></button>}
-    <button type="button" className="stx-ic del" onClick={() => setAsk(a => !a)} aria-expanded={ask} aria-label="Delete" title="Delete"><Icon name="trash" size={14} /></button>
-  </span>;
-  const confirm = ask && <div className="stx-ask" role="group" aria-label="Delete this lesson">
-    <p>Delete <b dir="auto">{it.title || it.video_id}</b>? This cannot be undone.</p>
-    <div>
-      <button type="button" className="btn-ghost" onClick={() => { setAsk(false); act.onControl(it, 'delete'); }}>Notes and transcript</button>
-      <button type="button" className="btn-ghost danger" onClick={() => { setAsk(false); act.onControl(it, 'delete', true); }}>Also the audio file</button>
-      <button type="button" className="btn-ghost" onClick={() => setAsk(false)}>Keep it</button>
-    </div>
-  </div>;
-  if (it.status === 'done') {
-    return <div className="stx-wrap">
-      <div className="tgx-l done stx-rowd">
-        <a className="stx-open" href={studyApi.pageUrl(it.video_id)} target="_blank" rel="noopener">{body}<span className="tgx-pill done">Read</span></a>
-        {tools}
-      </div>
-      {confirm}
-    </div>;
-  }
-  return <div className="stx-wrap">
-    <div className="tgx-l">
-      {body}
-      {it.status === 'error' || it.status === 'stopped'
-        ? <button className="tgx-pill make" onClick={() => act.onRemake(it)}>Try again</button>
-        : <span className={`tgx-pill ${st.cls}`}>{st.label}</span>}
-      {tools}
-    </div>
-    {confirm}
-  </div>;
-}
+export const Empty = ({ onGoTab }) => (useEngine().looking ? <p className="stx-busy"><span className="stx-spin" /> Looking for your PC…</p> : <div className="empty-l"><b>No lessons yet</b><p>Add a link, a book, a recording or pictures. Fahm writes the notes.</p>
+  <button className="btn-primary" type="button" onClick={() => onGoTab('add')}><Icon name="plus" size={14} /> Add your first lesson</button></div>);
 
 const KINDS = [
   { id: '', label: 'Everything' }, { id: 'quran', label: 'Verses' }, { id: 'hadith', label: 'Hadith' },

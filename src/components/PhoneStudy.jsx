@@ -1,17 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import StudyTools from './StudyTools.jsx';
 import Learn from './Learn.jsx';
-import { saveProgress } from '../lib/learn.js';
+import LessonList from './LessonList.jsx';
+import { useViewer } from './Viewer.jsx';
+import Backup from './Backup.jsx';
+import More from './More.jsx';
+import { useProgress } from '../hooks/useProgress.js';
+import { loadDocs } from '../lib/learn.js';
+import { copies } from '../lib/keepNotes.js';
+import { phoneItem, Empty } from './tabs/Study.jsx';
+import { firstLink, isVideoLink } from '../lib/links.js';
 import { friendly } from './Toast.jsx';
-import { Storage } from '../lib/storage.js';
 import { native } from '../lib/native.js';
-import { subscribe, listNotes, onNotes, removeNote, addLink, addFiles, addMedia, remakeFull, dismiss, stopJob, htmlKey, online as isOnline } from '../lib/phoneJobs.js';
+import { subscribe, listNotes, onNotes, removeNote, addLink, addFiles, addMedia, remakeFull, dismiss, stopJob, online as isOnline } from '../lib/phoneJobs.js';
 
 // Study without the PC: everything runs on this phone, with the cloud when there
 // is internet and the phone's own AI models when there is none.
-
-const ICON = { youtube: 'youtube', telegram: 'send', web: 'globe', book: 'book', pictures: 'camera', file: 'file', recording: 'mic', link: 'link' };
 
 // What each offline download unlocks (ids from android/BRIDGE.md).
 const PACK = [
@@ -30,13 +35,30 @@ function useOnline() {
   return on;
 }
 
-export default function PhoneStudy({ toast }) {
+export const AddHead = () => <h2 className="stx-h add-h">Learn from anything</h2>;
+
+/** The same link, for more than notes: read a playlist, or save the video. */
+export function Explore({ link, onExplore, onDownload }) {
+  const url = firstLink(link || '');
+  if (!url || !isVideoLink(url)) return null;
+  return <div className="add-more">
+    <button type="button" className="btn-ghost" onClick={() => onExplore(url)}><Icon name="library" size={14} /> Read it as a playlist</button>
+    <button type="button" className="btn-ghost" onClick={() => onDownload(url)}><Icon name="download" size={14} /> Download it</button>
+  </div>;
+}
+
+export default function PhoneStudy({ toast, view = 'today', onGoTab, onExplore, onDownload, more }) {
   const online = useOnline();
   const [jobs, setJobs] = useState([]);
   const [list, setList] = useState(null);
   const [link, setLink] = useState(() => { try { const l = localStorage.getItem('ps_study_link') || ''; localStorage.removeItem('ps_study_link'); return l; } catch { return ''; } });
   const [err, setErr] = useState('');
-  const [open, setOpen] = useState(null);
+  const [prog, again] = useProgress();
+  const [setOpen, viewer] = useViewer(again);
+  const [pc, setPc] = useState([]);            // the PC's lessons, from the small copies on this phone
+  const [copied, setCopied] = useState(0);
+  useEffect(() => { const f = () => { if (!document.hidden) setCopied(n => n + 1); }; window.addEventListener('ps-copied', f); document.addEventListener('visibilitychange', f); return () => { window.removeEventListener('ps-copied', f); document.removeEventListener('visibilitychange', f); }; }, []);
+  useEffect(() => { loadDocs({ cached: true }).then(ds => { const have = copies(); setPc(ds.filter(d => !d.onPhone).map(d => ({ video_id: d.id, title: d.title, topic: d.topic, series: d.series, lesson: d.lesson, channel: d.channel, source: '', status: 'done', made: d.made, sections: d.sections?.length || 0, local: true, copy: true, away: !have.has(d.id) }))); }).catch(() => {}); }, [copied]);
   const [rec, setRec] = useState(null);       // {stop, started}
   const [, tick] = useState(0);
   const fileRef = useRef(null), camRef = useRef(null);
@@ -115,23 +137,24 @@ export default function PhoneStudy({ toast }) {
 
   const mm = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
+  const items = useMemo(() => [...(list || []).map(phoneItem), ...pc], [list, pc]);
+  const act = {
+    toast, onOpen: (it, place) => it.away ? toast?.push('This lesson is on your PC. It opens when the PC is on.', { type: 'info' }) : setOpen({ id: it.video_id, title: it.title, place }), onControl: (it) => removeNote(it.row), onRemake: () => {},
+    onFull: online ? (it) => { remakeFull(it.row); toast?.push('Making full notes…'); } : null,
+  };
   return <section className="tgx-panel stx">
-    <header className="stx-hero">
-      <span className="tgx-eyebrow">Study notes</span>
-      <h2 className="stx-h">Learn from anything</h2>
-      <p className="tgx-sub">A lesson, a recording, a book, a video, a web page or photos of your notes become a study document: the full text, a summary, sections, evidence and review questions.</p>
-    </header>
-
-    <ModeCard online={online} caps={caps} />
     {err && <div className="tg-err" role="alert">{err}</div>}
 
+    {view === 'add' && <>
+    <AddHead />
     <form className="stx-add" onSubmit={e => { e.preventDefault(); go(); }}>
       <label className="sr-only" htmlFor="ph-link">Link</label>
       <input id="ph-link" className="input-base" type="url" inputMode="url" autoComplete="off" value={link}
-             onChange={e => setLink(e.target.value)} placeholder="Paste a link: YouTube, Telegram, web page…" />
+             onChange={e => setLink(e.target.value)} placeholder="Paste any link" />
       <button className="btn-primary" type="submit" disabled={!link.trim()}><Icon name="sparkles" size={14} /> Make notes</button>
     </form>
 
+    <Explore link={link} onExplore={onExplore} onDownload={onDownload} />
     <div className="stx-pick ph-pick">
       <input ref={fileRef} type="file" multiple hidden accept=".pdf,.txt,.md,.html,.htm,image/*,audio/*,video/*"
              onChange={e => { pick([...e.target.files]); e.target.value = ''; }} />
@@ -151,6 +174,9 @@ export default function PhoneStudy({ toast }) {
             <span className="ph-dot" aria-hidden /><span><b>Stop · {mm(Date.now() - rec.started)}</b><small>Then the notes are made</small></span>
           </button>}
     </div>
+    <ModeCard online={online} caps={caps} onGoTab={onGoTab} />
+    </>}
+    {rec && view !== 'add' && <button className="stx-tile ph-rec" type="button" onClick={stopRec}><span className="ph-dot" aria-hidden /><span><b>Stop · {mm(Date.now() - rec.started)}</b><small>Then the notes are made</small></span></button>}
 
     {jobs.length > 0 && <ul className="stx-jobs ph-jobs" aria-live="polite">
       {jobs.map(j => <li key={j.id} className={j.status === 'error' ? 'err' : j.status === 'done' ? 'ok' : ''}>
@@ -164,56 +190,31 @@ export default function PhoneStudy({ toast }) {
       </li>)}
     </ul>}
 
-    <Learn toast={toast} sig={(list || []).map(r => `${r.id}:${r.made}`).join('|')} onOpen={(id, line) => { const r = (list || []).find(x => x.id === id); if (r) setOpen({ ...r, line }); }} />
-    {list && list.length > 0 && <>
-      <StudyTools list={list} onOpen={setOpen} toast={toast} />
-      <h3 className="stx-sub">On this phone</h3>
-      <ul className="tgx-series">
-        {list.map(r => <li key={r.id} className="tgx-s stx-one">
-          <div className="tgx-l done stx-row">
-            <button className="stx-open" onClick={() => setOpen(r)}>
-              <span className="tgx-l-n" aria-hidden><Icon name={ICON[r.source] || 'file'} size={13} /></span>
-              <span className="tgx-l-main">
-                <span className="tgx-l-title" dir="auto">{r.title}</span>
-                <span className="tgx-l-meta">
-                  {r.quality === 'quick' ? <em className="ph-q">Quick · offline</em> : r.quality === 'short' ? <em className="ph-q">Phone AI</em> : <span className="ph-q full">Full</span>}
-                  {r.sections ? ` · ${r.sections} sections` : ''}{r.evidence ? ` · ${r.evidence} quotes` : ''} · {new Date(r.made).toLocaleDateString()}
-                </span>
-              </span>
-              <span className="tgx-pill done">Read</span>
-            </button>
-            {(r.quality === 'short' || r.quality === 'quick') && online && <button className="btn-icon" title="Make full notes with the cloud" aria-label={`Make full notes for ${r.title}`} onClick={() => remakeFull(r)}><Icon name="sparkles" size={14} /></button>}
-            <button className="btn-icon" aria-label={`Remove ${r.title}`} onClick={() => removeNote(r)}><Icon name="trash" size={14} /></button>
-          </div>
-        </li>)}
-      </ul>
+    {view === 'today' && list && <Learn part="today" toast={toast} onGoTab={onGoTab} sig={(list || []).map(r => `${r.id}:${r.made}`).join('|')} />}
+    {view === 'lessons' && list && <>
+      <h2 className="stx-h">Lessons</h2>
+      {items.length > 0 ? <LessonList items={items} act={act} places={prog?.places} /> : !jobs.length && <Empty onGoTab={onGoTab} />}
+      {list.length > 0 && <StudyTools list={list} onOpen={setOpen} toast={toast} />}
+      <Learn part="tools" toast={toast} sig={String(list.length)} />
     </>}
-    {list && list.length === 0 && !jobs.length && <p className="tgx-hint">Notes you make here are kept on this phone and open without internet.</p>}
-
-    <OfflinePack toast={toast} />
-    {open && <Viewer row={open} onClose={() => setOpen(null)} />}
+    {view === 'more' && <More {...more} onGoTab={onGoTab}>
+      <OfflinePack toast={toast} />
+      <Backup toast={toast} />
+    </More>}
+    {viewer}
   </section>;
 }
 
-// What works right now, and at what quality.
-function ModeCard({ online, caps }) {
-  const rows = [
-    { what: 'YouTube and web pages', ok: online, how: online ? 'Cloud' : 'Needs internet' },
-    { what: 'Photos and scanned books', ok: online || caps.ocr, how: online ? 'Cloud' : caps.ocr ? 'Phone' : 'Download "Read pictures"' },
-    { what: 'Recordings, audio, Telegram', ok: online || caps.stt, how: online ? 'Cloud' : caps.stt ? 'Phone (slower)' : 'Download "Listen to audio"' },
-    { what: 'Notes', ok: true, how: online ? 'Full notes (cloud AI)' : caps.llm && !native.llmTooSlow() ? 'Quick notes now, phone AI polish after' : 'Quick notes now (full when online)' },
-  ];
+// What works right now. One line when all is well; what is missing when it is not.
+function ModeCard({ online, caps, onGoTab }) {
+  const lack = [!caps.ocr && 'pictures', !caps.stt && 'recordings'].filter(Boolean);
   return <div className={`ph-mode ${online ? 'on' : 'off'}`}>
     <div className="ph-mode-h">
       <Icon name={online ? 'globe' : 'wifi-off'} size={16} />
-      <b>{online ? 'Online · your PC is off' : 'Offline'}</b>
-      <small>{online ? 'The cloud does the work.' : 'The phone does the work with its own AI.'}</small>
+      <b>{online ? (native.hasPc() ? 'Your PC is off. The cloud does the work.' : 'The cloud does the work.') : 'No internet. This phone does the work.'}</b>
+      {!online && <small>{lack.length === 2 ? 'Pictures and recordings need the offline pack.' : lack.length ? (caps.stt ? 'Pictures need the offline pack.' : 'Recordings need the offline pack.') : 'Links need the internet. Pictures, books and recordings work now.'}</small>}
     </div>
-    <ul>
-      {rows.map(r => <li key={r.what} className={r.ok ? 'ok' : 'no'}>
-        <Icon name={r.ok ? 'check' : 'x'} size={12} /><span>{r.what}</span><small>{r.how}</small>
-      </li>)}
-    </ul>
+    {!online && lack.length > 0 && native.ok && <button type="button" className="btn-ghost" onClick={() => onGoTab('more')}>Offline pack</button>}
   </div>;
 }
 
@@ -271,33 +272,4 @@ function OfflinePack({ toast }) {
     </div>
     <p className="tgx-hint">Wi-Fi is best: the whole pack is about 3 GB. Each part works alone.</p>
   </details>;
-}
-
-export function Viewer({ row, onClose, html: given }) {
-  const [html, setHtml] = useState(given || null);
-  const frame = useRef(null);
-  useEffect(() => { if (!given) Storage.get(htmlKey(row.id)).then(h => setHtml(h || '<p style="font:16px sans-serif;padding:20px">These notes were not found on this phone.</p>')); }, [row.id, given]);
-  useEffect(() => {
-    const k = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', k);
-    document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', k); document.body.style.overflow = ''; };
-  }, [onClose]);
-  // "Save" on a line of the page (engine/study_page.py) arrives here.
-  useEffect(() => {
-    const f = (e) => {
-      const m = e.source === frame.current?.contentWindow && e.data?.fahmMark;
-      if (m && Number.isInteger(m.line)) saveProgress({ marks: { [`${row.id}:${m.line}`]: { at: Date.now(), id: row.id, line: m.line, text: String(m.text).slice(0, 1500), title: row.title, off: false } } });
-    };
-    window.addEventListener('message', f); return () => window.removeEventListener('message', f);
-  }, [row.id, row.title]);
-  const print = () => { if (!native.printToPdf(html, row.title)) frame.current?.contentWindow?.print(); };
-  return <div className="stx-viewer" role="dialog" aria-modal="true" aria-label={row.title}>
-    <div className="stx-viewer-bar">
-      <button className="btn-ghost" onClick={onClose}><Icon name="x" size={14} /> Close</button>
-      <span className="stx-viewer-t" dir="auto">{row.title}</span>
-      <button className="btn-ghost" onClick={print} disabled={!html}><Icon name="download" size={14} /> PDF</button>
-    </div>
-    {html && <iframe ref={frame} title={row.title} onLoad={() => { if (row.line) frame.current?.contentDocument?.getElementById(`l${row.line}`)?.scrollIntoView({ block: 'center' }); }} srcDoc={html} sandbox="allow-scripts allow-modals allow-same-origin allow-popups" />}
-  </div>;
 }

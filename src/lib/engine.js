@@ -75,7 +75,7 @@ export function connectEngine(url = `http://127.0.0.1:${DEFAULT_PORT}`) {
 }
 export const engineOpenUrl = `http://127.0.0.1:${DEFAULT_PORT}`;
 
-export const engineState = { online: false, health: null, checkedAt: 0 };
+export const engineState = { online: false, health: null, checkedAt: 0, looking: engineAllowed() };
 const listeners = new Set();
 
 // The Vercel cloud engine stops by itself after its time is up: while the app is open on it,
@@ -108,10 +108,13 @@ export async function probeEngine(timeoutMs = 6000) {
     engineState.online = !!(h && h.ok);
     engineState.authFailed = r.status === 401;
     engineState.health = h;
-    misses = 0;
+    misses = 0; engineState.looking = false;
     if (h?.cloud === 'sandbox') keepSandbox();
   } catch {
     misses += 1;
+    // The PC is known (this page came from it, or the phone is linked to it): say "looking", not "off", until it missed three times.
+    if (misses >= 3) engineState.looking = false;
+    else if (engineState.looking) setTimeout(probeEngine, 1200);
     if (!engineState.online || misses >= 2) {
       engineState.online = false;
       engineState.health = null;
@@ -300,6 +303,23 @@ export const studyApi = {
   openFile: (video_id) => eFetch('/api/open', { method: 'POST', body: { video_id } }),
   pageUrl: (videoId) => withToken(`${ENGINE_BASE}/api/study/${encodeURIComponent(videoId)}.html`),
   seriesUrl: (name) => withToken(`${ENGINE_BASE}/api/study/series.html?series=${encodeURIComponent(name)}`),
+};
+
+// A second copy of the lessons (engine/backup.py) and the notes the phone made alone
+export const backupApi = {
+  status: () => eFetch('/api/backup'),
+  run: () => eFetch('/api/backup/run', { method: 'POST' }),
+  restore: (ids) => eFetch('/api/backup/restore', { method: 'POST', body: { ids } }),
+  phone: () => eFetch('/api/backup/phone'),
+  phoneNote: (id) => eFetch(`/api/backup/phone/${encodeURIComponent(id)}`),
+  dropPhoneNote: (id) => eFetch(`/api/backup/phone/${encodeURIComponent(id)}/delete`, { method: 'POST' }),
+  sendPhoneNote: (id, body) => eFetch(`/api/backup/phone/${encodeURIComponent(id)}`, { method: 'POST', body }),
+  // the lesson page without the PC's address in it, to keep on the phone
+  pageCopy: async (id) => {
+    const r = await fetch(`${ENGINE_BASE}/api/study/${encodeURIComponent(id)}.html?copy=1`, { headers: engineHeaders() });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.text();
+  },
 };
 
 // Lesson pack: one lesson -> slide deck + guidebook (PDF + Word) + proofreading report

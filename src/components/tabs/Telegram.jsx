@@ -74,13 +74,13 @@ function AppSetup({ onSaved, setErr, busy, setBusy }) {
   return <section className="card p-4">
     <h3 className="ws-h">Connect Telegram (one time)</h3>
     <ol className="tg-steps">
-      <li>Open <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">my.telegram.org/apps</a> and log in with your phone number.</li>
+      <li>Go to <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">my.telegram.org/apps</a> and log in with your phone number.</li>
       <li>Fill the form. App title: <b>Playlist Scope</b>. Short name: <b>playlistscope</b>. Platform: <b>Desktop</b>.</li>
-      <li>Copy <b>App api_id</b> and <b>App api_hash</b> into the boxes below.</li>
+      <li>Take <b>App api_id</b> and <b>App api_hash</b> into the boxes below.</li>
     </ol>
     <div className="tg-form">
       <input className="input-base" inputMode="numeric" placeholder="api_id (numbers)" value={id} onChange={e => setId(e.target.value)} />
-      <input className="input-base" placeholder="api_hash (32 letters and numbers)" value={hashV} onChange={e => setHash(e.target.value)} />
+      <input className="input-base" placeholder="api_hash (32 characters)" value={hashV} onChange={e => setHash(e.target.value)} />
       <button className="btn-primary" disabled={!id || !hashV || busy === 'app'} onClick={save}><Icon name="check" size={14} /> Save</button>
     </div>
     <p className="text-xs mt-2" style={{ color: 'var(--text-3)' }}>These stay on your PC. They only let this app talk to Telegram as an app.</p>
@@ -286,7 +286,7 @@ function Channels({ me, toast, setErr, onLogout }) {
         const run = g.items.length ? (g.busy / g.items.length) * 100 : 0;
         return <li key={g.name} className={`tgx-s ${open ? 'open' : ''} ${g.other ? 'other' : ''}`}>
           <button className="tgx-s-top" onClick={() => setOpenS(open ? null : g.name)} aria-expanded={open}>
-            <span className="tgx-s-name" dir="auto">{g.other ? 'Other recordings' : g.name}</span>
+            <span className="tgx-s-name" dir="auto" data-ui={g.other || undefined}>{g.other ? 'Other recordings' : g.name}</span>
             <span className="tgx-s-meta" dir="ltr">{g.items.length} lessons · {g.minutes >= 60 ? `${Math.floor(g.minutes / 60)} h ${g.minutes % 60} min` : `${g.minutes} min`}{g.subject ? <> · <bdi dir="rtl">{g.subject}</bdi></> : null}</span>
             <span className="tgx-meter" aria-hidden="true"><i style={{ width: `${pct}%` }} /><b style={{ width: `${run}%` }} /></span>
             <span className="tgx-s-state">{g.done === g.items.length ? 'All notes ready' : g.busy ? `Working · ${g.done} of ${g.items.length} ready` : g.done ? `${g.done} of ${g.items.length} ready` : 'Not started'}</span>

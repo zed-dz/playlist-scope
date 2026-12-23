@@ -44,6 +44,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   const [whisper, setWhisper] = useState([]);
   const [showSettings, setShowSettings] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [showDone, setShowDone] = useState(false);
 
   useEffect(() => { if (initialUrl) setInput(initialUrl); }, [initialUrl]);
 
@@ -96,7 +97,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   const active = jobs.filter(j => ['downloading', 'processing'].includes(j.status));
   const totalSpeed = active.reduce((s, j) => s + (j.speed || 0), 0);
   const counts = jobs.reduce((c, j) => { c[j.status] = (c[j.status] || 0) + 1; return c; }, {});
-  const shown = jobs.filter(j => filter === 'all' || (filter === 'active' ? !['done', 'canceled'].includes(j.status) : j.status === filter));
+  const shown = jobs.filter(j => (filter === 'all' ? showDone || j.status !== 'done' : filter === 'active' ? !['done', 'canceled'].includes(j.status) : j.status === filter));
 
   // group by playlist folder, keep order
   const groups = [];
@@ -108,7 +109,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   }
 
   return (
-    <div className="animate-in space-y-5">
+    <div className="animate-in space-y-5 dl">
       <div className="card p-5">
         <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
           <div>
@@ -190,17 +191,17 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
       </div>
 
       {jobs.length > 0 && (
-        <div className="flex items-center gap-2 flex-wrap text-xs" style={{ color: 'var(--text-2)' }}>
-          <span className="num">{active.length} active · {fmtBytes(totalSpeed)}/s</span>
+        <div className="dl-bar flex items-center gap-2 flex-wrap text-xs" style={{ color: 'var(--text-2)' }}>
+          {active.length > 0 && <span className="num">{active.length} active · {fmtBytes(totalSpeed)}/s</span>}
           <div className="flex-1" />
           {['all', 'active', 'done', 'error'].map(f => (
             <button key={f} className={`chip chip-clickable ${filter === f ? 'chip-on' : ''}`} onClick={() => setFilter(f)}>
-              {f}{f === 'done' && counts.done ? ` · ${counts.done}` : ''}{f === 'error' && counts.error ? ` · ${counts.error}` : ''}
+              {{ all: 'All', active: 'Active', done: 'Finished', error: 'Failed' }[f]}{f === 'done' && counts.done ? ` · ${counts.done}` : ''}{f === 'error' && counts.error ? ` · ${counts.error}` : ''}
             </button>
           ))}
-          <button className="btn-ghost text-xs" onClick={() => act('all', 'pause')}><Icon name="pause" size={11} /> Pause all</button>
-          <button className="btn-ghost text-xs" onClick={() => act('all', 'resume')}><Icon name="play" size={11} /> Resume all</button>
-          <button className="btn-ghost text-xs" onClick={() => act('all', 'clear')}><Icon name="check" size={11} /> Clear finished</button>
+          {active.length > 0 && <button className="btn-ghost text-xs" onClick={() => act('all', 'pause')}><Icon name="pause" size={12} /> Pause all</button>}
+          {counts.paused > 0 && <button className="btn-ghost text-xs" onClick={() => act('all', 'resume')}><Icon name="play" size={12} /> Resume all</button>}
+          {counts.done > 0 && <button className="btn-ghost text-xs" title="The files stay" onClick={() => act('all', 'clear')}><Icon name="check" size={12} /> Clear the finished list</button>}
         </div>
       )}
 
@@ -225,6 +226,12 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
           </div>
         </div>
       ))}
+
+      {filter === 'all' && counts.done > 0 && (
+        <button type="button" className="btn-ghost dl-done" aria-expanded={showDone} onClick={() => setShowDone(v => !v)}>
+          <Icon name="check" size={14} /> <span>{showDone ? 'Hide finished downloads' : `Show ${counts.done} finished`}</span>
+        </button>
+      )}
 
       {jobs.length === 0 && (
         <div className="empty-state">

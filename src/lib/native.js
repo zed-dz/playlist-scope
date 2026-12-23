@@ -134,6 +134,13 @@ export const native = {
   get canSpeak() { return this.ok && typeof N().speak === 'function'; },
   speak(text, lang, rate = 1) { return run('say', (job) => N().speak(job, text, lang, rate)); },
   stopSpeak() { try { N()?.stopSpeak?.(); } catch { /* an older app */ } },
+  // A daily reminder to review. '' = off, else 'HH:MM' (bridge 7).
+  get canRemind() { return this.ok && typeof N().setReminder === 'function'; },
+  reminder() { try { return N()?.getReminder?.() || ''; } catch { return ''; } },
+  setReminder(at) {
+    const ar = document.documentElement.lang === 'ar';
+    try { return !!N().setReminder(at, ar ? 'وقت المراجعة' : 'Time to review', ar ? 'بطاقاتك في انتظارك. عشر دقائق تكفي.' : 'Your cards are waiting. Ten minutes is enough.'); } catch { return false; }
+  },
   async pickMedia() { return run('pick', (job) => N().pickMedia(job)); },
   recordStart() {
     const job = newJob('rec');

@@ -23,6 +23,31 @@ const isPic = (f) => PIC_RE.test(f.name || '') || /^image\//.test(f.mime || f.ty
 const isPdf = (f) => /\.pdf$/i.test(f.name || '') || (f.mime || f.type) === 'application/pdf';
 const isText = (f) => /\.(txt|md|html?)$/i.test(f.name || '');
 
+// Notes also live in the app's own files (bridge 7): the PC's page and the bundled app then show the same
+// notes, and a cleared browser does not lose them. lib/keepNotes.js brings the two together.
+const N = () => (typeof window !== 'undefined' && typeof window.PSNative?.notePut === 'function' ? window.PSNative : null);
+export async function putNative(row) {
+  const n = N(); if (!n) return false;
+  const html = await Storage.get(htmlKey(row.id)); if (!html) return false;
+  const doc = await Storage.get(jsonKey(row.id));
+  try { return !!n.notePut(row.id, JSON.stringify({ kind: 'mine', id: row.id, made: row.made }), JSON.stringify({ row: { ...row, kept: true }, html, doc })); } catch { return false; }
+}
+// The list of notes is read, changed and written back: one at a time, or one change eats another.
+let turn = Promise.resolve();
+export function inTurn(f) { const p = turn.then(f); turn = p.catch(() => {}); return p; }
+// The "raw" ones are for work that already has its turn (lib/keepNotes.js).
+export const importNote = (n) => inTurn(() => raw.importNote(n));
+export const raw = { importNote: importRaw, markKept: markRaw, dropLocal: dropRaw };
+async function importRaw({ row, html, doc }) {
+  await Storage.set(htmlKey(row.id), html); await Storage.set(jsonKey(row.id), doc || {});
+  await saveList([row, ...(await listNotes()).filter(r => r.id !== row.id)].sort((a, b) => b.made - a.made));
+}
+async function markRaw(ids) { await saveList((await listNotes()).map(r => (ids.has(r.id) ? { ...r, kept: true } : r))); }
+async function dropRaw(id) {
+  await saveList((await listNotes()).filter(r => r.id !== id));
+  await Storage.delete(htmlKey(id)); await Storage.delete(jsonKey(id));
+}
+
 export const online = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 
 // ------------------------------------------------------------ job store
@@ -44,14 +69,14 @@ export async function listNotes() { const v = await Storage.get(INDEX); return A
 export function onNotes(fn) { listSubs.add(fn); return () => listSubs.delete(fn); }
 async function saveList(next) { await Storage.set(INDEX, next); listSubs.forEach(f => f(next)); }
 
-export async function removeNote(row) {
-  const all = await listNotes();
-  const old = all.find(r => r.id === row.id);
+export const GONE = 'ps:study:gone';    // notes you deleted, until the PC knows it too: id -> when
+export const removeNote = (row) => inTurn(async () => {
+  const old = (await listNotes()).find(r => r.id === row.id);
   if (old?.audio?.own) native.deleteFile(old.audio.path);
-  const next = all.filter(r => r.id !== row.id);
-  await saveList(next);
-  await Storage.delete(htmlKey(row.id)); await Storage.delete(jsonKey(row.id));
-}
+  try { N()?.noteDelete(row.id); } catch { /* an older app */ }
+  await Storage.set(GONE, { ...(await Storage.get(GONE)), [row.id]: Date.now() });
+  await dropRaw(row.id);
+});
 
 async function keep(id, res, extra) {
   const d = res.doc || {};
@@ -65,8 +90,11 @@ async function keep(id, res, extra) {
     // heard by the phone's smaller model: the sound is kept so the cloud can listen again
     ...(extra.audio ? { audio: extra.audio } : {}),
   };
-  const prev = await listNotes();
-  await saveList([row, ...prev.filter(r => r.id !== id)]);
+  await inTurn(async () => {
+    await saveList([row, ...(await listNotes()).filter(r => r.id !== id)]);
+    if (await putNative(row)) await markRaw(new Set([id]));
+  });
+  window.dispatchEvent(new CustomEvent('ps-note-kept'));
   if (typeof res.after === 'function') res.after(id, extra);
   if (needsUpgrade(row) && online()) setTimeout(upgradeAll, 60000);  // the internet came back (or failed) while it worked
   return row;
@@ -403,6 +431,7 @@ export function remakeFull(row) {
 export const needsUpgrade = (row) => row.quality === 'quick' || row.quality === 'short' || !!row.audio;
 const upgraded = new Set();
 async function upgradeAll() {
+  if (window.location?.port === '8775') return;   // the PC's page has no cloud of its own; the bundled app does this
   if (!online()) return;
   for (const row of await listNotes()) {
     if (needsUpgrade(row) && !upgraded.has(row.id)) {

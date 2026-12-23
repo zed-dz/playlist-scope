@@ -1,3 +1,4 @@
+import { download } from '../../../lib/transcript.js';
 import { useState, useCallback, useRef } from 'react';
 import { toPng } from 'html-to-image';
 import Icon from '../../Icon.jsx';
@@ -48,8 +49,9 @@ export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast
     if (!canvasRef.current) return;
     try {
       const url = await toPng(canvasRef.current, { pixelRatio: 2, backgroundColor: '#14110f', cacheBust: true });
-      const a = document.createElement('a');
-      a.href = url; a.download = `${slugify(video.title) || video.id}_${data.format}.png`; a.click();
+      const name = `${slugify(video.title) || video.id}_${data.format}.png`;
+      if (window.PSNative?.saveBase64) window.PSNative.saveBase64(name, 'image/png', url.split(',')[1]);
+      else { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }
       toast.push('Saved as image', { type: 'success' });
     } catch (e) { toast.push('Image export failed: ' + e.message, { type: 'error' }); }
   };
@@ -62,13 +64,7 @@ export default function VisualizeTab({ video, transcriptObj, lang, arabic, toast
   const exportMarkdown = () => {
     if (!data) return;
     const md = visualizationToMarkdown(data.format, data.body, video);
-    const blob = new Blob([md], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${slugify(video.title)}_${data.format}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    download(`${slugify(video.title)}_${data.format}.md`, md, 'text/markdown');
     toast.push('Exported as Markdown', { type: 'success' });
   };
 
@@ -460,7 +456,7 @@ function GuidebookView({ data }) {
             )}
             {c.example && (
               <div className="p-3 mb-3 rounded text-sm display-italic"
-                   style={{ background: 'var(--bg-2)', borderLeft: '3px solid var(--accent)', color: 'var(--text-1)' }}>
+                   style={{ background: 'var(--bg-2)', borderInlineStart: '3px solid var(--accent)', color: 'var(--text-1)' }}>
                 {c.example}
               </div>
             )}
@@ -572,7 +568,7 @@ function StepsView({ data }) {
               )}
               {s.tip && (
                 <div className="mt-3 p-2 rounded text-xs"
-                     style={{ background: 'var(--accent-soft)', borderLeft: '2px solid var(--accent)', color: 'var(--accent-bright)' }}>
+                     style={{ background: 'var(--accent-soft)', borderInlineStart: '2px solid var(--accent)', color: 'var(--accent-bright)' }}>
                   <span className="uppercase tracking-wider mr-1">Tip:</span>{s.tip}
                 </div>
               )}

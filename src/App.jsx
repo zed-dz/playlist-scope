@@ -19,8 +19,10 @@ import DownloadsTab from './components/tabs/Downloads.jsx';
 import WorkshopTab from './components/tabs/Workshop.jsx';
 import TelegramTab from './components/tabs/Telegram.jsx';
 import StudyTab from './components/tabs/Study.jsx';
-import StartView from './components/tabs/Start.jsx';
 import { probeEngine, useEngine, ENGINE_BASE } from './lib/engine.js';
+import { native } from './lib/native.js';
+import { syncAll } from './lib/keepNotes.js';
+import { useLang } from './lib/lang.js';
 import './lib/phoneJobs.js'; // registers window.psStudyFromMedia and the share-sheet handler
 
 import VideoModal from './components/modal/VideoModal.jsx';
@@ -42,6 +44,14 @@ const EMPTY = {
   meta: { playlist_title: '', video_count: 0, total_transcript_chars: 0, total_comments: 0, languages: {} },
   videos: [], transcripts: {}, comments: {}, tool_index: {}, link_index: {}, comment_link_index: {}, synthesis_md: '',
 };
+
+// Four places. Everything else is inside one of them.
+const MAIN = [['today', 'Today', 'sun'], ['lessons', 'Lessons', 'book'], ['add', 'Add', 'plus'], ['more', 'More', 'more']];
+const MAIN_IDS = MAIN.map(m => m[0]);
+const IN_MORE = { library: 'Playlists and videos', telegram: 'Telegram lessons', downloads: 'Downloads', workshop: 'Workshop' };
+const PLAY = ['briefing', 'videos', 'search', 'tools', 'links', 'channels', 'reports', 'compare'];   // inside an open playlist
+const parentOf = (t) => (PLAY.includes(t) ? 'library' : IN_MORE[t] ? 'more' : t === 'today' ? '' : 'today');
+const OLD = { start: 'today', study: 'lessons' };        // names from before
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -67,7 +77,9 @@ function AppShell() {
   const data = activeData || EMPTY;
   const hasData = !!activeData;
 
-  const [tab, setTab] = useState('start');
+  const [tab, setTabRaw] = useState('today');
+  const setTab = useCallback((t) => { setTabRaw(OLD[t] || t); window.scrollTo(0, 0); }, []);
+  const [lang, setLang] = useLang();
   const [openVideo, setOpenVideo] = useState(null);
   const [videosFilter, setVideosFilter] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -105,11 +117,11 @@ function AppShell() {
     if (q.get('open') === 'watch') setWatchOpen(true);
     if (q.get('open') === 'library') setTab('library');
     if (q.get('open') === 'telegram') setTab('telegram');
-    if (q.get('open') === 'study') setTab('study');
+    if (['study', 'today', 'lessons', 'add'].includes(q.get('open'))) setTab(q.get('open'));
     const otherLink = !shared && [q.get('url'), q.get('text')].join(' ').match(/https?:\/\/\S+/i)?.[0];
     if (otherLink) {
       if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(otherLink)) { try { localStorage.setItem('ps_tg_link', otherLink); } catch {} setTab('telegram'); }
-      else { try { localStorage.setItem('ps_study_link', otherLink); } catch {} setTab('study'); }
+      else { try { localStorage.setItem('ps_study_link', otherLink); } catch {} setTab('add'); window.dispatchEvent(new CustomEvent('ps-study-link', { detail: { url: otherLink } })); }
     }
     if (shared || otherLink || q.get('open') || q.get('source')) history.replaceState(null, '', window.location.pathname);
     window.addEventListener('hashchange', onHash);
@@ -228,18 +240,18 @@ function AppShell() {
   }, []);
 
   const switchTo = useCallback(async (id, { quiet = false } = {}) => {
-    if (!id) { setActiveData(null); setActiveId(null); setTab('start'); Storage.delete('library:last'); return; }
+    if (!id) { setActiveData(null); setActiveId(null); setTab('library'); Storage.delete('library:last'); return; }
     if (id === activeId) { setTab('briefing'); return; }
-    setLoadingActive(true);
+    if (!quiet) setLoadingActive(true);
     try {
       const loaded = await library.loadPlaylist(id);
-      if (loaded) { setActiveData(loaded); setActiveId(id); setTab('briefing'); Storage.set('library:last', id); }
+      if (loaded) { setActiveData(loaded); setActiveId(id); if (!quiet) setTab('briefing'); Storage.set('library:last', id); }
       else if (!quiet) toast.push('Could not open that item', { type: 'error' });
     } catch (e) { if (!quiet) toast.push('Error: ' + e.message, { type: 'error' }); }
     setLoadingActive(false);
   }, [activeId, library, toast]);
 
-  // Reopen what was open last time. No item yet: stay on the start screen.
+  // Load the playlist that was open last time, so More can go on with it. The app still opens on Today.
   useEffect(() => {
     (async () => {
       const last = await Storage.get('library:last');
@@ -296,6 +308,26 @@ function AppShell() {
     },
   }), [library, toast]);
 
+  // ---- Notes and lessons are copied both ways (phone and PC) when the PC answers and after each new note.
+  useEffect(() => {
+    const go = () => { syncAll(); };
+    const t = setTimeout(go, 3000);
+    window.addEventListener('ps-note-kept', go);
+    return () => { clearTimeout(t); window.removeEventListener('ps-note-kept', go); };
+  }, [engine.online]);
+
+  // ---- The phone's back button: close what is open, then go up one place, then leave the app.
+  useEffect(() => {
+    window.psBack = () => {
+      const open = document.querySelector('.modal-overlay, .palette-overlay, [aria-modal="true"]');
+      if (open) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; }
+      const up = parentOf(tab); if (!up) return false;
+      setTab(up); return true;
+    };
+    window.psToday = () => setTab('today');     // a tap on the daily reminder
+    return () => { delete window.psBack; delete window.psToday; };
+  }, [tab, setTab]);
+
   // ---- Watchlist: check on open and every 30 minutes.
   useEffect(() => {
     let alive = true;
@@ -341,7 +373,7 @@ function AppShell() {
       } else if (url) {
         // Any other link (YouTube, a web page, a PDF): one tap from the share sheet makes study notes.
         try { localStorage.setItem('ps_study_link', url); localStorage.setItem('ps_study_auto', '1'); } catch {}
-        setTab('study');
+        setTab('add');
         window.dispatchEvent(new CustomEvent('ps-study-link', { detail: { url, auto: true } }));
       }
     };
@@ -399,29 +431,19 @@ function AppShell() {
     });
   }, [toast]);
 
-  const tabs = hasData ? [
-    { id: 'start', label: <span className="flex items-center gap-1"><Icon name="plus" size={11} /> New</span> },
-    { id: 'study', label: <span className="flex items-center gap-1"><Icon name="book" size={11} /> Study</span> },
-    { id: 'briefing', label: 'Briefing' },
-    { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
-    { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
-    { id: 'telegram', label: <span className="flex items-center gap-1"><Icon name="mic" size={11} /> Telegram</span> },
-    { id: 'videos', label: `Videos · ${data.meta.video_count}` },
-    { id: 'search', label: 'Search' },
-    { id: 'tools', label: `Tools · ${Object.keys(data.tool_index || {}).length}` },
-    { id: 'links', label: `Links · ${Object.keys(data.link_index || {}).length}` },
-    { id: 'channels', label: 'Channels' },
-    { id: 'reports', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Reports</span> },
-    { id: 'compare', label: <span className="flex items-center gap-1"><Icon name="layers" size={11} /> Compare {selectedIds.size > 0 && <span className="num" style={{ color: 'var(--accent-bright)' }}>{selectedIds.size}</span>}</span> },
-    { id: 'library', label: <span className="flex items-center gap-1"><Icon name="library" size={11} /> Library</span> },
-  ] : [
-    { id: 'start', label: 'Start' },
-    { id: 'study', label: <span className="flex items-center gap-1"><Icon name="book" size={11} /> Study</span> },
-    { id: 'telegram', label: <span className="flex items-center gap-1"><Icon name="mic" size={11} /> Telegram</span> },
-    { id: 'workshop', label: <span className="flex items-center gap-1"><Icon name="sparkles" size={11} /> Workshop</span> },
-    { id: 'downloads', label: <span className="flex items-center gap-1"><Icon name="download" size={11} /> Downloads</span> },
-    { id: 'library', label: <span className="flex items-center gap-1"><Icon name="library" size={11} /> Library{library.index.length ? ` · ${library.index.length}` : ''}</span> },
+  const inPlay = PLAY.includes(tab) && hasData;
+  const place = MAIN_IDS.includes(tab) ? tab : 'more';
+  const playTabs = !inPlay ? [] : [
+    ['briefing', 'Briefing'], ['videos', `Videos · ${data.meta.video_count}`], ['search', 'Search'],
+    ['tools', `Tools · ${Object.keys(data.tool_index || {}).length}`], ['links', `Links · ${Object.keys(data.link_index || {}).length}`],
+    ['channels', 'Channels'], ['reports', 'Reports'], ['compare', selectedIds.size ? `Compare · ${selectedIds.size}` : 'Compare'],
   ];
+  const pc = engine.online ? (engine.health?.cloud ? 'Cloud on' : 'PC on') : engine.looking || !engine.checkedAt ? 'Looking for your PC…' : 'PC off';
+  const showPc = engine.online || engine.looking || native.hasPc() || ENGINE_BASE === '';
+  const nav = (cls) => <nav className={cls} aria-label="Main">
+    {MAIN.map(([id, name, icon]) => <button key={id} type="button" className={place === id ? 'on' : ''} aria-current={place === id ? 'page' : undefined} onClick={() => setTab(id)}>
+      <Icon name={icon} size={20} /><span>{name}</span></button>)}
+  </nav>;
 
   return (
     <div className="min-h-screen">
@@ -430,47 +452,38 @@ function AppShell() {
       <header className="sticky top-0 z-40 glass" style={{ borderBottom: '1px solid var(--border)' }}>
         <div className="max-w-[1400px] mx-auto px-4 md:px-6 pt-3 md:pt-4">
           <div className="topbar">
-            <button className="topbar-brand" onClick={() => setTab(hasData ? 'briefing' : 'start')} title="Fahm — learn from anything">
-              <span className="topbar-logo" aria-hidden="true">ف</span>
-              <span className="topbar-name">Fahm<span className="topbar-tag">learn from anything</span></span>
+            <button className="topbar-brand" onClick={() => setTab('today')} title="Fahm — learn from anything">
+              <span className="topbar-logo" aria-hidden="true" data-raw>ف</span>
+              <span className="topbar-name" data-raw>{lang === 'ar' ? 'فهم' : 'Fahm'}</span>
             </button>
+            {nav('nav-top')}
             <div className="topbar-actions">
-              <span className={`engine-dot ${engine.online ? 'on' : ''}`}
-                    title={engine.online ? `Local engine on${engine.health?.gpu ? ' · GPU ready' : ''}` : 'Local engine off — start Playlist Scope.cmd for free captions, downloads and Whisper'}>
-                <span className="engine-label">{engine.online ? (engine.health?.gpu ? 'Engine · GPU' : 'Engine on') : 'Engine off'}</span>
-              </span>
+              {showPc && <span className={`engine-dot ${engine.online ? 'on' : ''}`} title={pc}><span className="engine-label">{pc}</span></span>}
               <InstallButton />
-              {watchlist.length > 0 && (
-                <button className="btn-icon bell-btn" onClick={() => setWatchOpen(true)} title="Watchlist" aria-label={`Watchlist, ${newCount} new`}>
-                  <Icon name="bell" size={15} />
-                  {newCount > 0 && <span className="bell-badge num">{newCount > 99 ? '99+' : newCount}</span>}
+              {newCount > 0 && (
+                <button className="btn-icon bell-btn" onClick={() => setWatchOpen(true)} title="New videos" aria-label={`New videos: ${newCount}`}>
+                  <Icon name="bell" size={16} /><span className="bell-badge num">{newCount > 99 ? '99+' : newCount}</span>
                 </button>
               )}
-              <button className="btn-icon" onClick={() => setPaletteOpen(true)} title="Search everything" aria-label="Search">
-                <Icon name="search" size={15} />
+              <button className="btn-icon" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} title={lang === 'ar' ? 'English' : 'العربية'} aria-label={lang === 'ar' ? 'English' : 'العربية'} data-raw>
+                <span className="lang-b">{lang === 'ar' ? 'EN' : 'ع'}</span>
               </button>
-              <button className="btn-icon" onClick={() => setSettingsOpen(true)} title="Settings" aria-label="Settings">
-                <Icon name="settings" size={15} />
-              </button>
-              <button className="btn-primary topbar-add" onClick={() => setAddOpen(true)}>
-                <Icon name="plus" size={14} /> Add
-              </button>
+              {hasData && <button className="btn-icon" onClick={() => setPaletteOpen(true)} title="Search the open playlist" aria-label="Search the open playlist">
+                <Icon name="search" size={16} />
+              </button>}
             </div>
           </div>
 
-          <nav className="flex mt-2 -mb-px overflow-x-auto no-scrollbar">
-            {tabs.map(t => (
-              <button key={t.id} className={`tab-btn ${tab === t.id ? 'active' : ''}`}
-                      onClick={() => { setTab(t.id); if (t.id !== 'videos') setVideosFilter(null); }}>
-                {t.label}
-              </button>
-            ))}
-          </nav>
+          {(inPlay || IN_MORE[tab]) && <div className="subbar">
+            <button type="button" className="subbar-back" onClick={() => setTab(parentOf(tab))}><Icon name="chevron_right" size={16} /> <span>{inPlay ? 'Playlists' : 'More'}</span></button>
+            {inPlay && <nav className="subbar-tabs no-scrollbar" aria-label="Playlist">{playTabs.map(([id, name]) =>
+              <button key={id} className={`tab-btn ${tab === id ? 'active' : ''}`} onClick={() => { setTab(id); if (id !== 'videos') setVideosFilter(null); }}>{name}</button>)}</nav>}
+          </div>}
         </div>
       </header>
 
       <main className="max-w-[1400px] mx-auto px-4 md:px-6 py-6 md:py-8">
-        {hasData && !['start','study','telegram','downloads','library','workshop'].includes(tab) && (
+        {inPlay && (
           <section className="page-title">
             <div className="min-w-0">
               <span className="chip">
@@ -514,9 +527,11 @@ function AppShell() {
             <p className="text-sm pulse-soft" style={{ color: 'var(--text-2)' }}>Loading playlist...</p>
           </div>
         )}
-        {!loadingActive && tab === 'start' && (
-          <StartView library={library} onStart={startFromUrl} onOpen={switchTo} onGoTab={setTab} onWatch={() => setWatchOpen(true)} onOpenSettings={() => setSettingsOpen(true)} />
-        )}
+        <div hidden={!MAIN_IDS.includes(tab)}>
+          <StudyTab toast={toast} view={MAIN_IDS.includes(tab) ? tab : 'today'} shown={MAIN_IDS.includes(tab)} onGoTab={setTab} onExplore={startFromUrl}
+            onDownload={(url) => { setDownloadUrl(url); setTab('downloads'); }}
+            more={{ library, activeTitle: hasData ? data.meta.playlist_title : '', onSettings: () => setSettingsOpen(true), onWatch: () => setWatchOpen(true) }} />
+        </div>
         {!loadingActive && hasData && tab === 'briefing' && (
           <BriefingTab data={data} onOpenVideo={setOpenVideo} onAskPlaylist={() => setAskOpen(true)}
             enrichmentPanel={<EnrichmentPanel agent={agent} onOpenSettings={() => setSettingsOpen(true)} hasApiKey={hasApiKey} />} />
@@ -527,7 +542,6 @@ function AppShell() {
           initialFilter={videosFilter} bookmarks={bookmarks}
           selectMode={selectMode} selectedIds={selectedIds} onToggleSelect={toggleSelect} />}
         {!loadingActive && tab === 'telegram' && <TelegramTab toast={toast} />}
-        {!loadingActive && tab === 'study' && <StudyTab toast={toast} onGoTab={setTab} />}
         {!loadingActive && tab === 'workshop' && <WorkshopTab data={data} toast={toast} onAdded={handleWorkshopAdded} />}
         {!loadingActive && hasData && tab === 'search' && <SearchTab data={data} onOpenVideo={setOpenVideo} />}
         {!loadingActive && hasData && tab === 'tools' && <ToolsTab data={data} onJumpToVideos={handleJumpToVideos} onOpenVideo={setOpenVideo} />}
@@ -542,11 +556,7 @@ function AppShell() {
           onDelete={async (id) => { await library.deletePlaylist(id); if (activeId === id) switchTo(null); toast.push('Deleted', { type: 'success' }); }} />}
       </main>
 
-      <footer className="max-w-[1400px] mx-auto px-4 md:px-6 py-10 text-xs flex flex-wrap justify-between gap-4"
-              style={{ color: 'var(--text-3)', borderTop: '1px solid var(--border)' }}>
-        <div><span className="display-italic">Fahm</span> · learn from any video, book, photo or class</div>
-        <div className="num">Storage: {Storage.backend} · Engine: {engine.online ? `on${engine.health?.gpu ? ' (GPU)' : ''} · ${engine.health?.llm_providers?.length || 0} AI providers` : 'off'}</div>
-      </footer>
+      {nav('nav-bot')}
 
       {openVideo && (
         <VideoModal video={openVideo} data={data} onClose={() => setOpenVideo(null)}

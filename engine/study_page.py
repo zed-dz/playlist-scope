@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import html
+import re
 from urllib.parse import quote
 
 E = html.escape
@@ -39,7 +40,8 @@ LABELS = {
                inlesson="في الدرس", goto="موضعه في النص", said="بلفظ الشيخ", unverified="لم يُطابَق بنص المصحف آليًّا؛ راجعه.",
                ok="✓ مطابق للمصحف", fixed="رقم الآية مصحَّح", ayah="آية", surah="سورة", default="درس", intro="مقدمة",
                recap="الخلاصة", recapt="خلاصة الدرس للمراجعة", recap_end="خلاصة الدرس (للمراجعة)", r_rul="الأحكام", r_mem="للحفظ",
-               r_next="للحصة القادمة", r_stop="توقف الشيخ عند:", r_top="أعلى الصفحة"),
+               r_next="للحصة القادمة", r_stop="توقف الشيخ عند:", r_top="أعلى الصفحة",
+               goon="أكمل من حيث توقفت", nextp="التالي", allopen="افتح كل الأبواب", allshut="اطوِ الأبواب"),
     "en": dict(lesson="Lesson", duration="Length", sections="sections", verses="verses", hadith="hadith & reports",
                print="Save PDF / Print", source="Source", summary="Summary", map="Map", ev="Evidence",
                rul="Rulings", matn="Full text", rev="Review", key="Key points", mapt="Mind map",
@@ -54,7 +56,8 @@ LABELS = {
                inlesson="At", goto="Find in text", said="As said", unverified="Not matched to the mushaf automatically; check it.",
                ok="✓ Matches the mushaf", fixed="Verse number corrected", ayah="verse", surah="Surah", default="Lesson", intro="Introduction",
                recap="Recap", recapt="Lesson recap for revision", recap_end="Lesson recap (for revision)", r_rul="Rulings", r_mem="To memorise",
-               r_next="For the next session", r_stop="The lesson stopped at:", r_top="Top of page"),
+               r_next="For the next session", r_stop="The lesson stopped at:", r_top="Top of page",
+               goon="Continue where you stopped", nextp="Next", allopen="Open all parts", allshut="Close the parts"),
 }
 SOURCE_LABEL = {"ar": {"telegram": "المنشور في تيليجرام", "youtube": "الفيديو على يوتيوب", "web": "الصفحة الأصلية",
                        "book": "الكتاب", "link": "الرابط الأصلي"},
@@ -149,7 +152,7 @@ def _marked(text: str, dl: list[dict] | None, en: bool, n: int = 0) -> str:
             out.append(E(t))
             continue
         why = d.get("why") or []
-        cls = "dbt q" if "mushaf" in why else "dbt"
+        cls = "dbt q" if "mushaf" in why else "dbt" if d.get("top", True) else "dbt lo"
         tip = ("Unsure word" if en else "كلمة غير مؤكَّدة") + (
             (" · mushaf " if en else " · المصحف ") + d["ref"] if d.get("ref") else "")
         if d.get("you"):
@@ -212,7 +215,7 @@ def _recap(r: dict, L: dict, sid: str, title: str) -> str:
 
 
 def _render_raw(doc: dict, token: str = "", media_url: str = "", doubts: dict | None = None,
-           checked: dict | None = None) -> str:
+           checked: dict | None = None, place: dict | None = None) -> str:
     doubts = doubts or {}
     lines = doc.get("lines") or []
     secs = doc.get("sections") or []
@@ -251,7 +254,7 @@ def _render_raw(doc: dict, token: str = "", media_url: str = "", doubts: dict | 
         here = [e for e in ev if s["from"] <= e["line_from"] <= s["to"]]
         side = "".join(_evidence(e, link_lines=False, L=L, en=en) for e in here)
         matn.append(
-            f'<section class="bab" id="s{i + 1}"><h3><span class="n">{num(i + 1)}</span>{E(s["title"])}'
+            f'<section class="bab" id="s{i + 1}"><h3><button type="button" class="bt" aria-expanded="true"><span class="n">{num(i + 1)}</span><span>{E(s["title"])}</span></button>'
             + (f'<button class="ts" data-t="{s.get("start") or 0}">{_t(s.get("start"))}</button>' if timed else "") + '</h3>'
             f'<div class="bab-grid"><div class="matn">' + "".join(f"<p>{p}</p>" for p in paras) + "</div>"
             + (f'<aside class="hawashi"><div class="hw-label">{L["side"]}</div>{side}</aside>' if side else "")
@@ -272,23 +275,58 @@ def _render_raw(doc: dict, token: str = "", media_url: str = "", doubts: dict | 
         f'{L["lesson"]} {num(doc["lesson"])}' if doc.get("lesson") else "",
         f'{L["duration"]} {_t(doc.get("duration"))}' if doc.get("duration") else "",
         (doc.get("date") or "")[:10], doc.get("channel") or ""] if x)
-    title = doc.get("title") or doc.get("ai_title") or L["default"]
+    # the name that says what this lesson is about; the name the source gave it goes under it
+    given = re.sub("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]+", "", doc.get("title") or "").strip()
+    title = doc.get("ai_title") or given or L["default"]
     src = doc.get("source") or ("telegram" if str(doc.get("video_id", "")).startswith("tg-") else "link")
     src_label = SOURCE_LABEL[ui].get(src, SOURCE_LABEL[ui]["link"])
     tq = f"?token={quote(token)}" if token else ""
     audio = (f'<div class="player"><audio id="au" preload="none" controls src="{E(media_url)}"></audio></div>' if media_url else "")
-    nav = [("sum", L["summary"]), ("map", L["map"]), ("ev", L["ev"]), ("matn", L["matn"]), ("rev", L["rev"])]
     recap = doc.get("recap") or {}
-    if recap:
-        nav.insert(0, ("recap", L["recap"]))
+    nav = [("sum", L["recap"] if recap else L["summary"]), ("map", L["map"]), ("ev", L["ev"]), ("matn", L["matn"]), ("rev", L["rev"])]
     if rul:
-        nav.insert(3, ("rul", L["rul"]))
+        nav.insert(2, ("rul", L["rul"]))
     research_html = "" if en else _research(doc.get("research"))
     if research_html:
         nav.insert(nav.index(("ev", L["ev"])) + 1, ("res", "بحث إضافي"))
     has_rev = bool(terms or ben or qs)
     if not has_rev:
         nav = [x for x in nav if x[0] != "rev"]
+
+    def part(key: str, body: str) -> str:
+        """One tab of the page. Only one is shown at a time; in print, and without scripts, all are."""
+        if not body.strip():
+            return ""
+        at = [k for k, _ in nav].index(key)
+        after = nav[at + 1] if at + 1 < len(nav) else None
+        more = f'<a class="nextp" href="#{after[0]}"><small>{L["nextp"]}</small> {after[1]}</a>' if after else ""
+        return f'<div class="part" data-part="{key}">{body}{more}</div>'
+
+    place = place if place and (place.get("line") or place.get("sec") or place.get("part") not in (None, "", "sum")) else None
+    # json inside a script: "<" must not be able to close it
+    place_js = json.dumps({k: place.get(k) for k in ("part", "line", "sec")} if place else None).replace("<", "\\u003c")
+    sec_at = next((s["title"] for s in secs if place and s["from"] <= (place.get("line") or 0) <= s["to"]), "")
+    where = " · ".join(x for x in [sec_at or dict(nav).get((place or {}).get("part"), ""), _t(place["sec"]) if (place or {}).get("sec") else ""] if x)
+    goon = f'<button type="button" id="goon" class="goon"><b>{L["goon"]}</b><small>{E(where)}</small></button>' if place else ""
+
+    p_sum = part("sum", _recap(recap, L, "recap", L["recapt"])
+                 + f'<section id="sum" class="card lead"><h2>{L["summary"]}</h2><p>{E(doc.get("summary") or "")}</p>'
+                 + (f'<h4>{L["key"]}</h4><ol class="kp">{kp}</ol>' if kp else "") + "</section>")
+    p_map = part("map", f'<section id="map" class="card"><h2>{L["mapt"]}</h2><ul class="mm">{_mind(doc.get("mindmap") or {})}</ul>'
+                 f'<h4>{L["bars"] if timed else L["bars_text"]}</h4><div class="bars">{"".join(bars)}</div><ol class="legend">{"".join(legend)}</ol></section>')
+    p_rul = part("rul", f'<section id="rul" class="card"><h2>{L["rult"]}</h2><div class="tbl"><table><thead><tr><th>{L["issue"]}</th><th>{L["ruling"]}</th>'
+                 f'<th>{L["dalil"]}</th></tr></thead><tbody>{rul}</tbody></table></div></section>') if rul else ""
+    none = f'<p class="note">{L["noev"]}</p>'
+    p_ev = part("ev", f'<section id="ev" class="card"><h2>{L["evt"]}</h2><p class="note">{L["evnote"]}</p><div class="evs">{evs or none}</div></section>')
+    p_res = part("res", research_html) if research_html else ""
+    marks = "".join(f'<mark class="m-{c}">{TYPE_EN[k] if en else ar}</mark> ' for c, k, ar in (("q", "quran", "آية"), ("h", "hadith", "حديث"), ("s", "scholar", "قول عالم")))
+    p_matn = part("matn", f'<section id="matn" class="matn-wrap"><h2>{L["matnt"] if timed else L["textt"]} <small>{L["matns"] if timed else L["texts"]}</small></h2>'
+                  f'<p class="note">{L["matnnote"] if timed else ""} {marks}{L["tapnote"] if timed and media_url else ""}</p>{_doubt_note(doubts, checked, en)}'
+                  + (f'<button type="button" id="allb" class="allb" data-open="{L["allopen"]}" data-shut="{L["allshut"]}">{L["allopen"]}</button>' if len(secs) > 1 else "")
+                  + "".join(matn) + "</section>")
+    p_rev = part("rev", '<section id="rev" class="card">' + (f'<h2>{L["terms"]}</h2><dl class="terms">{terms}</dl>' if terms else "")
+                 + (f'<h2>{L["benefits"]}</h2><ul class="ben">{ben}</ul>' if ben else "")
+                 + (f'<h2>{L["questions"]}</h2><ol class="qs">{qs}</ol>' if qs else "") + "</section>") if has_rev else ""
 
     fx_keep, fx_none, fx_fail, fx_before = (json.dumps(x, ensure_ascii=False) for x in (
         ("Keep «%s»", "No word here", "Not saved. Check the PC is on.", "your pick before") if en else
@@ -300,48 +338,25 @@ def _render_raw(doc: dict, token: str = "", media_url: str = "", doubts: dict | 
 <meta name="theme-color" content="#1C2421">
 <title>{E(title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;600;700&family=Reem+Kufi:wght@500;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;600;700&family=Reem+Kufi:wght@500;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>{CSS}</style></head><body>
 <header class="top">
   <div class="kicker">{E(doc.get("series") or doc.get("channel") or L["default"])}</div>
   <h1>{E(title)}</h1>
-  <div class="meta">{E(meta)}</div>
+  <div class="meta">{E(meta)}{f'<br>{E(given)}' if given and given != title else ""}</div>
   <div class="counts"><span>{num(len(secs))} {L["sections"]}</span>{f'<span>{num(n_q)} {L["verses"]}</span>' if n_q else ""}{f'<span>{num(n_h)} {L["hadith"]}</span>' if n_h else ""}</div>
   {_quality(doc, en)}
   <div class="tools"><button onclick="window.print()">{L["print"]}</button>{f'<a href="{E(doc["link"])}" target="_blank" rel="noopener">{src_label}</a>' if doc.get("link") else ""}</div>
 </header>
 <nav class="tabs">{"".join(f'<a href="#{k}">{v}</a>' for k, v in nav)}</nav>
 <main>
-{_recap(recap, L, "recap", L["recapt"])}
-<section id="sum" class="card lead"><h2>{L["summary"]}</h2><p>{E(doc.get("summary") or "")}</p>
-{f'<h4>{L["key"]}</h4><ol class="kp">{kp}</ol>' if kp else ""}</section>
-
-<section id="map" class="card"><h2>{L["mapt"]}</h2>
-<ul class="mm">{_mind(doc.get("mindmap") or {})}</ul>
-<h4>{L["bars"] if timed else L["bars_text"]}</h4><div class="bars">{"".join(bars)}</div><ol class="legend">{"".join(legend)}</ol></section>
-
-{f'<section id="rul" class="card"><h2>{L["rult"]}</h2><div class="tbl"><table><thead><tr><th>{L["issue"]}</th><th>{L["ruling"]}</th><th>{L["dalil"]}</th></tr></thead><tbody>{rul}</tbody></table></div></section>' if rul else ""}
-
-<section id="ev" class="card"><h2>{L["evt"]}</h2><p class="note">{L["evnote"]}</p>
-<div class="evs">{evs or f'<p class="note">{L["noev"]}</p>'}</div></section>
-{research_html}
-
-<section id="matn" class="matn-wrap"><h2>{L["matnt"] if timed else L["textt"]} <small>{L["matns"] if timed else L["texts"]}</small></h2>
-<p class="note">{L["matnnote"] if timed else ""} <mark class="m-q">{TYPE_EN["quran"] if en else "آية"}</mark> <mark class="m-h">{TYPE_EN["hadith"] if en else "حديث"}</mark> <mark class="m-s">{TYPE_EN["scholar"] if en else "قول عالم"}</mark>{(" " + L["tapnote"]) if timed and media_url else ""}</p>
-{_doubt_note(doubts, checked, en)}
-{"".join(matn)}</section>
-
-{'<section id="rev" class="card">' if has_rev else ""}
-{f'<h2>{L["terms"]}</h2><dl class="terms">{terms}</dl>' if terms else ""}
-{f'<h2>{L["benefits"]}</h2><ul class="ben">{ben}</ul>' if ben else ""}
-{f'<h2>{L["questions"]}</h2><ol class="qs">{qs}</ol>' if qs else ""}
-{'</section>' if has_rev else ""}
-{_recap(recap, L, "recap-end", L["recap_end"])}
+{goon}
+{p_sum}{p_map}{p_rul}{p_ev}{p_res}{p_matn}{p_rev}
 <footer>{L["footer"]}</footer>
 </main>
 {audio}
+<script>{PARTS_JS.replace("__PLACE__", place_js)}</script>
 <script>
-var au=document.getElementById('au');
 document.addEventListener('click',function(e){{var b=e.target.closest('.ts,.matn span[data-t]');if(!b||!au||!b.dataset.t)return;
 if(b.tagName==='SPAN'&&String(getSelection()).length)return;au.currentTime=+b.dataset.t||0;var p=au.play();if(p&&p.catch)p.catch(function(){{}});}});
 </script>
@@ -388,6 +403,49 @@ fetch('/api/learn/mark'+(tok?'?token='+encodeURIComponent(tok):''),{{method:'POS
 </script>
 </body></html>"""
 
+
+# One part at a time, one chapter open at a time, and your place (part, line, second) kept.
+# On the PC's page the place goes to the engine; inside the app the page tells the app (fahmPlace).
+PARTS_JS = r"""
+var au=document.getElementById('au');
+(function(){var H=document.documentElement,D=document,PLACE=__PLACE__,parts=[].slice.call(D.querySelectorAll('.part')),tabs=[].slice.call(D.querySelectorAll('.tabs a')),
+babs=[].slice.call(D.querySelectorAll('.bab')),cur=null,started=false,timer=0,last='',all=D.getElementById('allb'),nav=D.querySelector('.tabs');
+var p=location.pathname,k='/api/study/',vid=p.indexOf(k)===0&&p.slice(-5)==='.html'&&location.protocol!=='file:'?decodeURIComponent(p.slice(k.length,-5)):'',
+tok=new URLSearchParams(location.search).get('token')||'',inApp=window.parent!==window;
+if(!parts.length)return;
+H.classList.add('js');
+function shut(b,yes){b.classList.toggle('shut',yes);var t=b.querySelector('.bt');if(t)t.setAttribute('aria-expanded',String(!yes));}
+function show(key){var el=parts.filter(function(x){return x.dataset.part===key;})[0];if(!el)return;cur=key;
+parts.forEach(function(x){x.classList.toggle('on',x===el);});
+tabs.forEach(function(a){var on=a.getAttribute('href')==='#'+key;a.classList.toggle('on',on);if(on){a.setAttribute('aria-current','true');var r=a.getBoundingClientRect(),n=nav.getBoundingClientRect();
+nav.scrollLeft+=r.left+r.width/2-(n.left+n.width/2);}else a.removeAttribute('aria-current');});}
+function reach(el,mid){var P=el.closest('.part'),b=el.closest('.bab');if(P)show(P.dataset.part);if(b){shut(b,false);sync();}
+if(tabs.some(function(a){return a.getAttribute('href')==='#'+el.id;})||el.id==='recap'){var y=nav.offsetTop;if(scrollY>y)scrollTo({top:y,behavior:'instant'});}
+else el.scrollIntoView({block:mid?'center':'start',behavior:'instant'});}
+function hash(){var h=decodeURIComponent(location.hash.slice(1));if(h==='go'){go(PLACE);return true;}
+var el=h&&D.getElementById(h);if(!el||!el.closest('.part'))return false;reach(el,/^l\d/.test(h));return true;}
+function sync(){if(all)all.textContent=babs.some(function(b){return b.classList.contains('shut');})?all.dataset.open:all.dataset.shut;}
+function go(w){if(!w)return;var el=w.line&&(!w.part||w.part==='matn')&&D.getElementById('l'+w.line);if(el){reach(el,true);el.classList.add('sel');setTimeout(function(){el.classList.remove('sel');},2500);}else if(w.part)show(w.part);
+if(w.sec&&au)au.currentTime=w.sec;var g=D.getElementById('goon');if(g)g.hidden=true;started=true;}
+function line(){if(cur!=='matn')return 0;var s=D.querySelectorAll('.bab:not(.shut) .matn span[id^="l"]');
+for(var i=0;i<s.length;i++)if(s[i].getBoundingClientRect().bottom>nav.offsetHeight+60)return +s[i].id.slice(1);return s.length?+s[s.length-1].id.slice(1):0;}
+function at(){var n=D.querySelectorAll('.matn span[id^="l"]').length,l=line(),o={part:cur};if(l){o.line=l;o.pct=n?l/n:0;}if(au&&au.currentTime>1)o.sec=Math.floor(au.currentTime);return o;}
+function save(){if(!started)return;var o=at(),s=JSON.stringify(o);if(s===last)return;last=s;
+if(inApp){parent.postMessage({fahmPlace:o},'*');return;}if(!vid)return;o.id=vid;o.title=D.title;
+fetch('/api/learn/place'+(tok?'?token='+encodeURIComponent(tok):''),{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','x-ps-client':'1'},body:JSON.stringify(o)}).catch(function(){last='';});}
+function soon(){started=true;clearTimeout(timer);timer=setTimeout(save,1200);}
+babs.forEach(function(b){shut(b,babs.length>1);var t=b.querySelector('.bt');if(t)t.onclick=function(){shut(b,!b.classList.contains('shut'));sync();soon();};});sync();
+if(all)all.onclick=function(){var o=babs.some(function(b){return b.classList.contains('shut');});babs.forEach(function(b){shut(b,!o);});sync();};
+D.addEventListener('click',function(e){var a=e.target.closest('a[href^="#"]');if(!a)return;var el=D.getElementById(a.getAttribute('href').slice(1));if(!el||!el.closest('.part'))return;e.preventDefault();
+try{history.replaceState(null,'',a.getAttribute('href'));}catch(x){}reach(el,/^l\d/.test(el.id));soon();});
+var g=D.getElementById('goon');if(g)g.onclick=function(){go(PLACE);soon();};
+show(parts[0].dataset.part);window.fahm={go:go,at:at,open:function(id){var el=D.getElementById(id);if(el)reach(el,/^l\d/.test(id));}};
+if(!hash())try{scrollTo(0,0);}catch(x){}
+addEventListener('hashchange',hash);var y0=scrollY;addEventListener('scroll',function(){if(Math.abs(scrollY-y0)>150)soon();},{passive:true});
+D.addEventListener('visibilitychange',function(){if(D.hidden)save();});addEventListener('pagehide',save);
+if(au){var t0=0;au.addEventListener('timeupdate',function(){if(Date.now()-t0>10000){t0=Date.now();started=true;save();}});au.addEventListener('pause',function(){started=true;save();});}
+})();
+"""
 
 CSS = r"""
 .keep{position:fixed;z-index:9;inset-inline:0;margin:auto;width:max-content;max-width:90vw;bottom:calc(84px + env(safe-area-inset-bottom));min-height:48px;padding:0 22px;border:0;border-radius:99px;
@@ -500,9 +558,20 @@ html.en h1,html.en h2{font-family:"Source Serif 4",Georgia,serif;letter-spacing:
 html.en .matn p{text-align:left;line-height:1.8}
 .dbt{text-decoration:underline wavy #B4436C;text-decoration-thickness:1.5px;text-underline-offset:5px;cursor:pointer}
 .dbt.q{text-decoration-color:var(--verd)}
+.dbt.lo{text-decoration:underline dotted #A9908F;text-decoration-thickness:1.5px}.dbt.lo+.alts{display:none}
+.tabs a.on{background:var(--ink);color:#EEF0EA}
+.js .part{display:none}.js .part.on{display:block}
+.bt{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:44px;background:none;border:0;padding:0;font:inherit;color:inherit;text-align:start;cursor:pointer}
+.js .bt::after{content:"";flex:none;width:9px;height:9px;margin-inline-start:auto;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(-135deg) translate(-2px,-2px)}
+.js .bab.shut .bt::after{transform:rotate(45deg)}.js .bab.shut .bab-grid{display:none}.js .bab.shut{margin:0}.js .bab.shut h3{margin:0}
+.allb{display:none;min-height:44px;border:1px solid var(--rule);border-radius:10px;background:var(--sheet);color:var(--verd);font:600 14px/1 "IBM Plex Sans Arabic",sans-serif;padding:0 14px;cursor:pointer}.js .allb{display:inline-block}
+.nextp{display:none;align-items:baseline;gap:8px;justify-content:center;min-height:52px;line-height:52px;margin:14px 0 4px;border-radius:12px;background:var(--verd-soft);font:600 16px/52px "IBM Plex Sans Arabic",sans-serif;text-decoration:none}.js .nextp{display:flex}.nextp small{font-weight:400;font-size:13px}
+.goon{display:none;width:100%;min-height:56px;border:0;border-radius:12px;background:var(--verd);color:#fff;padding:9px 16px;cursor:pointer;text-align:start;font:600 16px/1.5 "IBM Plex Sans Arabic",sans-serif}.js .goon{display:block}.js .goon[hidden]{display:none}
+.goon small{display:block;font:400 13px/1.5 "IBM Plex Sans Arabic",sans-serif;opacity:.9}
+@media print{.js .part{display:block!important}.js .bab.shut .bab-grid{display:block}.allb,.nextp,.goon,.bt::after{display:none!important}}
 .alts{font:500 .78em "IBM Plex Sans Arabic",sans-serif;color:#B4436C;margin-inline:3px;white-space:nowrap}
 .dbt.q+.alts{color:var(--verd);font-family:"Amiri Quran","Amiri",serif;font-size:.95em}
-.dbt-note{border-inline-start:3px solid #B4436C;padding-inline-start:10px}
+.dbt-note summary{cursor:pointer;min-height:32px;font-weight:600}.dbt-note{border-inline-start:3px solid #B4436C;padding-inline-start:10px}
 .fx{position:fixed;inset:0;z-index:20;background:rgba(28,36,33,.45);display:flex;align-items:flex-end;justify-content:center}
 .fx[hidden]{display:none}
 .fx-in{background:var(--sheet);width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.18)}
@@ -519,9 +588,9 @@ html.en .matn p{text-align:left;line-height:1.8}
 
 
 def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None = None,
-           checked: dict | None = None) -> str:
+           checked: dict | None = None, place: dict | None = None) -> str:
     """The study page. Hard words (names, rare words) get their harakat in the page body."""
-    out = _render_raw(doc, token=token, media_url=media_url, doubts=doubts, checked=checked)
+    out = _render_raw(doc, token=token, media_url=media_url, doubts=doubts, checked=checked, place=place)
     tk = aitext.clean_tashkil(doc.get("tashkil"))
     a, b = out.find("<main>"), out.find("</main>")
     if tk and a != -1 and b != -1:
@@ -531,18 +600,22 @@ def render(doc: dict, token: str = "", media_url: str = "", doubts: dict | None 
 
 def _doubt_note(doubts: dict, checked: dict | None, en: bool) -> str:
     n = sum(len(v) for v in doubts.values())
+    top = sum(1 for v in doubts.values() for d in v if d.get("top", True))
     if not n and not checked:
         return ""
     if en:
         how = ("Two speech models listened; " if checked else "") + "a word they heard differently, or that sounded unclear, is underlined with the other possible words in «»."
         q = " Green = the exact word from the mushaf (the line recites an ayah)."
-        txt = f"{n} unsure words. {how}{q} Listen to the line, then tap the word to pick the right one."
+        few = f" We put a wavy line under the {top} that are most often wrong; the other {n - top} have only dots." if top < n else ""
+        txt = f"{n} unsure words.{few} {how}{q} Listen to the line, then tap the word to pick the right one."
     else:
         how = ("استمع نموذجان للتفريغ؛ " if checked else "") + "الكلمة التي اختلفا فيها أو لم تتضح تحتها خط، وبجانبها الاحتمالات الأخرى بين «»."
         q = " الأخضر = اللفظ من المصحف (السطر فيه تلاوة آية)."
-        txt = f"{_ar(n)} كلمة غير مؤكَّدة. {how}{q} استمع إلى السطر، ثم اضغط الكلمة لتختار الصحيحة."
+        few = f" الخط المتموّج تحت {_ar(top)} كلمة هي الأقرب إلى الخطأ، والبقية ({_ar(n - top)}) تحتها نقاط فقط." if top < n else ""
+        txt = f"{_ar(n)} كلمة غير مؤكَّدة.{few} {how}{q} استمع إلى السطر، ثم اضغط الكلمة لتختار الصحيحة."
     sample = (f'{"Example" if en else "مثال"}: <span class="dbt">{"word" if en else "كلمة"}<small class="alts">«{"other" if en else "احتمال"}»</small></span>')
-    return f'<p class="note dbt-note">{E(txt)} {sample}</p>'
+    head, _, rest = txt.partition(". ")
+    return f'<details class="note dbt-note"><summary>{E(head)}</summary>{E(rest)} {sample}</details>'
 
 
 def render_series(title: str, channel: str, rows: list[dict], token: str = "") -> str:
@@ -558,7 +631,7 @@ def render_series(title: str, channel: str, rows: list[dict], token: str = "") -
         else:
             items.append(f'<li><div class="row off">{num}<span class="t">{E(r["title"])}<small>{E(r.get("state_label") or "لم يُفرَّغ بعد")}</small></span></div></li>')
     return f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{E(title)}</title><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;700&family=Reem+Kufi:wght@700&display=swap" rel="stylesheet">
+<title>{E(title)}</title><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;700&family=Reem+Kufi:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>{CSS}
 .list{{list-style:none;margin:0;padding:0;display:grid;gap:8px}}
 .row{{display:flex;gap:12px;align-items:flex-start;text-decoration:none;color:var(--ink);background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:12px 14px}}

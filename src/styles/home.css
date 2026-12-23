@@ -1,0 +1,99 @@
+/* Four places: Today, Lessons, Add, More. A bar at the bottom on a phone, tabs at the top on a wide screen. */
+:root { --nav-h: 0px; }
+[hidden] { display: none !important; }
+.nav-top { display: none; }
+.nav-bot { position: fixed; inset: auto 0 0; z-index: 60; display: grid; grid-template-columns: repeat(4, 1fr);
+  padding-bottom: env(safe-area-inset-bottom); background: var(--bg-1); border-top: 1px solid var(--border-strong); }
+.nav-bot button { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 58px; background: none; border: 0; color: var(--text-2); font: inherit; font-size: .75rem; cursor: pointer; }
+.nav-bot button.on { color: var(--accent-bright); font-weight: 600; }
+.nav-bot button.on svg { fill: rgba(212,163,115,.22); }
+.nav-bot button:focus-visible, .nav-top button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+@media (max-width: 767px) {
+  :root { --nav-h: calc(58px + env(safe-area-inset-bottom)); }
+  main { padding-bottom: calc(var(--nav-h) + 28px) !important; }
+  .toast-stack { bottom: calc(var(--nav-h) + 12px) !important; }
+  .rep-go { bottom: var(--nav-h) !important; }
+}
+@media (min-width: 768px) {
+  .nav-bot { display: none; }
+  .nav-top { display: flex; gap: 4px; margin-inline: auto; }
+  .nav-top button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: none; color: var(--text-2); font: inherit; font-size: .92rem; cursor: pointer; }
+  .nav-top button:hover { color: var(--text-0); } .nav-top button.on { background: var(--bg-3); color: var(--accent-bright); }
+  .nav-top svg { width: 17px; height: 17px; }
+}
+header .topbar { padding-bottom: 10px; }
+.topbar-actions .btn-icon { min-width: 44px; min-height: 44px; }
+.lang-b { font-size: .95rem; font-weight: 600; line-height: 1; }
+.subbar { display: flex; align-items: center; gap: 8px; margin-top: -4px; }
+.subbar-back { flex: none; display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 8px 0 0; background: none; border: 0; color: var(--accent-bright); font: inherit; font-size: .9rem; cursor: pointer; }
+.subbar-back svg { transform: rotate(180deg); }
+.subbar-tabs { display: flex; min-width: 0; overflow-x: auto; }
+
+/* Today and Lessons read best in one column */
+.stx { max-width: 760px; margin-inline: auto; }
+.stx-h { margin-bottom: 14px; }
+
+/* Today: the lesson you are in. Its name is the biggest thing on the screen. */
+.go { display: grid; gap: 8px; margin-bottom: 10px; }
+.go-now { display: grid; gap: 10px; width: 100%; padding: 20px 18px 16px; text-align: start; border: 0; border-radius: 18px; background: var(--bg-2); color: var(--text-0); cursor: pointer; }
+.go-now:hover { background: var(--bg-3); }
+.go-s { font-size: .82rem; color: var(--text-2); }
+.go-t { font-family: 'Noto Naskh Arabic', 'Amiri', serif; font-size: 1.6rem; line-height: 1.6; font-weight: 700; overflow-wrap: anywhere; }
+.go-now .tgx-meter { margin: 0; }
+.go-a { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; color: var(--accent-bright); font-weight: 600; }
+.go-a small { display: inline-flex; flex-wrap: wrap; font-weight: 400; font-size: .82rem; color: var(--text-1); }
+.go-a small span + span::before { content: '·'; margin-inline: 6px; color: var(--text-3); }
+[dir=rtl] .go-a svg { transform: scaleX(-1); }
+.go-next { display: flex; align-items: baseline; gap: 10px; min-height: 44px; padding: 8px 18px; background: none; border: 0; color: var(--text-1); text-align: start; font: inherit; cursor: pointer; }
+.go-next small { flex: none; color: var(--text-2); } .go-next span { font-family: 'Noto Naskh Arabic', serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.now-l { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin-bottom: 12px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--accent-deep); background: var(--accent-soft); color: var(--text-0); font: inherit; font-size: .88rem; text-align: start; cursor: pointer; }
+.remind { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-1); }
+.remind > svg { flex: none; color: var(--accent); } .remind label { flex: 1; min-width: 0; display: grid; gap: 2px; } .remind small { color: var(--text-2); font-size: .78rem; }
+.remind input[type=time] { min-height: 44px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--bg-2); color: var(--text-0); font-size: 16px; color-scheme: dark; }
+.sw { appearance: none; flex: none; position: relative; width: 48px; height: 28px; margin: 8px 0; border-radius: 14px; background: var(--bg-3); border: 1px solid var(--border-strong); cursor: pointer; }
+.sw::after { content: ''; position: absolute; top: 3px; inset-inline-start: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text-1); transition: inset-inline-start .15s; }
+.sw:checked { background: var(--accent); border-color: var(--accent); } .sw:checked::after { inset-inline-start: 23px; background: var(--bg-0); }
+.empty-l { display: grid; justify-items: start; gap: 8px; padding: 22px 18px; border-radius: 18px; background: var(--bg-2); } .empty-l b { font-size: 1.2rem; } .empty-l p { margin: 0; color: var(--text-1); line-height: 1.6; } .empty-l .btn-primary { min-height: 48px; margin-top: 6px; }
+
+/* Lessons */
+.ll { margin-top: 12px; }
+.stx-filter { margin-top: 12px; }
+.ll-menu { display: grid; margin: 0 8px 10px; border-radius: 12px; background: var(--bg-2); overflow: hidden; }
+.ll-menu button { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; background: none; border: 0; color: var(--text-0); font: inherit; font-size: .92rem; text-align: start; cursor: pointer; }
+.ll-menu button + button { border-top: 1px solid var(--border); } .ll-menu .danger { color: var(--danger); } .ll-menu button:hover { background: var(--bg-3); }
+.ll-in { color: var(--accent-bright); }
+.tgx-l.away .stx-open { opacity: .62; }
+.as-text { cursor: default; } .as-text:hover { background: none; }
+.ll .stx-ic { min-width: 44px; min-height: 44px; }
+
+/* Add */
+.add-h { margin-bottom: 14px; }
+.add-more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .add-more button { min-height: 44px; }
+
+/* More */
+.more-l { list-style: none; margin: 0 0 18px; padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-1); overflow: hidden; }
+.more-l li + li { border-top: 1px solid var(--border); }
+.more-l li > button, .more-lang { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 60px; padding: 10px 16px; background: none; border: 0; color: var(--text-0); font: inherit; text-align: start; }
+.more-l li > button { cursor: pointer; } .more-l li > button:hover { background: var(--bg-2); }
+.more-l svg { flex: none; color: var(--accent); } .more-l li span:not(.switch) { display: grid; gap: 2px; min-width: 0; } .more-l b { font-weight: 600; font-size: .95rem; } .more-l small { color: var(--text-2); font-size: .8rem; }
+.more-lang .switch { margin-inline-start: auto; } .more-lang .switch button { min-height: 40px; font-size: .88rem; }
+.more .stx-find, .more .ph-pack { margin: 0 0 10px; } .more > .more-l:last-child { margin-top: 18px; }
+.bk { display: grid; gap: 6px; justify-items: start; } .bk-ok { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; color: var(--success); font-size: .9rem; }
+.bk code { overflow-wrap: anywhere; font-size: .75rem; } .bk .btn-ghost { min-height: 44px; }
+.bk-old { display: grid; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); } .bk-old .btn-ghost { min-height: 44px; } .bk-t { min-width: 0; overflow-wrap: anywhere; font-size: .9rem; }
+
+/* Downloads: big enough to touch */
+.dl .btn-icon, .dl .btn-ghost, .dl-bar .chip-clickable, .dl select, .dl .switch button { min-height: 44px; } .dl .btn-icon { min-width: 44px; justify-content: center; }
+.dl label input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); } .dl label.toggle-label, .dl label.text-xs { min-height: 44px; gap: 8px; }
+.dl-done { width: 100%; justify-content: center; }
+
+[dir=rtl] .stx-h, [dir=rtl] .display, [dir=rtl] .display-italic { font-family: 'Noto Naskh Arabic', 'Amiri', serif; font-style: normal; letter-spacing: 0; line-height: 1.5; }
+[dir=rtl] .stx-h { font-size: 1.7rem; font-weight: 700; }
+[dir=rtl] .stx-sub, [dir=rtl] .sx-kind, [dir=rtl] .stx-kind { letter-spacing: 0; }
+[dir=rtl] .subbar-back svg { transform: none; } [dir=rtl] .subbar-back { padding: 0 0 0 8px; }
+
+.topbar-brand { min-height: 44px; }
+.tgx-s-meta { display: flex; flex-wrap: wrap; align-items: center; } .tgx-s-meta svg { flex: none; margin-inline-end: 6px; } .tgx-s-meta span { white-space: pre; }
+.stx-filter button, .stx-folders .btn-ghost { min-height: 42px; }
+.dl .btn-primary, .stx .btn-primary { min-height: 44px; }
+.lrn, .go { grid-template-columns: minmax(0, 1fr); }

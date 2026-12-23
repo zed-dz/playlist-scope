@@ -188,11 +188,10 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (web.canGoBack()) web.goBack() else {
-            // Close the open window of the app (video, settings…) first, like the Esc key.
-            web.evaluateJavascript("(function(){var m=document.querySelector('[role=dialog],.modal-backdrop,.modal');if(!m)return false;document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return true})()") { closed ->
-                if (closed != "true") @Suppress("DEPRECATION") super.onBackPressed()
-            }
+        // The page closes its open window or goes one screen back. When it has nothing to do, the app closes.
+        web.evaluateJavascript("(function(){try{return window.psBack?!!window.psBack():false}catch(e){return false}})()") { did ->
+            if (did == "true") return@evaluateJavascript
+            if (web.canGoBack()) web.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
 
@@ -212,6 +211,11 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("forceShell", force).apply()
             if (force) { loadShell(); return true }
             start(true); return true
+        }
+        if (i.getBooleanExtra("today", false) && ::web.isInitialized && web.url != null) {
+            i.removeExtra("today")
+            web.evaluateJavascript("window.psToday&&window.psToday()", null)
+            return true
         }
         if (i.action == Intent.ACTION_VIEW) {
             val u = i.data ?: return false
@@ -682,11 +686,21 @@ class MainActivity : Activity() {
         }
 
         // ---------------------------------------------------------------- contract v2
-        @JavascriptInterface fun bridgeVersion(): Int = 6
+        @JavascriptInterface fun bridgeVersion(): Int = 7
 
         /** Review progress and the small lesson copies: the same for the PC's page and the bundled app. */
         @JavascriptInterface fun kvGet(key: String): String = Files.kvGet(key)
         @JavascriptInterface fun kvSet(key: String, value: String): Boolean = Files.kvSet(key, value)
+
+        /** Study notes in the app's own files, so the PC's page and the bundled app show the same ones. */
+        @JavascriptInterface fun notePut(id: String, meta: String, body: String): Boolean = Files.notePut(id, meta, body)
+        @JavascriptInterface fun noteList(): String = Files.noteList()
+        @JavascriptInterface fun noteGet(id: String): String = Files.noteGet(id)
+        @JavascriptInterface fun noteDelete(id: String): Boolean = Files.noteDelete(id)
+
+        /** One reminder a day at "HH:MM"; "" = off. False when notifications are not allowed. */
+        @JavascriptInterface fun setReminder(at: String, title: String, text: String): Boolean = Remind.set(this@MainActivity, at, title, text)
+        @JavascriptInterface fun getReminder(): String = Remind.at(this@MainActivity)
 
         @JavascriptInterface fun models(): String = Models.list()
         @JavascriptInterface fun downloadModel(id: String) = Models.download(id)

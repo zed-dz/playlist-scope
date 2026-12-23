@@ -13,7 +13,7 @@
 .ph-mode-h small { grid-column: 2; color: var(--text-2); font-size: .75rem; }
 .ph-mode ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .ph-mode li { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; font-size: .82rem; }
-.ph-mode li small { color: var(--text-2); font-size: .72rem; text-align: end; }
+.ph-mode li small { color: var(--text-2); font-size: .76rem; text-align: end; }
 .ph-mode li.ok svg { color: var(--success, #7fb685); }
 .ph-mode li.no { color: var(--text-2); }
 .ph-mode li.no svg { color: var(--text-3); }
@@ -29,10 +29,10 @@
 
 .ph-pack { margin-top: 18px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg-1); }
 .ph-pack > summary { cursor: pointer; padding: 14px; min-height: 44px; display: flex; gap: 8px; align-items: center; font-weight: 600; flex-wrap: wrap; }
-.ph-pack > summary small { font-weight: 400; color: var(--text-2); font-size: .74rem; }
+.ph-pack > summary small { font-weight: 400; color: var(--text-2); font-size: .76rem; }
 .ph-pack-l { list-style: none; margin: 0; padding: 0 14px; display: grid; gap: 14px; }
 .ph-pack-l > li > div:first-child { display: grid; gap: 2px; }
-.ph-pack-l small { color: var(--text-2); font-size: .74rem; line-height: 1.4; }
+.ph-pack-l small { color: var(--text-2); font-size: .76rem; line-height: 1.4; }
 .ph-m { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; padding: 8px 14px; font-size: .82rem; }
 .ph-pack-l .ph-m { padding: 6px 0; }
 .ph-m .tgx-meter { flex: 1 1 80px; }
@@ -42,7 +42,7 @@
 /* ---------------- Fahm brand */
 .topbar-logo { font-family: 'Amiri', 'Noto Naskh Arabic', 'Traditional Arabic', serif; font-size: 1.25rem; font-weight: 700; line-height: 1; padding-bottom: 4px; border-radius: 9px; }
 .topbar-name { display: flex; flex-direction: column; gap: 1px; }
-.topbar-tag { font-family: inherit; font-family: system-ui, sans-serif; font-size: .62rem; letter-spacing: .04em; color: var(--text-2); text-transform: lowercase; }
+.topbar-tag { font-family: inherit; font-family: system-ui, sans-serif; font-size: .76rem; letter-spacing: .04em; color: var(--text-2); text-transform: lowercase; }
 @media (max-width: 420px) { .topbar-tag { display: none; } }
 
 /* ---------------- Telegram: give the phone its own login */
@@ -70,7 +70,7 @@
 .sx-books { display: grid; gap: 8px; }
 .sx-rev { display: flex; flex-direction: column; }
 .sx-card { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); max-width: 640px; width: 100%; margin: 0 auto; }
-.sx-kind { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); }
+.sx-kind { font-size: .76rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); }
 .sx-front { font-size: 1.35rem; line-height: 1.7; margin: 0; color: var(--text-0); }
 .sx-back { font-size: 1.05rem; line-height: 1.9; margin: 0; color: var(--text-1); }
 .sx-card hr { border: 0; border-top: 1px solid var(--border); width: 100%; margin: 2px 0; }
@@ -78,7 +78,7 @@
 .sx-grades { margin-top: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .sx-show { grid-column: 1 / -1; min-height: 52px; }
 .sx-g { display: grid; gap: 2px; place-items: center; min-height: 56px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--bg-1); color: var(--text-0); cursor: pointer; }
-.sx-g small { color: var(--text-2); font-size: .72rem; }
+.sx-g small { color: var(--text-2); font-size: .76rem; }
 .sx-g1 { border-color: rgba(220,110,90,.55); } .sx-g3 { border-color: var(--accent); background: rgba(212,163,115,.12); }
 .sx-end { align-items: flex-start; } .sx-end p { color: var(--text-2); margin: 0; }
 

@@ -6,6 +6,8 @@ import App from './App.jsx';
 import { ToastProvider } from './components/Toast.jsx';
 import './styles/global.css';
 import './styles/phone.css';
+import './styles/home.css';
+import './lib/lang.js';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

@@ -33,6 +33,35 @@ object Files {
         } catch (_: Exception) { false }
     }
 
+    // ---- Study notes: <id>.json is the note, <id>.meta is one small line about it. Written whole, then renamed.
+    private fun notesDir() = File(Hub.app.filesDir, "notes").apply { mkdirs() }
+    private fun noteFile(id: String, ext: String): File? =
+        if (id.isBlank() || id.length > 80) null else File(notesDir(), java.net.URLEncoder.encode(id, "UTF-8").replace("*", "%2A") + ext)
+    private fun put(f: File, text: String): Boolean {
+        val tmp = File(f.path + ".tmp")
+        FileOutputStream(tmp).use { it.write(text.toByteArray()); it.fd.sync() }   // on the disk before the rename: a dead battery leaves the old file whole
+        return tmp.renameTo(f)
+    }
+    @Synchronized fun notePut(id: String, meta: String, body: String): Boolean = try {
+        val m = org.json.JSONObject(meta).put("id", id).toString()
+        val f = noteFile(id, ".json"); val g = noteFile(id, ".meta")
+        f != null && g != null && put(f, body) && put(g, m)
+    } catch (_: Exception) { false }
+    @Synchronized fun noteList(): String {
+        val out = org.json.JSONArray()
+        notesDir().listFiles { f -> f.name.endsWith(".meta") }?.forEach { try { out.put(org.json.JSONObject(it.readText())) } catch (_: Exception) {} }
+        return out.toString()
+    }
+    @Synchronized fun noteGet(id: String): String = noteFile(id, ".json")?.takeIf { it.exists() }?.readText() ?: ""
+    /** A note made on this phone leaves a mark {id, kind:"gone", made: when}: the app's other page deletes its copy
+     *  only when it sees the mark, never because a file is missing. */
+    @Synchronized fun noteDelete(id: String): Boolean = try {
+        val g = noteFile(id, ".meta")
+        val pc = g != null && g.exists() && try { org.json.JSONObject(g.readText()).optString("kind") == "pc" } catch (_: Exception) { false }
+        if (pc) g!!.delete() else if (g != null) put(g, org.json.JSONObject().put("id", id).put("kind", "gone").put("made", System.currentTimeMillis()).toString())
+        noteFile(id, ".json")?.delete() ?: false
+    } catch (_: Exception) { false }
+
     /** A new file in the media folder; never overwrites (adds -1, -2… before the extension). */
     fun newFile(name: String): File {
         val safe = safeName(name)

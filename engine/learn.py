@@ -119,6 +119,39 @@ def light(d: dict) -> dict:
             "questions": qs, "evidence": ev}
 
 
+_seen_words: dict[str, tuple[float, frozenset]] = {}
+_in_lessons: dict[str, int] = {}
+
+
+def lesson_words() -> dict[str, int]:
+    """How many of your lessons use each word. A word that no other lesson uses is the one most often
+    heard wrong (see doubts.rank)."""
+    global _in_lessons
+    changed = False
+    with _bare_lock:
+        files = [p for p in config.TRANSCRIPT_CACHE.glob("*.json") if not p.name.startswith("_")]
+        for p in files:
+            try:
+                mt = p.stat().st_mtime
+                if (_seen_words.get(p.name) or (0,))[0] == mt:
+                    continue
+                text = " ".join(str(s.get("text") or "") for s in json.loads(p.read_text(encoding="utf-8")).get("segments") or [])
+            except (OSError, ValueError, AttributeError):
+                continue
+            _seen_words[p.name] = (mt, frozenset(filter(None, map(norm, text.split()))))
+            changed = True
+        if changed or len(_seen_words) != len(files):
+            for name in set(_seen_words) - {p.name for p in files}:
+                del _seen_words[name]
+            n: dict[str, int] = {}
+            for _, ws in _seen_words.values():
+                for w in ws:
+                    n[w] = n.get(w, 0) + 1
+            n[""] = len(_seen_words)      # how many lessons there are
+            _in_lessons = n
+        return _in_lessons
+
+
 def _files():
     return [p for p in study.STUDY_DIR.glob("*.json") if not p.name.startswith("_")]
 
@@ -180,6 +213,7 @@ def _chunks(p) -> list:
 def warm() -> None:
     """Read all lessons for the search while the student is still on the Study page."""
     def go():
+        lesson_words()
         for p in _files():
             try:
                 _chunks(p)
@@ -224,16 +258,17 @@ def passages(q: str, ids: set | None = None, k: int = 14) -> list[dict]:
 def load_review() -> dict:
     try:
         d = json.loads(REVIEW.read_text(encoding="utf-8"))
-        return {"cards": d.get("cards") or {}, "days": d.get("days") or {}, "marks": d.get("marks") or {}, "missed": d.get("missed") or {}}
+        return {"cards": d.get("cards") or {}, "days": d.get("days") or {}, "marks": d.get("marks") or {}, "missed": d.get("missed") or {},
+                "places": d.get("places") or {}}
     except (OSError, ValueError):
-        return {"cards": {}, "days": {}, "marks": {}, "missed": {}}
+        return {"cards": {}, "days": {}, "marks": {}, "missed": {}, "places": {}}
 
 
 def merge(a: dict, b: dict) -> dict:
     """Both devices keep working offline. For each card (mark, missed question) the newest one wins;
     for each day the larger count wins."""
-    out = {k: dict(a.get(k) or {}) for k in ("cards", "days", "marks", "missed")}
-    for part in ("cards", "marks", "missed"):
+    out = {k: dict(a.get(k) or {}) for k in ("cards", "days", "marks", "missed", "places")}
+    for part in ("cards", "marks", "missed", "places"):
         for i, v in (b.get(part) or {}).items():
             if isinstance(v, dict) and float(v.get("at") or 0) >= float((out[part].get(i) or {}).get("at") or 0):
                 out[part][str(i)[:200]] = v
@@ -250,6 +285,17 @@ def save_review(new: dict) -> dict:
         tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
         tmp.replace(REVIEW)
         return out
+
+
+def place(d: dict) -> dict:
+    """Where the student is in a lesson: the part, the line and the second of the sound."""
+    vid = str(d["id"])[:120]
+    old = load_review()["places"].get(vid) or {}
+    num = lambda k, top: max(0, min(top, float(d[k]))) if d.get(k) is not None else old.get(k)  # noqa: E731
+    p = {"at": time.time() * 1000, "id": vid, "part": str(d.get("part") or "")[:12], "line": int(num("line", 1e6) or 0),
+         "sec": num("sec", 1e6), "pct": num("pct", 1), "title": str(d.get("title") or old.get("title") or "")[:300]}
+    save_review({"places": {vid: p}})
+    return p
 
 
 def mark(video_id: str, line: int, text: str, title: str = "", off: bool = False) -> dict:

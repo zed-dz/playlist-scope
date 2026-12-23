@@ -1,3 +1,4 @@
+import { download } from '../../lib/transcript.js';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Modal from '../Modal.jsx';
 import Icon from '../Icon.jsx';
@@ -237,12 +238,7 @@ ${notesLocal ? `## My Notes\n\n${notesLocal}\n` : ''}
 
 ${ts}
 `;
-    const blob = new Blob([md], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${video.index}_${slugify(video.title)}.md`;
-    a.click();
+    download(`${video.index}_${slugify(video.title)}.md`, md, 'text/markdown');
     toast.push('Exported as Markdown', { type: 'success' });
   };
 

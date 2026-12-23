@@ -52,10 +52,16 @@ export const Shared = {
 const until = (ms) => AbortSignal.timeout(ms);   // a PC that went away must not freeze the page
 
 let pcAt = 0;
-export async function loadDocs({ fresh = false } = {}) {
+let asking = null;                    // two panels ask at the same time: one trip to the PC
+/** cached: only what this device already has (at once) */
+export async function loadDocs({ fresh = false, cached = false } = {}) {
   let pc = (await Shared.get(PC)) || [];
-  if (engineState.online && (fresh || !pc.length || Date.now() - pcAt > 60000)) {
-    try { pc = (await eFetch('/api/learn/notes', { signal: until(40000) })).docs || []; pcAt = Date.now(); await Shared.set(PC, pc); } catch { /* an older engine, or it went away: use the copy */ }
+  if (!cached && engineState.online && (fresh || !pc.length || Date.now() - pcAt > 60000)) {
+    try { asking ||= (async () => { const d = (await eFetch('/api/learn/notes', { signal: until(40000) })).docs || []; pcAt = Date.now();
+      // the cloud engine knows only what it made: its lessons join the PC's, they do not replace them
+      const all = engineState.health?.cloud ? [...d, ...(Array.isArray(pc) ? pc : []).filter(o => !d.some(x => x.id === o.id))] : d;
+      await Shared.set(PC, all); return all; })().finally(() => { asking = null; });
+      pc = await asking; } catch { /* an older engine, or it went away: use the copy */ }
   }
   if (!Array.isArray(pc)) pc = [];
   const have = new Set(pc.map(d => d.id));
@@ -94,7 +100,7 @@ export function verseCard(e) {
 }
 
 // ------------------------------------------------------------ progress
-const EMPTY = () => ({ cards: {}, days: {}, marks: {}, missed: {} });
+const EMPTY = () => ({ cards: {}, days: {}, marks: {}, missed: {}, places: {} });
 export async function loadProgress() {
   const p = { ...EMPTY(), ...((await Shared.get(PROG)) || {}) };
   const old = await Storage.get(OLD);          // cards from before: keep what was learned
@@ -109,8 +115,8 @@ export async function loadProgress() {
   return p;
 }
 export function mergeProgress(a, b) {
-  const out = { ...EMPTY(), ...a, cards: { ...a.cards }, days: { ...a.days }, marks: { ...a.marks }, missed: { ...a.missed } };
-  for (const part of ['cards', 'marks', 'missed']) for (const [id, v] of Object.entries(b?.[part] || {})) if ((v?.at || 0) >= (out[part][id]?.at || 0)) out[part][id] = v;
+  const out = { ...EMPTY(), ...a, cards: { ...a.cards }, days: { ...a.days }, marks: { ...a.marks }, missed: { ...a.missed }, places: { ...a.places } };
+  for (const part of ['cards', 'marks', 'missed', 'places']) for (const [id, v] of Object.entries(b?.[part] || {})) if ((v?.at || 0) >= (out[part][id]?.at || 0)) out[part][id] = v;
   for (const [day, n] of Object.entries(b?.days || {})) out.days[day] = Math.max(n, out.days[day] || 0);
   return out;
 }
@@ -132,6 +138,24 @@ export async function syncProgress() {
     await Shared.set(PROG, all);
     return all;
   });
+}
+
+// ------------------------------------------------------------ your place
+/** Where you are in a lesson: {part, line, pct, sec}. The lesson page sends it, both in the app and on the PC. */
+export const savePlace = (row, p) => saveProgress({ places: { [row.id]: { at: Date.now(), id: row.id, title: row.title || '',
+  part: String(p.part || '').slice(0, 12), line: +p.line || 0, pct: +p.pct || 0, ...(p.sec ? { sec: +p.sec } : {}) } } });
+
+/** The lesson you were in, and the one after it in the same series. */
+export function whereToGo(docs, prog) {
+  const by = new Map(docs.map(d => [d.id, d]));
+  const last = Object.values(prog.places || {}).filter(p => by.has(p.id)).sort((a, b) => b.at - a.at)[0];
+  const order = (s) => docs.filter(d => d.series === s && d.lesson).sort((a, b) => a.lesson - b.lesson);
+  if (last) {
+    const d = by.get(last.id);
+    return { now: d, place: last, next: (d.series && order(d.series).find(x => x.lesson > d.lesson)) || null };
+  }
+  const newest = [...docs].sort((a, b) => (b.made || 0) - (a.made || 0))[0];
+  return { now: (newest?.series && order(newest.series)[0]) || newest || null, place: null, next: null };
 }
 
 const revive = (c) => ({ ...c, due: new Date(c.due), last_review: c.last_review ? new Date(c.last_review) : undefined });

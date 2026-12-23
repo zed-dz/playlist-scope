@@ -260,6 +260,26 @@ def learn(segs: list[dict], hist: dict) -> dict:
     return {"first": first, "dropped": dropped}
 
 
+def rank(segs: list[dict], used: dict) -> int:
+    """Say which marks matter most: d["top"] = True. `used` = word -> number of lessons that use it
+    (learn.lesson_words). All marks stay; the page only draws the others more quietly.
+
+    Measured 2026-12-22 on 2,977 marks of 8 re-heard lessons, with Whisper large-v3 as a third listener:
+    a marked word that at most one other lesson uses was not confirmed 64% of the time, a common
+    word 29%. A word that both checks doubt (the model itself and the second ear) was not confirmed 73%.
+    Marks from the mushaf and words you changed before always come first."""
+    if used.get("", 0) < 10:          # too few lessons to know which words are rare
+        return sum(len(s.get("doubt") or []) for s in segs)
+    n = 0
+    for s in segs:
+        for d in s.get("doubt") or []:
+            why = d.get("why") or []
+            d["top"] = bool("mushaf" in why or "you" in why or ("low" in why and "models" in why)
+                            or used.get(norm(d.get("w", "")), 0) <= 2)     # this lesson and one more
+            n += d["top"]
+    return n
+
+
 def finish(segs: list[dict], hist: dict | None = None) -> int:
     """Drop the internal word lists; return how many words are marked.
     With `hist` (from history()), your earlier picks are used first (see learn)."""

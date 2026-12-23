@@ -48,7 +48,7 @@ export default function StudyTools({ list, onOpen, toast }) {
       {hits.map((h, i) => {
         const row = list.find(r => r.id === h.noteId);
         return <li key={i}><button type="button" onClick={() => row && onOpen(row)}>
-          <span className="sx-hit-t" dir="auto">{h.title}{h.n ? ` · line ${h.n}` : ''}</span>
+          <span className="sx-hit-t" dir="auto">{h.title}{h.n ? <i data-ui> · line {h.n}</i> : null}</span>
           <span className="sx-hit-x" dir="auto">{h.text.length > 180 ? h.text.slice(0, 180) + '…' : h.text}</span>
         </button></li>;
       })}

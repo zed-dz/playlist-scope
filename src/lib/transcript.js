@@ -1,5 +1,7 @@
 // Helpers for timestamped transcripts: [{start, end, text}] in seconds.
 
+import { blobToB64 } from './native.js';
+
 export function fmtTime(sec) {
   sec = Math.max(0, Math.floor(Number(sec) || 0));
   const h = Math.floor(sec / 3600);
@@ -66,6 +68,8 @@ export function activeIndex(segments, t) {
 
 export function download(filename, text, type = 'text/plain') {
   const blob = new Blob([text], { type: `${type};charset=utf-8` });
+  // The phone app cannot save a blob link: hand it the bytes (they go to Downloads/Fahm).
+  if (window.PSNative?.saveBase64) { blobToB64(blob).then(b => window.PSNative.saveBase64(filename, type, b)); return; }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = filename; a.click();

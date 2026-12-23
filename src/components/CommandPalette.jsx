@@ -23,6 +23,8 @@ export default function CommandPalette({ open, onClose, data, onNavigate, onOpen
     const out = [];
     out.push(
       { type: 'action', label: 'Add playlist or video', icon: 'plus', action: () => { onAddClick(); onClose(); }, hotkey: '⌘+N' },
+      { type: 'action', label: 'Go to Today', icon: 'sun', action: () => { onNavigate('today'); onClose(); } },
+      { type: 'action', label: 'Go to Lessons', icon: 'book', action: () => { onNavigate('lessons'); onClose(); } },
       { type: 'action', label: 'Go to Library', icon: 'library', action: () => { onNavigate('library'); onClose(); } },
       { type: 'action', label: 'Go to Briefing', icon: 'file', action: () => { onNavigate('briefing'); onClose(); } },
       { type: 'action', label: 'Go to Videos', icon: 'grid', action: () => { onNavigate('videos'); onClose(); } },

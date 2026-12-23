@@ -8,10 +8,10 @@ export default function LibraryView({ library, activeId, onSwitch, onAddClick, o
     <div className="animate-in">
       <div className="flex items-end justify-between mb-6 flex-wrap gap-3">
         <div>
-          <h2 className="display text-4xl"><span className="display-italic">Your</span> library</h2>
+          <h2 className="stx-h">Playlists and videos</h2>
           <p className="text-sm mt-1" style={{ color: 'var(--text-2)' }}>
             {library.index.length === 0
-              ? 'Nothing here yet. Paste a YouTube video or playlist link to start.'
+              ? 'Read a whole playlist: search it, find its tools and links, ask questions. Your lessons are in Lessons.'
               : `${library.index.length} saved. Tap one to open it.`}
           </p>
         </div>
@@ -32,7 +32,7 @@ export default function LibraryView({ library, activeId, onSwitch, onAddClick, o
                 <Icon name={entry.source === 'single_video' ? 'play' : 'library'} size={18} />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="font-medium truncate" style={{ color: 'var(--text-0)' }}>{entry.title}</div>
+                <div className="font-medium truncate" dir="auto" style={{ color: 'var(--text-0)' }}>{entry.title}</div>
                 <div className="text-xs mt-0.5" style={{ color: 'var(--text-2)' }}>
                   <span className="num">{entry.videoCount}</span> {entry.videoCount === 1 ? 'video' : 'videos'} · added {formatDateAgo(entry.dateAdded)}
                 </div>
@@ -41,7 +41,7 @@ export default function LibraryView({ library, activeId, onSwitch, onAddClick, o
             <div className="flex items-center justify-between mt-3">
               <span className="text-xs" style={{ color: 'var(--text-3)' }}>
                 {entry.source === 'single_video' && 'Single video'}
-                {entry.source === 'bundle' && 'From Python pipeline'}
+                {entry.source === 'bundle' && 'Imported file'}
                 {entry.source === 'batch' && 'Many links'}
                 {entry.source === 'upload' && 'Your file'}
                 {entry.source === 'notes' && 'Your notes'}
