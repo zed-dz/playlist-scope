@@ -38,7 +38,7 @@ export default function Backup({ toast }) {
     </div>}
     {s?.missing?.length > 0 && <div className="bk-old"><b>Deleted lessons</b>
       {all && <button className="btn-ghost" type="button" disabled={!!busy} onClick={back(null)}><Icon name="refresh" size={14} /> Bring everything back</button>}
-      <ul className="lrn-list">{s.missing.slice(0, 50).map(m => <li key={m.id}><span className="bk-t"><span dir="auto">{m.title}</span></span>
+      <ul className="lrn-list">{s.missing.map(m => <li key={m.id}><span className="bk-t"><span dir="auto">{m.title}</span></span>
         <button className="btn-ghost" type="button" disabled={!!busy} onClick={back([m.id])}>Bring back</button></li>)}</ul></div>}
     {inFiles() && <div className="bk"><p className="tgx-hint">{copies().size} lessons of your PC open on this phone without the PC.{step && ` ${step}`}</p>
       {engine.online && <button className="btn-ghost" type="button" disabled={!!busy} onClick={run('copy', () => copyLessons((i, n) => setStep(`${i} / ${n}`)))}><Icon name="download" size={14} /> {busy === 'copy' ? 'Copying…' : 'Copy new lessons now'}</button>}</div>}
