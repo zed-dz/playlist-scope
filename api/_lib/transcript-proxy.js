@@ -64,9 +64,9 @@ export default async function handle(req) {
   for (const apiKey of sdKeys) {
     let r = await trySupadata(videoId, apiKey, lang, body.noMeta);
     // Supadata takes one call a second. A second video in the same second gets a 429: wait, then ask again.
-    for (const ms of [1300, 2600]) {
+    for (const ms of [1200, 2200, 3200, 4500, 6000]) {
       if (r.status !== 429) break;
-      await new Promise(ok => setTimeout(ok, ms + Math.random() * 700));
+      await new Promise(ok => setTimeout(ok, ms + Math.random() * 1500));
       r = await trySupadata(videoId, apiKey, lang, body.noMeta);
     }
     if (r.ok) return json200(normalizeSupadata(videoId, r.transcript, r.metadata, lang));
