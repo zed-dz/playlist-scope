@@ -4,8 +4,8 @@ Exit code is the number of findings (0 == pass).
 
 1. The app opens on the start screen (no built-in playlist).
 2. A sample playlist (scripts/fixtures/sample-payload.b64) is imported through
-   Add > Upload bundle, the same way a user would.
-3. Every tab and every video-window tab is clicked.
+   More > Playlists and videos > Add > Upload bundle, the same way a user would.
+3. The four places, then every playlist tab and every video-window tab is clicked.
 """
 import sys, time, base64, gzip, os, tempfile
 from playwright.sync_api import sync_playwright
@@ -40,17 +40,20 @@ with sync_playwright() as p:
     page.wait_for_selector("header", timeout=15000)
     time.sleep(1)
 
-    # 1. Start screen, no preloaded playlist
-    if page.locator(".start-input").count() != 1:
-        note("BUG", "start", "start screen link box missing")
-    else:
-        print("  ✓ start screen")
+    # 1. The four places, no preloaded playlist
+    place = lambda t: page.locator(f"nav.nav-top button:has-text('{t}')").first.click(timeout=4000)
+    for t in ["Today", "Lessons", "Add", "More"]:
+        try:
+            place(t); time.sleep(0.4); print(f"  ✓ {t}")
+        except Exception as e:
+            note("BUG", f"place/{t}", str(e)[:80])
     if page.locator("button.tab-btn:has-text('Videos')").count():
         note("BUG", "start", "a playlist is loaded before the user added one")
 
-    # 2. Import the sample through Add > Upload bundle
+    # 2. Import the sample
     try:
-        page.locator("header button.btn-primary:has-text('Add')").first.click()
+        page.locator("main button:has-text('Playlists and videos')").first.click(timeout=4000)
+        page.locator("main button:has-text('Add playlist or video')").first.click(timeout=4000)
         page.locator("button:has-text('Upload bundle')").first.click()
         with page.expect_file_chooser(timeout=5000) as fc:
             page.locator(".dropzone").first.click()
@@ -59,10 +62,12 @@ with sync_playwright() as p:
         page.wait_for_selector("button.tab-btn:has-text('Videos')", timeout=20000)
         print("  ✓ bundle import")
     except Exception as e:
-        note("BUG", "import", str(e)[:120])
+        note("BUG", "import", str(e)[:400])
+        page.screenshot(path=os.path.join(tempfile.gettempdir(), "qa-import.png"))
+        print("  the rest needs the sample playlist: stopped"); b.close(); sys.exit(1)
 
     time.sleep(1)
-    for t in ["Briefing", "Videos", "Search", "Tools", "Links", "Channels", "Reports", "Compare", "Library", "New"]:
+    for t in ["Briefing", "Videos", "Search", "Tools", "Links", "Channels", "Reports", "Compare"]:
         try:
             page.locator(f"button.tab-btn:has-text('{t}')").first.click(timeout=4000)
             time.sleep(0.4)
@@ -89,8 +94,11 @@ with sync_playwright() as p:
     try:
         page.keyboard.press("Escape")
         page.reload(wait_until="networkidle")
-        page.wait_for_selector("button.tab-btn:has-text('Videos')", timeout=15000)
-        print("  ✓ reopens last item")
+        page.wait_for_selector("nav.nav-top", timeout=15000)
+        place("More")
+        page.locator("main button:has-text('Go on with this')").first.click(timeout=8000)
+        page.wait_for_selector("button.tab-btn:has-text('Videos')", timeout=8000)
+        print("  ✓ goes on with the last item")
     except Exception as e:
         note("BUG", "reload", str(e)[:80])
 
@@ -99,6 +107,8 @@ with sync_playwright() as p:
     own_failed = [u for u in failed if "i.ytimg.com/" not in u and "/api/" not in u]
     if not own_failed:
         console_errs = [e for e in console_errs if not e.startswith("Failed to load resource")]
+    # The page looks for the engine on this PC. Here it is off, or it refuses this test address.
+    console_errs = [e for e in console_errs if "127.0.0.1:8775" not in e]
     for u in own_failed: note("WARN", "network", u[:160])
     for e in console_errs: note("WARN", "console", e[:160])
     b.close()
