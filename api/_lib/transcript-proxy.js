@@ -62,7 +62,13 @@ export default async function handle(req) {
   const lang = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(body.lang || '') ? body.lang : '';
   const tried = [];
   for (const apiKey of sdKeys) {
-    const r = await trySupadata(videoId, apiKey, lang, body.noMeta);
+    let r = await trySupadata(videoId, apiKey, lang, body.noMeta);
+    // Supadata takes one call a second. A second video in the same second gets a 429: wait, then ask again.
+    for (const ms of [1300, 2600]) {
+      if (r.status !== 429) break;
+      await new Promise(ok => setTimeout(ok, ms + Math.random() * 700));
+      r = await trySupadata(videoId, apiKey, lang, body.noMeta);
+    }
     if (r.ok) return json200(normalizeSupadata(videoId, r.transcript, r.metadata, lang));
     tried.push(`supadata${apiKey === envKey ? '' : ' (your key)'} ${r.status}: ${r.message}`);
   }

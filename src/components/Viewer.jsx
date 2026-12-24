@@ -7,6 +7,8 @@ import { copyHtml, copies } from '../lib/keepNotes.js';
 import { saveProgress, savePlace, loadProgress } from '../lib/learn.js';
 import { backupApi, engineState } from '../lib/engine.js';
 import { fileName } from '../lib/names.js';
+import Ask from './Ask.jsx';
+import { useToast } from './Toast.jsx';
 
 const LOST = '<p style="font:16px sans-serif;padding:20px">These notes were not found on this phone.</p>';
 async function htmlOf(row) {
@@ -25,13 +27,16 @@ const fileOf = (html) => { const m = /<meta name="fahm-file" content="([^"]*)"/.
 export function Viewer({ row, onClose, html: given }) {
   const [html, setHtml] = useState(given || null);
   const [ready, setReady] = useState(false);
+  const toast = useToast();
   const src = row.src || '', first = useRef('');
+  const [asking, setAsking] = useState(null);          // {id, title} of the lesson on the screen
+  const now = useRef({ id: row.id, title: row.title }), askOn = useRef(false); askOn.current = !!asking;
   const frame = useRef(null), close = useRef(onClose);
   close.current = onClose;
   useEffect(() => { if (!given && !src) htmlOf(row).then(setHtml); }, [row.id, given]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const k = (e) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || askOn.current) return;      // the question window closes itself
       e.stopPropagation();                         // only this window closes, not the one under it
       try { const w = frame.current?.contentWindow; if (first.current && w.location.pathname !== first.current) { w.history.back(); return; } } catch { /* another site's page */ }
       close.current();
@@ -46,13 +51,26 @@ export function Viewer({ row, onClose, html: given }) {
       if (e.source !== frame.current?.contentWindow) return;
       const m = e.data?.fahmMark, p = e.data?.fahmPlace;
       if (m && Number.isInteger(m.line)) saveProgress({ marks: { [`${row.id}:${m.line}`]: { at: Date.now(), id: row.id, line: m.line, text: String(m.text).slice(0, 1500), title: row.title, off: false } } });
+      if (p?.id) now.current = { id: String(p.id), title: String(p.title || row.title) };
       if (p && typeof p === 'object') savePlace(p.id ? { id: String(p.id), title: String(p.title || '') } : row, p);
     };
     window.addEventListener('message', f); return () => window.removeEventListener('message', f);
   }, [row.id, row.title]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Show the lesson when its text is there. The load event also waits for the fonts and the sound, and that can take many seconds.
+  const seen = useRef(null);
+  useEffect(() => {
+    const mid = row.line || row.place || src.includes('#');      // it jumps to a place first, then it is shown
+    const t = setInterval(() => {
+      let d = null; try { d = frame.current?.contentDocument; } catch { /* another site's page: its load event tells */ }
+      if (!d || d.URL === 'about:blank' || !d.body) return;
+      if (d.readyState !== 'loading') { clearInterval(t); loaded(); } else if (!mid && d.querySelector('.part')) setReady(true);
+    }, 25);
+    return () => clearInterval(t);
+  }, [html, src]); // eslint-disable-line react-hooks/exhaustive-deps
   const loaded = async () => {
     setReady(true);
-    const w = frame.current?.contentWindow, d = frame.current?.contentDocument; if (!w || !d) return;
+    const w = frame.current?.contentWindow, d = frame.current?.contentDocument; if (!w || !d || seen.current === d) return;
+    seen.current = d;
     if (native.inApp) w.print = print;                                 // the page's own print button
     d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !d.querySelector('.fx:not([hidden])')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     if (src) { if (!first.current) first.current = w.location.pathname; return; }
@@ -70,12 +88,20 @@ export function Viewer({ row, onClose, html: given }) {
     if (src) { try { at = frame.current.contentWindow.location.href; } catch { /* another address: the first page */ } page = await fetch(at).then(r => r.text()).catch(() => ''); }
     if (page) native.printToPdf(page, fileOf(page) || row.file || row.title);
   };
+  const goLine = (id, line) => {
+    setAsking(null); if (!line) return;
+    const w = frame.current?.contentWindow;
+    try { if (w.fahm) w.fahm.open(`l${line}`); else w.document.getElementById(`l${line}`)?.scrollIntoView({ block: 'center' }); } catch { /* another site's page */ }
+  };
   return <div className="stx-viewer" role="dialog" aria-modal="true" aria-label={row.title}>
     <div className="stx-viewer-bar">
       <button className="btn-ghost" onClick={onClose}><Icon name="x" size={14} /> Close</button>
       <span className="stx-viewer-t" dir="auto">{row.title}</span>
-      {row.noPdf ? <span /> : <button className="btn-ghost" onClick={print} disabled={!ready}><Icon name="download" size={14} /> PDF</button>}
+      {row.noPdf ? <span /> : <>
+        {!given && row.id && <button className="btn-ghost" onClick={() => setAsking(now.current)} disabled={!ready}><Icon name="message" size={14} /> Ask</button>}
+        <button className="btn-ghost" onClick={print} disabled={!ready} aria-label="PDF" title="PDF"><Icon name="download" size={14} /></button></>}
     </div>
+    {asking && <Ask one={asking} open={goLine} toast={toast} onClose={() => setAsking(null)} />}
     {!ready && <p className="stx-busy stx-viewer-w"><span className="stx-spin" /> Opening…</p>}
     {(src || html) && <iframe ref={frame} title={row.title} onLoad={loaded} {...(src ? { src } : { srcDoc: html })} className={ready ? '' : 'wait'}
       sandbox="allow-scripts allow-modals allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads" />}

@@ -223,6 +223,24 @@ async function oembed(videoId) {
   } catch { return null; }
 }
 
+// The video's row in YouTube's own search. It has the length also when the player says no to this server.
+async function searchRow(videoId) {
+  try {
+    const r = await fetchT('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': UA_WEB, Cookie: COOKIE },
+      body: JSON.stringify({ context: WEB_CTX, query: `"${videoId}"` }),
+    }, 6000);
+    if (!r.ok) return null;
+    let v = null;
+    walk(await r.json(), (n) => { if (!v && n.videoRenderer?.videoId === videoId) v = n.videoRenderer; });
+    const t = v && txt(v.lengthText);
+    if (!/^\d+(:\d\d)+$/.test(t || '')) return null;      // a live video has no length
+    return { title: txt(v.title), uploader: txt(v.ownerText), duration_hms: t, duration_sec: t.split(':').reduce((a, b) => a * 60 + +b, 0),
+      view_count: +txt(v.viewCountText).replace(/\D/g, '') || 0 };
+  } catch { return null; }
+}
+
 // The caption languages a video has, for the language list in the app.
 function trackList(tracks) {
   return (tracks || []).map(t => ({
@@ -275,7 +293,10 @@ export async function getVideo(videoId, { lang, kind } = {}) {
     }
     tried.push(`${a.name}: caption file empty`);
   }
-  if (!meta) meta = await oembed(videoId);
+  if (!meta?.duration_sec) {
+    const [o, row] = await Promise.all([meta || oembed(videoId), searchRow(videoId)]);
+    if (o || row) meta = { ...row, ...o, ...(row ? { duration_sec: row.duration_sec, duration_hms: row.duration_hms, view_count: o?.view_count || row.view_count } : {}) };
+  }
   if (!meta) return { ok: false, videoId, tried };
   // The app wants {start, end, text}; end = start + duration, or the next start.
   const segs = (cap?.segments || []).map((s, i, a) => ({

@@ -8,6 +8,8 @@ import { download } from '../lib/transcript.js';
 import * as L from '../lib/learn.js';
 import { lessonNames, arNum, isAr, fileName } from '../lib/names.js';
 import { useViewer, canOpenHere, here, lessonRow } from './Viewer.jsx';
+import Sheet from './Sheet.jsx';
+import Ask, { Saved } from './Ask.jsx';
 
 // Learn: what a student does once the notes are made. The same card on the PC, on the phone with the
 // PC, and on the phone alone. Review · Test · Ask · Listen · Linked lessons · Saved lines · Exports.
@@ -25,7 +27,8 @@ export default function Learn({ toast, part = 'today', onGoTab, sig = '' }) {
     L.loadProgress().then(p => setProg(o => o || p));
     await Promise.all([L.loadDocs({ fresh: true }).then(setDocs), L.syncProgress().then(setProg)]);   // each on its own: a slow list must not bring old progress back
   }, []);
-  useEffect(() => { load().catch(() => { setDocs([]); setProg({ cards: {}, days: {}, marks: {}, missed: {}, places: {} }); }); }, [load, engine.online, sig]);
+  useEffect(() => { load().catch(() => { setDocs([]); setProg({ cards: {}, days: {}, marks: {}, missed: {}, places: {}, asks: {} }); }); }, [load, engine.online, sig]);
+  useEffect(() => L.onProgress(setProg), []);          // an answer that came after its window was closed
   useEffect(() => onNotes(() => { load().catch(() => {}); }), [load]);
   // A line saved on a study page in another tab shows up when you come back.
   useEffect(() => { const f = () => { if (!document.hidden) L.syncProgress().then(setProg); }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, []);
@@ -47,7 +50,7 @@ export default function Learn({ toast, part = 'today', onGoTab, sig = '' }) {
   if (part === 'tools') return <section className="lrn" aria-label="Study tools">
     <Listen engine={engine.online} docs={docs} toast={toast} />
     <Linked docs={docs} open={open} />
-    <Exports docs={docs} cards={cards} toast={toast} />
+    <Exports docs={docs} cards={cards} asks={prog.asks} toast={toast} />
     {viewer}
   </section>;
   const done = prog.days[L.today()] || 0, days = L.streak(prog.days);
@@ -71,13 +74,13 @@ export default function Learn({ toast, part = 'today', onGoTab, sig = '' }) {
     </button>
     <div className="lrn-two">
       <button className="stx-tile" type="button" onClick={() => setView('test')}><Icon name="target" size={18} /><span><b>Practice test</b><small>10 questions, or only your mistakes</small></span></button>
-      <button className="stx-tile" type="button" onClick={() => setView('ask')}><Icon name="message" size={18} /><span><b>Ask your notes</b><small>Each answer shows its line</small></span></button>
+      <button className="stx-tile" type="button" onClick={() => setView('ask')}><Icon name="message" size={18} /><span><b>Ask your notes</b><small>Each answer shows its line, and stays here</small></span></button>
     </div>
-    <Saved marks={prog.marks} open={open} onRemove={async (k, m) => setProg(await L.saveProgress({ marks: { [k]: { ...m, at: Date.now(), off: true } } }))} />
+    <Saved prog={prog} setProg={setProg} docs={docs} open={open} toast={toast} />
     <Reminder toast={toast} />
     {view === 'review' && <Review queue={plan.queue} prog={prog} setProg={setProg} open={open} onClose={() => setView('')} />}
     {view === 'test' && <Test docs={mine} all={docs} prog={prog} setProg={setProg} open={open} onClose={() => setView('')} />}
-    {view === 'ask' && <Ask ids={from ? new Set(mine.map(d => d.id)) : null} from={from} open={open} onClose={() => setView('')} />}
+    {view === 'ask' && <Ask docs={docs} ids={from ? mine.map(d => d.id) : null} open={open} toast={toast} onClose={() => setView('')} />}
     {viewer}
   </section>;
 }
@@ -112,25 +115,6 @@ function Reminder({ toast }) {
     <label htmlFor="rem"><b>Remind me every day</b><small>Only when you did not review yet</small></label>
     {at && <input type="time" value={at} onChange={e => e.target.value && set(e.target.value)} aria-label="Time" />}
     <input id="rem" type="checkbox" role="switch" className="sw" checked={!!at} onChange={e => set(e.target.checked ? '19:00' : '')} /></div>;
-}
-
-function Sheet({ title, onClose, label, children }) {
-  const box = useRef(null), last = useRef(null), close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    last.current = document.activeElement;
-    const k = (e) => { if (e.key === 'Escape') close.current(); };
-    window.addEventListener('keydown', k); document.body.style.overflow = 'hidden';
-    if (!box.current?.contains(document.activeElement)) box.current?.querySelector('button')?.focus();
-    return () => { window.removeEventListener('keydown', k); document.body.style.overflow = ''; last.current?.focus?.(); };
-  }, []);
-  return <div className="stx-viewer sx-rev" role="dialog" aria-modal="true" aria-label={label} ref={box}>
-    <div className="stx-viewer-bar">
-      <button className="btn-ghost" type="button" onClick={onClose}><Icon name="x" size={14} /> Close</button>
-      <span className="stx-viewer-t" dir="auto" data-ui>{title}</span><span />
-    </div>
-    {children}
-  </div>;
 }
 
 // ------------------------------------------------------------ review
@@ -230,32 +214,6 @@ function Test({ docs, all, prog, setProg, open, onClose }) {
   </div></Sheet>;
 }
 
-// ------------------------------------------------------------ ask
-const WHY = { wait: 'Writing the answer. These are the lines it reads.', none: 'Your notes do not answer this. These lines are the closest.', offline: 'No internet, so there is no written answer. These lines match your question.', unsure: 'The AI gave an answer without a line behind it, so it is not shown. These lines match your question.', error: 'The AI did not answer. These lines match your question.', slow: 'The AI took too long. These lines match your question.' };
-function Ask({ ids, from, open, onClose }) {
-  const [q, setQ] = useState(''), [busy, setBusy] = useState(false), [r, setR] = useState(null);
-  const go = async (e) => {
-    e.preventDefault(); if (!q.trim() || busy) return;
-    setBusy(true); setR(null);
-    try { setR({ q: q.trim(), ...(await L.askNotes(q.trim(), { ids, onHits: hits => setR({ q, hits, parts: [], why: 'wait' }) })) }); }
-    catch (x) { setR({ q, hits: [], parts: [], why: 'error', error: x.message }); }
-    finally { setBusy(false); }
-  };
-  const used = r ? (r.parts.length ? [...new Set(r.parts.flatMap(p => p.cites))] : r.hits.map((_, i) => i + 1).slice(0, 8)) : [];
-  return <Sheet label="Ask your notes" title={from || 'All lessons'} onClose={onClose}><div className="sx-card lrn-ask">
-    <form onSubmit={go}><label htmlFor="lrn-ask" className="sx-kind">Your question</label>
-      <textarea id="lrn-ask" className="input-base" dir="auto" rows={2} autoFocus value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) go(e); }} placeholder="What did the teacher say about…" />
-      <button className="btn-primary" type="submit" disabled={!q.trim() || busy}>{busy ? 'Reading your notes…' : 'Ask'}</button></form>
-    {r && <div aria-live="polite">
-      {r.parts.length > 0 ? <div className="lrn-reply">{r.parts.map((p, i) => <p key={i} dir="auto">{p.text} {p.cites.map(n => <a key={n} href={`#src-${n}`} className="lrn-c" onClick={e => { e.preventDefault(); document.getElementById(`src-${n}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>{n}</a>)}</p>)}
-        <small>Written by AI from the lines below. Check the line before you rely on it.</small></div>
-        : <p className="tgx-hint">{r.hits.length ? WHY[r.why] : 'Nothing in your notes matches this question.'}</p>}
-      <ol className="lrn-srcs">{used.map(n => { const h = r.hits[n - 1]; return h && <li key={n} id={`src-${n}`}><button type="button" onClick={() => open(h.id, h.line)}>
-        <span className="sx-hit-t" dir="auto">{n} · {h.title}{h.line ? <i data-ui> · line {h.line}</i> : null}{h.kind === 'said' ? null : <i data-ui> · from the notes</i>}</span><span className="sx-hit-x" dir="auto">{h.text}{r.parts.length && h.more ? ` ${h.more}` : ''}</span></button></li>; })}</ol>
-    </div>}
-  </div></Sheet>;
-}
-
 // ------------------------------------------------------------ listen
 function Listen({ docs, toast, engine }) {
   const [on, setOn] = useState(null);         // {id, i, n, text}
@@ -307,17 +265,6 @@ function Listen({ docs, toast, engine }) {
   </details>;
 }
 
-// ------------------------------------------------------------ saved lines
-function Saved({ marks, open, onRemove }) {
-  const list = Object.entries(marks || {}).filter(([, m]) => !m.off).sort((a, b) => b[1].at - a[1].at);
-  return <details className="stx-find">
-    <summary><Icon name="bookmark" size={15} /> <b>Saved lines{list.length ? ` (${list.length})` : ''}</b><small>Tap a line in a lesson, then Save</small></summary>
-    {!list.length ? <p className="tgx-hint">Nothing saved yet. Open a lesson, tap a line of the full text, and press Save.</p>
-      : <ul className="lrn-list">{list.map(([k, m]) => <li key={k}><button type="button" onClick={() => open(m.id, m.line)}><span className="sx-hit-t" dir="auto">{m.title} · line {m.line}</span><span className="sx-hit-x" dir="auto">{m.text}</span></button>
-        <button type="button" className="stx-ic" aria-label="Remove this line" title="Remove" onClick={() => onRemove(k, m)}><Icon name="x" size={14} /></button></li>)}</ul>}
-  </details>;
-}
-
 // ------------------------------------------------------------ linked lessons
 function Linked({ docs, open }) {
   const [on, setOn] = useState(false), [n, setN] = useState(20);
@@ -333,13 +280,13 @@ function Linked({ docs, open }) {
 }
 
 // ------------------------------------------------------------ exports
-function Exports({ docs, cards, toast }) {
+function Exports({ docs, cards, asks, toast }) {
   // the file says which lessons are in it, and the day
   const all = [...new Set(docs.map(d => d.series))], ar = docs.some(d => isAr(d.title));
   const row = { title: all.length === 1 && all[0] ? all[0] : ar ? `كل الدروس (${docs.length})` : `All lessons (${docs.length})` };
   const zipName = fileName(row, 'obsidian', '').concat(` ${L.today()}.zip`), ankiName = fileName(row, 'anki', '').concat(` ${L.today()}.txt`);
   const saveZip = async () => {
-    const files = L.obsidianFiles(docs), blob = L.zip(files);
+    const files = L.obsidianFiles(docs, asks), blob = L.zip(files);
     if (native.ok && window.PSNative?.saveBase64) window.PSNative.saveBase64(zipName, 'application/zip', await blobToB64(blob));
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = zipName; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
     toast?.push(`${docs.length} lessons saved. Look in Downloads.`, { type: 'success' });

@@ -98,6 +98,7 @@ class MainActivity : Activity() {
     /** Shared files waiting for the page to finish loading. */
     private val sharedQueue = ArrayList<JSONObject>()
     private var pageReady = false
+    @Volatile private var early: java.util.concurrent.Future<Boolean>? = null
 
     private val assetLoader by lazy {
         WebViewAssetLoader.Builder().setDomain(SHELL_HOST).addPathHandler("/", ShellHandler()).build()
@@ -108,6 +109,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Hub.init(this)
+        // Look for the PC while the web view gets ready, not after it.
+        if (!prefs.getBoolean("forceShell", false)) pcBase()?.let { b -> early = io.submit<Boolean> { alive(b, 900) } }
         WebView.setWebContentsDebuggingEnabled(true)
         web = WebView(this)
         web.setBackgroundColor(0xFF0A0807.toInt())
@@ -142,6 +145,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 44)
 
         if (!handleIntent(intent)) start(savedInstanceState == null)
+        early = null          // only for this first start; a later one looks again
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
     }
 
@@ -284,9 +288,10 @@ class MainActivity : Activity() {
         if (prefs.getBoolean("forceShell", false) || pcBase() == null) { loadShell(); return }
         web.loadDataWithBaseURL(null, waitingPage(), "text/html", "utf-8", null)
         lastCheck = System.currentTimeMillis()
+        val first = early
         io.execute {
             // One short look. No answer: the app opens now, and pcRetry looks for the PC behind it.
-            val base = pcBase()?.takeIf { alive(it, 900) }
+            val base = pcBase()?.takeIf { first?.get() ?: alive(it, 900) }
             runOnUiThread { if (base != null) loadPc(base) else loadShell() }
         }
     }

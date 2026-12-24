@@ -50,6 +50,8 @@ async function dropRaw(id) {
 
 export const online = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 
+export const work = { other: 0 };      // work that is not a job: an answer being written (ask.js)
+
 // ------------------------------------------------------------ job store
 let jobs = [];
 const subs = new Set();
@@ -59,7 +61,7 @@ const emit = () => subs.forEach(f => f([...jobs]));
 if (typeof window !== 'undefined') {
   // …nor while you read, or type: the page would change under your finger.
   window.psHold = () => !!document.querySelector('[aria-modal="true"], .stx-viewer') || (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') && !!document.activeElement.value);
-  window.psBusy = () => jobs.some(j => j.status === 'waiting' || j.status === 'running') || !!window.__psRec;
+  window.psBusy = () => jobs.some(j => j.status === 'waiting' || j.status === 'running') || !!window.__psRec || work.other > 0;
 }
 
 export function subscribe(fn) { subs.add(fn); fn([...jobs]); return () => subs.delete(fn); }

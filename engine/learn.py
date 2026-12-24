@@ -259,16 +259,16 @@ def load_review() -> dict:
     try:
         d = json.loads(REVIEW.read_text(encoding="utf-8"))
         return {"cards": d.get("cards") or {}, "days": d.get("days") or {}, "marks": d.get("marks") or {}, "missed": d.get("missed") or {},
-                "places": d.get("places") or {}}
+                "places": d.get("places") or {}, "asks": d.get("asks") or {}}
     except (OSError, ValueError):
-        return {"cards": {}, "days": {}, "marks": {}, "missed": {}, "places": {}}
+        return {"cards": {}, "days": {}, "marks": {}, "missed": {}, "places": {}, "asks": {}}
 
 
 def merge(a: dict, b: dict) -> dict:
     """Both devices keep working offline. For each card (mark, missed question) the newest one wins;
     for each day the larger count wins."""
-    out = {k: dict(a.get(k) or {}) for k in ("cards", "days", "marks", "missed", "places")}
-    for part in ("cards", "marks", "missed", "places"):
+    out = {k: dict(a.get(k) or {}) for k in ("cards", "days", "marks", "missed", "places", "asks")}
+    for part in ("cards", "marks", "missed", "places", "asks"):
         for i, v in (b.get(part) or {}).items():
             if isinstance(v, dict) and float(v.get("at") or 0) >= float((out[part].get(i) or {}).get("at") or 0):
                 out[part][str(i)[:200]] = v

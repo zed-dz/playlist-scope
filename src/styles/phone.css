@@ -119,3 +119,12 @@
 .lrn-now { line-height: 1.9; padding: 10px 12px; border-radius: 10px; background: var(--bg-0); } .lrn-now small { color: var(--text-2); }
 @media (min-width: 720px) { .lrn-ch { grid-template-columns: 1fr 1fr; } }
 .sx-show{justify-content:center;text-align:center}
+/* ask: one lesson or many */
+.ask-t { display: grid; gap: 10px; scroll-margin-top: 8px; } .ask-t h4 { margin: 0; font-size: 1rem; line-height: 1.7; color: var(--text-0); } .ask-t .lrn-reply { margin: 0; } .ask-t .btn-ghost { justify-self: start; min-height: 44px; }
+.lrn-reply h5 { margin: 14px 0 6px; font-size: .95rem; color: var(--accent-bright); } .lrn-reply h5:first-child { margin-top: 0; } button.lrn-c { border: 0; cursor: pointer; }
+.ask-src > summary, .ask-old > summary, .ask-pick > summary { min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text-1); font-size: .9rem; } .ask-src .lrn-srcs, .ask-old .lrn-list { margin-top: 6px; }
+.ask-pick { border: 1px solid var(--border-strong); border-radius: 12px; padding: 0 12px; } .ask-pick > summary b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-0); } .ask-pick > summary::after, .ask-src > summary::after, .ask-old > summary::after { content: '▾'; color: var(--text-2); } .ask-pick[open] { padding-bottom: 12px; } .ask-pick > .btn-ghost { min-height: 44px; }
+.ask-g > summary, .ask-g label { min-height: 44px; display: flex; align-items: center; gap: 10px; cursor: pointer; } .ask-g > summary span { flex: 1; } .ask-g label { padding-inline-start: 26px; font-size: .9rem; color: var(--text-1); } .ask-g input { color-scheme: dark; width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.ask-go { display: flex; gap: 8px; } .ask-go .btn-primary { flex: 1; } .ask-go .btn-ghost { min-height: 48px; }
+.ask-r { display: flex; flex-wrap: wrap; gap: 8px; } .ask-r .sx-kind { flex-basis: 100%; } .ask-b { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border-radius: 22px; border: 1px solid var(--border-strong); background: var(--bg-1); color: var(--text-0); font-size: .9rem; text-align: start; cursor: pointer; } .ask-b svg { color: var(--accent); flex: none; } .ask-own { display: inline-flex; align-items: center; max-width: 100%; }
+.ask-note { min-height: 45vh; }

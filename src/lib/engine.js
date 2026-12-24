@@ -293,6 +293,7 @@ export async function phoneLinks() {
 // ---------------------------------------------------------------- Telegram (engine/telegram_src.py)
 export const studyApi = {
   list: () => eFetch('/api/study'),
+  doc: (videoId) => eFetch(`/api/study/${encodeURIComponent(videoId)}`, { signal: AbortSignal.timeout(20000) }),
   source: (url, language = 'auto') => eFetch('/api/study/source', { method: 'POST', body: { url, language } }),
   files: (files, title = '') => eFetch('/api/study/files', { method: 'POST', body: { files, title } }),
   job: (id) => eFetch(`/api/study/jobs/${encodeURIComponent(id)}`),

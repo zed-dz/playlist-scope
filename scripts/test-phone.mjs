@@ -152,5 +152,44 @@ await test('an unsure "Arabic" answer is checked and becomes the English words; 
   made = 0; j = await hear('&lang=ar'); assert.equal(j.text, 'ترجمة'); assert.equal(made, 1, 'a chosen language is obeyed');
   T.quiet = true; j = await hear(); assert.equal(j.text, ''); assert.equal(j.segments.length, 0);
 });
+
+// ---------------------------------------------------------------- Ask: numbers, scopes, no answer without a line
+Object.assign(T, { say: () => '', prompts: [], hits: [], asks: {}, own: null, doc: null, html: '' });
+const K = await load('src/lib/ask.js', {
+  'storage.js': 'export const Storage = { get: async () => globalThis.__t.own };', 'phoneJobs.js': 'export const jsonKey = (x) => x; export const work = globalThis.__t.work = { other: 0 };',
+  'keepNotes.js': 'export const copyHtml = () => globalThis.__t.html;',
+  'engine.js': `export const engineState = { online: true }; export const studyApi = { doc: async () => { if (!globalThis.__t.doc) throw new Error('off'); return globalThis.__t.doc; } };
+    export const eFetch = async (u) => { globalThis.__t.prompts.push('S ' + decodeURIComponent(u.split('q=')[1])); return { hits: globalThis.__t.hits }; };`,
+  'api.js': 'export const callClaude = async (o) => { globalThis.__t.prompts.push(o.task + " " + o.prompt); return globalThis.__t.say(o); };',
+  'studyTools.js': 'export const buildSearch = async () => ({}); export const searchNotes = () => []; export const normWord = (w) => w;',
+  'learn.js': 'export const PC = "p"; export const Shared = { get: async () => [] }; export const saveProgress = async (p) => { Object.assign(globalThis.__t.asks, p.asks); return globalThis.__t; }; export const changeProgress = async (f) => { const p = f(globalThis.__t); return p && saveProgress(p); };',
+});
+await test('ask: each sentence keeps its own line, also ranges and Arabic digits; no line, no sentence', () => {
+  const p = K.readAnswer('## قول\n- الأول [٣]\nبلا سطر\nالثاني [2-4، 9]\n## فارغ', 9);
+  assert.deepEqual(p, [{ head: 'قول' }, { text: 'الأول', cites: [3] }, { text: 'الثاني', cites: [2, 9] }]);
+  const hits = Array.from({ length: 9 }, (_, i) => ({ id: 'a', title: 't', line: 10 + i, text: `line ${i + 1}`, kind: 'said' })), r = K.tidy(p, hits);
+  assert.deepEqual(r.parts.map(x => x.cites), [undefined, [1], [2, 3]]); assert.deepEqual(r.srcs.map(x => x.line), [12, 11, 18]);
+  assert.deepEqual(K.readAnswer('x [99]', 9), []);
+});
+await test('ask one lesson: the whole lesson is read, a book in parts, and the numbers stay right', async () => {
+  T.doc = { lines: Array.from({ length: 300 }, (_, i) => ({ n: i + 1, text: `word${i + 1}` })) }; T.say = () => 'Yes [250].';
+  let r = await K.ask('q?', { one: { id: 'a', title: 't' } }); assert.equal(r.srcs[0].line, 250); assert.equal(T.prompts.length, 1);
+  T.doc = { lines: Array.from({ length: 1500 }, (_, i) => ({ n: i + 1, text: `${'w'.repeat(90)} ${i + 1}` })) }; let k = 0; T.say = () => (++k === 1 ? 'A [5].' : k === 2 ? 'NOT FOUND' : k === 3 ? 'C [1400].' : 'A [5].\nC [1400].');
+  r = await K.ask('q?', { one: { id: 'a', title: 't' } }); assert.equal(k, 4); assert.deepEqual(r.srcs.map(x => x.line), [5, 1400]);
+});
+await test('ask many: extra searches, follow-up sees the talk, failures show the lines, nothing invented', async () => {
+  T.hits = [{ id: 'a', title: 't', line: 7, text: 'seven', kind: 'said' }]; T.prompts.length = 0; T.say = (o) => (o.task === 'chat' ? '1. المسح على الخفين\n- مدة المسح' : 'Three days [1].');
+  let r = await K.ask('how long?', { turns: [{ q: 'socks?', parts: [{ text: 'allowed', cites: [1] }] }] });
+  assert.deepEqual(r.parts, [{ text: 'Three days.', cites: [1] }]); assert.equal(T.prompts.filter(x => x.startsWith('S ')).length, 3); assert.match(T.prompts.at(-1), /socks\?/);
+  T.say = (o) => (o.task === 'chat' ? '' : 'Three days.'); r = await K.ask('q?'); assert.equal(r.why, 'unsure'); assert.equal(r.srcs[0].line, 7);
+  T.say = () => { throw new Error('down'); }; r = await K.ask('q?'); assert.equal(r.why, 'error'); assert.equal(r.srcs.length, 1);
+});
+await test('ask: "not found" inside a sentence is an answer; two windows add to one talk; a deleted talk stays deleted', async () => {
+  T.say = (o) => (o.task === 'chat' ? '' : 'This wording is not found in the Sunnah [1].');
+  const p = K.ask('q?'); assert.equal(T.work.other, 1, 'counted as work'); const r = await p; assert.equal(r.parts.length, 1); assert.equal(T.work.other, 0);
+  T.say = (o) => (o.task === 'chat' ? '' : 'NOT FOUND.'); assert.equal((await K.ask('q?')).why, 'none');
+  const c = { id: 'c1', title: 't', turns: [] }; await K.addTurn(c, { q: '1' }); await Promise.all([K.addTurn(c, { q: '2' }), K.addTurn(c, { q: '3' })]);
+  assert.deepEqual(T.asks.c1.turns.map(x => x.q), ['1', '2', '3']); await K.drop('c1'); assert.equal(await K.addTurn(c, { q: '4' }), null); assert.equal(T.asks.c1.off, true);
+});
 console.log(`${n} passed`);
 process.exit(0);
