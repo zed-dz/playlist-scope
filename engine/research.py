@@ -14,31 +14,21 @@ sentences from real book pages; code then checks that every picked sentence is
 really on that page (same words, harakat ignored) and keeps only those. Each item
 carries its book, author, death year and a link to the page.
 
-Source: the Dalail library (Shamela books), public MCP over HTTP. Its terms ask
-for light use and credit to the book and to the platform: every call is cached on
-disk, there is a small pause between calls, and the page shows both credits.
+Source: the Shamela books in the open Turath library, and four tafsirs from Quran.com,
+through library.py (every answer is kept on disk; the page credits the book and the library).
 Only books on the list below are used: classical Sunni works (author died before
 1300 AH), so no contemporary names reach a lesson pack.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import time
-from pathlib import Path
 
-import httpx
-
+import library
 import llm
-from config import DATA_DIR
 
-DALAIL = "https://mcp.dalail.ai/mcp"
-CACHE = DATA_DIR / "research" / "_cache"
-CACHE.mkdir(parents=True, exist_ok=True)
-CACHE_DAYS = 60
-PAUSE = 0.35          # seconds between calls (light use)
-VERSION = 2  # 2: no caps on masail, topics or items per kind
+VERSION = 3  # 2: no caps on masail, topics or items per kind. 3: the open library in place of the closed one
 
 # book id (Shamela) -> group. Several editions of one book may be listed.
 IJMA = {12445: "ijma", 151100: "ijma", 12446: "ijma", 13624: "ijma", 21113: "ijma"}
@@ -52,7 +42,7 @@ FAWAID = {4268: "fawaid", 10443: "fawaid", 949: "fawaid", 8370: "fawaid", 199: "
           197: "fawaid", 12003: "fawaid", 145410: "fawaid", 6832: "fawaid", 212: "fawaid", 1152: "fawaid",
           1151: "fawaid", 1144: "fawaid"}
 ALLOWED = {**IJMA, **FIQH, **AQIDA, **TAFSIR, **NAHW, **FAWAID}
-# Authors on these books, as Dalail spells them (a second check next to the id list).
+# Authors on these books, as the library spells them (a second check next to the id list).
 AUTHOR_OK = re.compile(r"ابن المنذر|ابن حزم|ابن القطان|ابن قدامة|ابن رشد|النووي|ابن عبد البر|ابن حجر|"
                        r"اللالكائي|الآجري|ابن تيمية|الطبري|ابن كثير|البغوي|ابن أبي حاتم|السمين|العكبري|"
                        r"النحاس|ابن هشام|ابن رجب|ابن القيم|ابن قيم")
@@ -134,71 +124,36 @@ def locate(quote: str, text: str) -> str | None:
 
 
 # ------------------------------------------------------------ the library
-def _cache_file(name: str, args: dict) -> Path:
-    h = hashlib.sha1(json.dumps([name, args], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
-    return CACHE / f"{name}-{h}.json"
+DEATH = {"ابن المنذر": 319, "ابن حزم": 456, "ابن القطان": 628, "ابن قدامة": 620, "ابن رشد الحفيد": 595, "النووي": 676,
+         "ابن عبد البر": 463, "ابن حجر العسقلاني": 852, "اللالكائي": 418, "الآجري": 360, "ابن تيمية": 728,
+         "ابن جرير الطبري": 310, "ابن كثير": 774, "البغوي": 516, "البغوي، أبو محمد": 516, "ابن أبي حاتم": 327,
+         "السمين الحلبي": 756, "أبو البقاء العكبري": 616, "أبو جعفر النحاس": 338, "ابن هشام النحوي": 761,
+         "ابن رجب الحنبلي": 795, "ابن القيم": 751}
 
 
-_last_call = [0.0]
-
-
-def tool(name: str, args: dict, timeout: float = 60) -> dict | None:
-    """Call one Dalail tool. Cached on disk; None when the library does not answer."""
-    f = _cache_file(name, args)
-    try:
-        if time.time() - f.stat().st_mtime < CACHE_DAYS * 86400:
-            return json.loads(f.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
-    wait = PAUSE - (time.time() - _last_call[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last_call[0] = time.time()
-    try:
-        r = httpx.post(DALAIL, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                     "params": {"name": name, "arguments": args}},
-                       headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
-                       timeout=timeout)
-        t = r.text
-        if "data:" in t:
-            t = [ln[5:] for ln in t.splitlines() if ln.startswith("data:")][-1]
-        res = json.loads(t).get("result") or {}
-        out = res.get("structuredContent")
-        if out is None:
-            txt = ((res.get("content") or [{}])[0] or {}).get("text") or ""
-            try:
-                out = json.loads(txt)
-            except ValueError:
-                out = {"text": txt}
-    except (httpx.HTTPError, ValueError, KeyError, IndexError):
-        return None
-    try:
-        f.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
-    return out
+def _hit(h: dict) -> dict:
+    d = DEATH.get(h.get("author") or "")
+    return {"bookId": h.get("book_id"), "pageId": h.get("seq"), "book": h.get("book"), "author": h.get("author"), "death": d,
+            "deathLabel": f"{d} هـ" if d else "", "part": h.get("vol"), "page": h.get("page"), "text": h.get("text") or "", "url": h.get("print_url") or h.get("url")}
 
 
 def _ok_book(hit: dict) -> bool:
-    bid = int(hit.get("bookId") or 0)
-    death = hit.get("death")
-    if death is not None and isinstance(death, (int, float)) and death >= 1300:
-        return False
-    return bid in ALLOWED and bool(AUTHOR_OK.search(hit.get("author") or ""))
+    return int(hit.get("bookId") or 0) in ALLOWED and bool(AUTHOR_OK.search(hit.get("author") or ""))
 
 
-def search(query: str, books: dict, limit: int = 8, mode: str = "words") -> list[dict]:
+def search(query: str, books: dict | None, limit: int = 8, mode: str = "words") -> list[dict]:
+    """Pages that hold these words (mode phrase: in a row). books=None: every book."""
     q = norm(query)[:110]
     if len(q) < 2:
         return []
-    r = tool("search_text", {"query": q, "book_ids": list(books)[:50], "mode": mode, "limit": limit})
-    return [h for h in ((r or {}).get("hits") or []) if _ok_book(h)]
+    r = library.ask("words", q=q, limit=limit, **({"books": list(books)[:40]} if books else {}), **({"phrase": True} if mode == "phrase" else {}))
+    hits = [_hit(h) for h in (r or {}).get("hits") or []]
+    return [h for h in hits if _ok_book(h)] if books else hits
 
 
 def page(book_id: int, page_id: int) -> dict | None:
-    r = tool("get_page", {"book_id": int(book_id), "page_id": int(page_id)})
-    p = (r or {}).get("page")
-    return p if p and p.get("text") else None
+    p = (library.ask("page", book=int(book_id), page=int(page_id)) or {}).get("page") or {}
+    return _hit({**p, "seq": p.get("page_id"), "vol": p.get("vol")}) if p.get("text") else None
 
 
 def _clip(text: str, around: str, size: int = 3200) -> str:
@@ -321,9 +276,9 @@ def collect(doc: dict, plan: dict, note=lambda s: None) -> list[dict]:
             return
         pages[key] = {"cat": cat, "group": ALLOWED.get(key[0], ""), "about": about, "book": p.get("book") or hit.get("book"),
                       "author": p.get("author") or hit.get("author"), "death": hit.get("death"),
-                      "death_label": p.get("deathLabel") or hit.get("deathLabel") or "",
-                      "part": p.get("part"), "page": p.get("page"), "url": p.get("shamelaUrl") or hit.get("shamelaUrl"),
-                      "dalail_url": p.get("dalailUrl") or "", "text": p.get("text") or "",
+                      "death_label": hit.get("deathLabel") or p.get("deathLabel") or "",
+                      "part": p.get("part") or hit.get("part"), "page": p.get("page") or hit.get("page"), "url": hit.get("url") or p.get("url"),
+                      "text": p.get("text") or "",
                       "clip": _clip(p.get("text") or "", around)}
 
     for m in plan.get("masail") or []:
@@ -361,13 +316,11 @@ def collect(doc: dict, plan: dict, note=lambda s: None) -> list[dict]:
 
     for su, ay, text in _ayat(doc):
         note(f"التفسير والإعراب: {su}:{ay}")
-        r = tool("study_ayah", {"surah": su, "ayah": ay, "context": 0, "limit": 12}) or {}
-        n = 0
-        for loc in r.get("loci") or []:
-            if _ok_book(loc) and int(loc["bookId"]) in TAFSIR:
-                add(loc, "tafsir", f"{su}:{ay}", text[:60])
-                n += 1
-        imla = norm(((r.get("ayah") or {}).get("textImlaei")) or text).split()
+        for t in (library.ask("tafsir", surah=su, ayah=ay) or {}).get("hits") or []:
+            if AUTHOR_OK.search(t["author"]) and (t.get("death") or 0) < 1300:
+                pages[(t["id"], 0)] = {"cat": "tafsir", "group": "tafsir", "about": f"{su}:{ay}", "book": t["book"], "author": t["author"], "death": t["death"],
+                                       "death_label": f"{t['death']} هـ", "part": None, "page": None, "url": t["url"], "text": t["text"], "clip": _clip(t["text"], text[:60])}
+        imla = norm(text).split()
         tries = []
         if len(imla) >= 3:
             mid = max(0, len(imla) // 2 - 1)
@@ -509,7 +462,7 @@ def verify(picked: dict, pages: list[dict], ayat: list | None = None, masail: li
             seen.add(n)
             out[cat].append({"about": str(it.get("issue") or it.get("about") or "").strip(), "quote": exact,
                              "book": p["book"], "author": p["author"], "death": p["death_label"],
-                             "part": p["part"], "page": p["page"], "url": p["url"], "dalail_url": p["dalail_url"]})
+                             "part": p["part"], "page": p["page"], "url": p["url"]})
     return out
 
 
@@ -559,4 +512,4 @@ def run(doc: dict, note=lambda s: None) -> dict | None:
     return {"version": VERSION, "made": time.time(), "shari": True,
             "masail": [m.get("issue") for m in plan.get("masail") or [] if m.get("issue")],
             "items": items, "pages_read": len(pages), "dropped": dropped if pages else 0,
-            "credit": "النصوص منقولة من كتبها في المكتبة الشاملة، عبر مكتبة دلائل (dalail.ai)."}
+            "credit": "النصوص منقولة من كتبها في المكتبة الشاملة، عبر الباحث في تراث (turath.io)، والتفاسير من quran.com."}

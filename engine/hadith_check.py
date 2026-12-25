@@ -1,7 +1,8 @@
 """Gradings for hadith outside al-Bukhari and Muslim, always with the book, the number and a link.
 
 Nothing here is written by an AI and nothing is guessed:
-  1. Dalail `study_hadith` says where the words stand in the four Sunan (book + hadith number).
+  1. The library (library.py) says where the words stand in the four Sunan (book + hadith number),
+     with the gradings of al-Albani, Ahmad Shakir and al-Arna'ut in the open hadith data.
   2. Shamela `get_hadith_by_number` gives that hadith's text, and the grading printed under it.
   3. The words of the lesson's hadith must be in that text, in order; else it is another
      hadith and its grading is not used (one number can hold several texts).
@@ -17,6 +18,7 @@ import time
 
 import httpx
 
+import library
 import research
 from config import DATA_DIR
 
@@ -135,16 +137,11 @@ def _tries(text: str) -> list[str]:
 
 def _places(phrase: str, timeout: float) -> list[tuple[int, int]]:
     """(book, hadith number) in the four Sunan where this phrase stands."""
-    r = research.tool("study_hadith", {"text": phrase, "limit": 5,
-                                       "collections": ["abu_dawud", "tirmidhi", "nasai", "ibn_majah"]}, timeout=timeout)
+    r = library.ask("hadith", text=phrase, timeout=timeout)
     if r is None:
         raise Offline("the library did not answer")
-    out: list[tuple[int, int]] = []
-    for w in (r.get("witnesses") or []) + (r.get("otherPlacements") or []):
-        p = (w.get("bookId"), w.get("number"))
-        if p[0] in SUNAN and isinstance(p[1], int) and p not in out:
-            out.append(p)
-    return out[:6]
+    ids = {name: b for b, name in SUNAN.items()}
+    return [(ids[w["book"]], w["number"]) for w in r.get("found") or [] if w.get("book") in ids and isinstance(w.get("number"), int)]
 
 
 def _is_part(said: str, matn: str) -> bool:

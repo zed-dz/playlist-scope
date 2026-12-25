@@ -104,7 +104,7 @@ def test_scholars_who_differ_are_all_shown():
 
 def test_no_internet_never_stops_the_pack_and_is_not_kept(monkeypatch):
     calls = []
-    monkeypatch.setattr(H.research, "tool", lambda *a, **k: calls.append(1))
+    monkeypatch.setattr(H.library, "ask", lambda *a, **k: calls.append(1))
     r = rep()
     H.apply({"sections": [{"ahadith": [{"text": f"نص حديث رقم {w} للاختبار", "source": "رواه أحمد"} for w in ("واحد", "اثنان", "ثلاثة")]}]}, r)
     assert r["hadith_offline"] and r["hadith_grades"] == [] and len(calls) == 1 and not H.GRADES.exists()

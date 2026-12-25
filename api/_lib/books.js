@@ -2,7 +2,6 @@
 //   search   Qaf (search by meaning, over 8,000 books, by scholar); Turath when Qaf does not answer
 //   passage  one Qaf passage with the ones before and after it
 //   words    the exact words, inside the books you name (Turath); page = one page of a book there
-//   fatawa   the titles of Sheikh Ferkous's fatwas; fatwa = the text of one
 //   hadith   where a hadith is in the six books, and how it was graded (open data: fawazahmed0/hadith-api)
 //   tafsir   one verse in at-Tabari, al-Baghawi, Ibn Kathir and as-Sa'di (Quran.com)
 const UA = { 'User-Agent': 'Fahm-study-app/1.0' };
@@ -73,42 +72,24 @@ async function passage(b) {
   return r.json();
 }
 
-// ------------------------------------------------------------ Sheikh Muhammad Ali Ferkous: his own site
-const FK = 'https://ferkous.app/home/index.php?q=';
-let titles = null, titlesAt = 0;
-export const fatwaRows = (html) => [...html.matchAll(/<td class="views-field views-field-title[^"]*"[^>]*>\s*<a href="[^"]*[?&]q=(fatwa-[A-Za-z0-9_-]+)"[^>]*>([\s\S]*?)<\/a>/g)].map(m => ({ id: m[1], title: plain(m[2]) }));
-async function fatawa() {
-  if (titles && Date.now() - titlesAt < 86400000) return titles;
-  const page = async (n) => { const r = await get(`${FK}ar-fatawas&page=${n}`); if (!r.ok) throw new Error(`ferkous ${r.status}`); return r.text(); };
-  const first = await page(0), last = Math.min(Number(first.match(/pager-last[\s\S]*?page=(\d+)/)?.[1]) || 0, 200);
-  const all = [fatwaRows(first)]; let next = 1;
-  await Promise.all([0, 1, 2, 3].map(async () => { while (next <= last) { const n = next++; all[n] = fatwaRows(await page(n)); } }));
-  titles = [...new Map(all.flat().map(f => [f.id, f])).values()]; titlesAt = Date.now();
-  return titles;
-}
-/** The text of one fatwa: from «الفتوى رقم» to its date, without the page's menus. */
-export function fatwaText(html) {
-  const t = plain(html), a = t.search(/الفتوى رقم/);
-  if (a < 0) return '';
-  const end = t.slice(a).search(/نسخة للطباعة|جميع الحقوق محفوظة/);
-  return t.slice(a, end > 0 ? a + end : a + 40000).trim();
-}
-async function fatwa(b) {
-  if (!/^fatwa-[A-Za-z0-9_-]{1,40}$/.test(b.id || '')) return null;
-  const r = await get(FK + b.id); if (!r.ok) throw new Error(`ferkous ${r.status}`);
-  const html = await r.text(), text = fatwaText(html);
-  return { id: b.id, text, url: FK + b.id, ...(text ? {} : { seen: plain(html).slice(0, 160) }) };
-}
-
 // ------------------------------------------------------------ hadith: the book, the number, the grades
 const BOOKS = { bukhari: 'صحيح البخاري', muslim: 'صحيح مسلم', abudawud: 'سنن أبي داود', tirmidhi: 'سنن الترمذي', nasai: 'سنن النسائي', ibnmajah: 'سنن ابن ماجه' };
 const GRADERS = { 'Al-Albani': 'الألباني', 'Ahmad Muhammad Shakir': 'أحمد شاكر', 'Shuaib Al Arnaut': 'شعيب الأرناؤوط' };
+// the grades are in English letters in the data: the scholars' own terms again. An unknown word = no grade shown.
+const TERMS = { Sahih: 'صحيح', Hasan: 'حسن', Daif: 'ضعيف', Lighairihi: 'لغيره', Isnaad: 'الإسناد', Shadh: 'شاذ', Munkar: 'منكر', Mawdu: 'موضوع', Batil: 'باطل', Mursal: 'مرسل',
+  Maqtu: 'مقطوع', Muquf: 'موقوف', Mauquf: 'موقوف', Mutawatir: 'متواتر', Matn: 'المتن', Hadith: '' };
+export function gradeAr(g) {
+  if (g === 'Sanad Daif') return 'إسناده ضعيف';
+  if (g === 'Isnaad Malool') return 'إسناده معلول';
+  const very = /^Very /.test(g), w = g.replace(/^Very /, '').split(' ').map(x => TERMS[x]);
+  return w.includes(undefined) ? '' : w.filter(Boolean).join(' ') + (very ? ' جدا' : '');
+}
 export const bare = (s) => s.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u200e\u200f]/g, '').replace(/[إأآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/ء/g, '')
   .replace(/صلي الله عليه وسلم|رضي الله عنهما?|ﷺ/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const sets = {};     // Muslim: the usual number (عبد الباقي) is `arabicnumber`; its link needs a letter we do not have
 const load = (k) => (sets[k] ??= get(`https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-${k}.min.json`, {}, 60000)
   .then(r => { if (!r.ok) throw new Error(`hadith ${r.status}`); return r.json(); })
-  .then(d => d.hadiths.map(h => ({ n: k === 'muslim' ? Math.floor(Number(h.arabicnumber)) || null : h.hadithnumber, t: h.text, b: ` ${bare(h.text)} `, g: (h.grades || []).filter(g => GRADERS[g.name]).map(g => ({ by: GRADERS[g.name], grade: g.grade })) })))
+  .then(d => d.hadiths.map(h => ({ n: k === 'muslim' ? Math.floor(Number(h.arabicnumber)) || null : h.hadithnumber, t: h.text, b: ` ${bare(h.text)} `, g: (h.grades || []).map(g => ({ by: GRADERS[g.name], grade: gradeAr(g.grade || '') })).filter(g => g.by && g.grade) })))
   .catch((e) => { delete sets[k]; throw e; }));
 /** The words of the quote must stand in the hadith in a row: at least 5, and most of the quote. */
 export function inHadith(said, printed) {
@@ -142,4 +123,4 @@ async function tafsir(b) {
   return { hits: got.filter(Boolean) };
 }
 
-export const TOOLS = { search, passage, words, page, fatawa: async () => ({ items: await fatawa() }), fatwa, hadith, tafsir };
+export const TOOLS = { search, passage, words, page, hadith, tafsir };

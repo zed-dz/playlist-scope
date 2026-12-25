@@ -9,7 +9,7 @@ Pipeline (BRIEF-lesson-pack-autopilot.md):
        hadith sources and gradings (hadith_check.py: printed gradings, cited), contemporary names
   5. Quran check (code, never AI): every ayah from the mushaf JSON (semarketir/quranjson)
   6. matn check: verses against a printed source (the given PDF, else the Shamela
-     books in the Dalail library); a verse found nowhere is marked unverified
+     books in the Turath library); a verse found nowhere is marked unverified
   7. our own research on the lesson's مسائل (research.py), with book credits
   8. render: deck HTML + PDF, guidebook HTML -> PDF, Word twin, page-count check,
      contact sheet + layout flags
@@ -538,7 +538,7 @@ def _book_label(hit: dict) -> str:
 
 def check_matn(pack: dict, source_text: str, report: dict) -> None:
     """Every verse half is looked up in the printed text given by the user, else in the
-    Shamela books (Dalail). When found, the printed wording replaces the transcript's.
+    Shamela books (Turath). When found, the printed wording replaces the transcript's.
     A verse found nowhere is kept but marked unverified (never 'reconstructed')."""
     import difflib
     src_lines = [l.strip() for l in re.split(r"[\n\r]+|\s{3,}", source_text or "") if len(l.strip()) > 6]
@@ -561,8 +561,7 @@ def check_matn(pack: dict, source_text: str, report: dict) -> None:
                     if r > 0.82 and (not best or r > best[0]):
                         best = (r, src_lines[i], "المتن المطبوع المرفق")
             if not best:  # the printed books in Shamela
-                r = research.tool("search_text", {"query": ns[:110], "mode": "phrase", "limit": 3}) or {}
-                hits = r.get("hits") or []
+                hits = research.search(ns, None, 3, "phrase")
                 if hits:
                     best = (1.0, None, f"{_book_label(hits[0])} (المكتبة الشاملة)")
                     printed_pages.add((hits[0].get("bookId"), hits[0].get("pageId"), _book_label(hits[0])))
@@ -571,9 +570,8 @@ def check_matn(pack: dict, source_text: str, report: dict) -> None:
                     if len(words) >= 4:  # one wrong word in the transcript: search the rest
                         for cut in range(len(words)):
                             q = " ".join(w for k, w in enumerate(words) if k != cut)
-                            r = research.tool("search_text", {"query": q, "mode": "words", "limit": 3}) or {}
-                            for h in r.get("hits") or []:
-                                sn = re.sub(r"</?mark>", "", h.get("snippet") or "")
+                            for h in research.search(q, None, 3):
+                                sn = h["text"]
                                 place = research.locate(" ".join(words[max(0, cut - 2):cut + 3]), sn) if cut else None
                                 if place or research.norm(q) in research.norm(sn):
                                     best = (0.9, None, f"{_book_label(h)} (المكتبة الشاملة)")

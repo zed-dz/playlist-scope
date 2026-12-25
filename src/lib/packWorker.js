@@ -4,6 +4,7 @@
 import studySrc from '../../engine/study.py?raw';
 import aitextSrc from '../../engine/aitext.py?raw';
 import doubtsSrc from '../../engine/doubts.py?raw';
+import librarySrc from '../../engine/library.py?raw';
 import researchSrc from '../../engine/research.py?raw';
 import hadithSrc from '../../engine/hadith_check.py?raw';
 import renderSrc from '../../engine/pack_render.py?raw';
@@ -11,7 +12,7 @@ import fontsSrc from '../../engine/pack_fonts.py?raw';
 import packSrc from '../../engine/lesson_pack.py?raw';
 import styleSrc from '../../engine/pack_style.css?raw';
 
-const FILES = { 'study.py': studySrc, 'aitext.py': aitextSrc, 'doubts.py': doubtsSrc, 'research.py': researchSrc, 'hadith_check.py': hadithSrc,
+const FILES = { 'study.py': studySrc, 'aitext.py': aitextSrc, 'doubts.py': doubtsSrc, 'library.py': librarySrc, 'research.py': researchSrc, 'hadith_check.py': hadithSrc,
   'pack_render.py': renderSrc, 'pack_fonts.py': fontsSrc, 'lesson_pack.py': packSrc, 'pack_style.css': styleSrc };
 
 // Stand-ins for the PC-only modules. Every good answer is kept (`remember`), so a stopped pack goes on from there.
@@ -128,8 +129,8 @@ sys.modules["pack_office"] = types.ModuleType("pack_office")
 `;
 
 const RUN = `
-import json, lesson_pack, pack_render, research
-research.DALAIL = fahmjs.LIBRARY
+import json, library, lesson_pack, pack_render, research
+library.URL = fahmjs.LIBRARY
 
 def fahm_make(job_json):
     j = json.loads(job_json)
