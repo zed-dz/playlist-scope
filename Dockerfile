@@ -14,7 +14,7 @@ COPY index.html vite.config.js tailwind.config.js postcss.config.js ./
 COPY src ./src
 COPY public ./public
 # offline notes (src/lib/offlineStudy.js) bundle some of the engine's own files as text (?raw)
-COPY engine/*.py engine/*.css engine/*.js ./engine/
+COPY engine/*.py engine/*.css engine/*.js engine/*.json ./engine/
 RUN npx vite build
 
 FROM python:3.13-slim
