@@ -5,6 +5,7 @@
 //   3. keep them on the phone (they open with no internet)
 // Each step picks the cloud when there is internet and the phone's own models
 // (downloaded once, see Offline pack) when there is none.
+import { rememberSound } from './lessonSound.js';
 import { Storage } from './storage.js';
 import { native, blobToB64 } from './native.js';
 import { fetchSingleVideo } from './ingest.js';
@@ -69,7 +70,7 @@ const emit = () => subs.forEach(f => f([...jobs]));
 // middle of work on the phone (a job or a recording).
 if (typeof window !== 'undefined') {
   // …nor while you read, or type: the page would change under your finger.
-  window.psHold = () => !!document.querySelector('[aria-modal="true"], .stx-viewer') || (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') && !!document.activeElement.value);
+  window.psHold = () => !!native.working?.() || !!document.querySelector('[aria-modal="true"], .stx-viewer') || (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') && !!document.activeElement.value);
   window.psBusy = () => jobs.some(j => j.status === 'waiting' || j.status === 'running') || !!window.__psRec || work.other > 0;
 }
 
@@ -268,7 +269,7 @@ async function notesFromVideo(id, url, stage, known = {}) {
     if (!tr) try { tr = await transcript({ path: f.path, name: f.name, mime: f.mime, duration: f.duration }, stage); }
     catch (e) { native.deleteFile(f.path); throw e; }   // failed or stopped: leave nothing behind
     audio = soundToKeep(tr, f, true);
-    if (!audio && f.path) native.deleteFile(f.path);
+    if (!audio && f.path) { if (native.canFetch) rememberSound(id, f.path); else native.deleteFile(f.path); }   // ready to listen; it goes by itself after 3 days without use
   } else {
     f = await grabInCloud(url, stage, known);
     tr = f;
@@ -408,6 +409,7 @@ export function addMedia(input) {
     if (!(tr.text || '').trim() && !(tr.segments || []).length) throw new Error('No speech was found in this file.');
     const meta = { title, series: input.series || '', lesson: input.lesson ?? null, link: input.link || '', date: input.date || '', source: input.source || 'file' };
     const res = await makeNotes(tr, meta, stage);
+    if (src.path) rememberSound(id, src.path);
     return keep(id, res, { title, source: meta.source, series: meta.series, lesson: meta.lesson, audio: soundToKeep(tr, src) });
   });
 }

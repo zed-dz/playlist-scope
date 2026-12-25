@@ -383,6 +383,7 @@ function save(pick){{var el=cur;if(!el)return;msg.textContent='…';var b={{line
 headers:{{'Content-Type':'application/json','x-ps-client':'1'}},body:JSON.stringify(b)}})
 .then(function(r){{if(!r.ok)return r.json().then(function(j){{throw new Error((j&&j.detail)||FAIL);}});return r.json();}}))
 .then(function(){{var a=el.nextElementSibling;if(a&&a.classList.contains('alts'))a.remove();
+var add=(pick==='(—)'?0:pick.trim().split(/\\s+/).length)-1;if(add)document.querySelectorAll('.dbt[data-l="'+el.dataset.l+'"]').forEach(function(x){{if(+x.dataset.i>+el.dataset.i)x.dataset.i=+x.dataset.i+add;}});
 if(pick==='(—)'){{el.remove();}}else{{el.replaceWith(document.createTextNode(pick));}}cur=null;fx.hidden=true;}})
 .catch(function(e){{msg.textContent=e.message||FAIL;}});}}
 document.addEventListener('click',function(e){{var d=e.target.closest('.dbt[data-l]');if(d){{open(d);return;}}if(e.target===fx)close();}});

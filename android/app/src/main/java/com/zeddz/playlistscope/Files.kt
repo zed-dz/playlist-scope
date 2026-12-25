@@ -24,7 +24,7 @@ object Files {
 
     // Only these two: the page must not be able to fill the phone with other things.
     private val KV = mapOf("ps:learn:pc" to "learn-pc.json", "ps:learn:progress" to "learn-progress.json",
-        "ps:downloads" to "downloads.json", "ps:follow" to "follow.json")
+        "ps:downloads" to "downloads.json", "ps:follow" to "follow.json", "ps:sound" to "sound.json", "ps:names" to "names.json")
     @Synchronized fun kvGet(key: String): String = KV[key]?.let { File(Hub.app.filesDir, it) }?.takeIf { it.exists() }?.readText() ?: ""
     @Synchronized fun kvSet(key: String, value: String): Boolean {
         val f = File(Hub.app.filesDir, KV[key] ?: return false)
@@ -78,6 +78,12 @@ object Files {
     // Files Fahm got from a link. Only these go by themselves, because the link gives them again.
     private fun netPrefs() = Hub.app.getSharedPreferences("net-files", 0)
     fun markNet(f: File, on: Boolean) { netPrefs().edit().apply { if (on) putBoolean(f.name, true) else remove(f.name) }.commit() }
+
+    fun fromNet(path: String): Boolean {
+        val f = checked(path)?.takeIf { it.parentFile?.canonicalFile == mediaDir().canonicalFile && !it.name.startsWith("rec-") } ?: return false
+        markNet(f, true)
+        return f.setLastModified(System.currentTimeMillis())
+    }
 
     private fun roots(): List<File> = listOfNotNull(Hub.app.filesDir, Hub.app.cacheDir, Hub.app.getExternalFilesDir(null))
         .map { it.canonicalFile }

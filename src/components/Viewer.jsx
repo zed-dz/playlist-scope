@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { Storage } from '../lib/storage.js';
 import { native } from '../lib/native.js';
-import { htmlKey } from '../lib/phoneJobs.js';
-import { copyHtml, copies, fixWord } from '../lib/keepNotes.js';
+import { htmlKey, jsonKey } from '../lib/phoneJobs.js';
+import { canSound, getSound, putSound, soundPath, withPlayer } from '../lib/lessonSound.js';
+import { copyHtml, copyDoc, copies, fixWord } from '../lib/keepNotes.js';
 import { saveProgress, savePlace, loadProgress } from '../lib/learn.js';
 import { backupApi, engineState } from '../lib/engine.js';
 import { fileName } from '../lib/names.js';
@@ -34,7 +35,14 @@ export function Viewer({ row, onClose, html: given = row.html }) {
   const now = useRef({ id: row.id, title: row.title }), askOn = useRef(false); askOn.current = !!asking;
   const frame = useRef(null), close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => { if (!given && !src) htmlOf(row).then(setHtml); }, [row.id, given]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [sound, setSound] = useState('');              // '' = none, 'can' = one tap gets it, 0..1 or null = on its way, 'here'
+  const doc = useRef(null);
+  useEffect(() => { if (!given && !src) (async () => {
+    const h = await htmlOf(row);
+    doc.current = (await Storage.get(jsonKey(row.id))) || copyDoc(row.id);
+    if (h === LOST || !canSound(row.id, doc.current)) { setHtml(h); return; }
+    setSound('can'); setHtml(withPlayer(h));
+  })(); }, [row.id, given]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const k = (e) => {
       if (e.key !== 'Escape' || askOn.current) return;      // the question window closes itself
@@ -77,6 +85,10 @@ export function Viewer({ row, onClose, html: given = row.html }) {
     if (native.inApp) w.print = print;                                 // the page's own print button
     d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !d.querySelector('.fx:not([hidden])')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     if (plain) return;
+    if (!src && d.querySelector('.player[hidden] #au')) {
+      if (soundPath(row.id)) listen();
+      d.addEventListener('click', (e) => { const t = e.target.closest?.('.ts'); if (t && d.querySelector('.player[hidden]')) listen(+t.dataset.t || 0); });
+    }
     if (src) { if (!first.current) first.current = w.location.pathname; return; }
     const place = row.line ? null : (row.place || (await loadProgress()).places[row.id]);
     if (w.fahm) { if (row.line) w.fahm.open(`l${row.line}`); else if (place) w.fahm.go(place); return; }
@@ -86,11 +98,24 @@ export function Viewer({ row, onClose, html: given = row.html }) {
     if (place?.pct) w.scrollTo(0, place.pct * tall());
     let t = 0; w.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => savePlace(row, { part: 'page', pct: Math.min(1, root.scrollTop / tall()) }), 900); }, { passive: true });
   };
+  // The sound of a lesson with no PC: a file of this phone, or one tap gets it from Telegram or its link.
+  const listen = async (at) => {
+    const had = soundPath(row.id);
+    if (!had) setSound(null);
+    try {
+      const path = had || await getSound(row.id, doc.current, setSound);
+      const au = putSound(frame.current?.contentDocument, path); if (!au) return;      // the lesson was closed: the sound is kept for later
+      setSound('here');
+      au.addEventListener('error', () => { au.parentElement.hidden = true; setSound('can'); toast.push('The sound file is not on this phone any more. Get it again.', { type: 'error' }); }, { once: true });
+      if (at != null) au.currentTime = at;
+      if (at !== undefined) au.play().catch(() => {});
+    } catch (e) { if (frame.current) { setSound('can'); toast.push(e.message, { type: 'error' }); } }
+  };
   const print = async () => {
     if (!native.inApp) { frame.current?.contentWindow?.print(); return; }
     let page = html, at = src;
     if (src) { try { at = frame.current.contentWindow.location.href; } catch { /* another address: the first page */ } page = await fetch(at).then(r => r.text()).catch(() => ''); }
-    if (page) native.printToPdf(page, fileOf(page) || row.file || row.title);
+    if (page) native.printToPdf(page, fileOf(page) || row.file || row.title, row.id || at || row.title);
   };
   const goLine = (id, line) => {
     setAsking(null); if (!line) return;
@@ -102,6 +127,8 @@ export function Viewer({ row, onClose, html: given = row.html }) {
       <button className="btn-ghost" onClick={onClose}><Icon name="x" size={14} /> Close</button>
       <span className="stx-viewer-t" dir="auto">{row.title}</span>
       {row.noPdf ? <span /> : <>
+        {sound !== '' && sound !== 'here' && <button className="btn-ghost" onClick={() => listen(null)} disabled={!ready || sound !== 'can'} aria-label="Listen" title="Listen">
+          {sound === 'can' ? <Icon name="headphones" size={14} /> : <><span className="stx-spin" /> {sound ? `${Math.round(sound * 100)}%` : ''}</>}</button>}
         {!given && row.id && <button className="btn-ghost" onClick={() => setAsking(now.current)} disabled={!ready}><Icon name="message" size={14} /> Ask</button>}
         <button className="btn-ghost" onClick={print} disabled={!ready} aria-label="PDF" title="PDF"><Icon name="download" size={14} /></button></>}
     </div>

@@ -124,6 +124,7 @@ Every file goes to `Downloads/Fahm`. An older file is never overwritten. Events 
 - `PSNative.cutVideo(job, opts)` -> opts `{uri, name, ranges:[{start,end}], cues:[{start,end,text}]}`: one clip from the parts, with the subtitles
   drawn on it. Code: `Cut.kt`.
 - `https://appassets.androidplatform.net/fahm-media?u=<uri>` plays a file of this phone (it answers ranges, so seeking works).
+- `PSNative.fromNet(path)`: this sound came from the internet and is in use now. It goes by itself after 3 days without use. Never call it for a file the user shared.
 - `PSNative.hold(job, title)` / `release(job)`: Android keeps the app awake while the page works. `job` starts with `hold:`.
 - Notes of kind `pack` = slides and a guidebook, `op` = a change made while the PC was off (`src/lib/ops.js` sends it later).
 - `gradle -PpsAbi=x86_64` builds a test APK for an emulator. The normal APK is arm64.

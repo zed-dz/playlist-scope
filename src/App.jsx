@@ -327,6 +327,19 @@ function AppShell() {
     return () => { clearTimeout(t); window.removeEventListener('ps-note-kept', go); };
   }, [engine.online]);
 
+  // ---- In the phone app, on the PC's page, and the PC went away: go on in the app's own copy (it has everything it
+  // needs inside). Not while you read, type, or something is being made. The app comes back when the PC answers.
+  useEffect(() => {
+    if (engine.online || window.location.port !== '8775' || !window.PSNative?.openOffline) return;
+    let n = 0;
+    const t = setInterval(async () => {
+      if (document.hidden || window.psBusy?.() || window.psHold?.()) { n = 0; return; }
+      if (await fetch('/api/engine/health', { signal: AbortSignal.timeout(4000), cache: 'no-store' }).then(r => r.ok, () => false)) { n = 0; return; }
+      if (++n >= 2) window.PSNative.openOffline(`/?open=${tab}`);
+    }, 5000);
+    return () => clearInterval(t);
+  }, [engine.online, tab]);
+
   // ---- The phone's back button: close what is open, then go up one place, then leave the app.
   useEffect(() => {
     window.psBack = () => {

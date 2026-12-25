@@ -38,7 +38,7 @@ async function read(f, deep = false) {
   const quick = async () => {
     const r = await fetchFree(list ? { listId: list, max: 200 } : { channel: f.link, max: 100 });
     if (!r?.ok || !r.videos?.length) throw new Error('This channel or playlist could not be read. Check the link.');
-    return { title: list ? r.title : r.uploader || r.title, items: r.videos.map(v => ({ key: v.id, url: `https://www.youtube.com/watch?v=${v.id}`, title: v.title })) };
+    return { title: list ? r.title : r.uploader || r.title, cut: r.videos.length >= (list ? 200 : 100), items: r.videos.map(v => ({ key: v.id, url: `https://www.youtube.com/watch?v=${v.id}`, title: v.title })) };
   };
   const ways = !native.canFetch ? [quick] : list || deep ? [whole, quick] : [quick, whole];
   let why;
@@ -54,9 +54,13 @@ async function check(id) {
   try {
     const r = await read(f, !f.last_check && f.backfill), seen = new Set(f.seen);
     const fresh = r.items.filter(i => !seen.has(i.key));
-    const add = f.last_check || f.backfill ? fresh : [];        // the first look only notes what is there
+    // The first look only notes what is there. Later only what stands before a lesson we know is new: another
+    // reader can also list the old ones. (A playlist can grow at its end; there a cut first list is noted again.)
+    const known = r.items.findIndex(i => seen.has(i.key));
+    const news = f.backfill || !f.last_check || f.kind === 'telegram' ? fresh : listId(f.link) ? (f.cut && !r.cut ? [] : fresh) : r.items.slice(0, Math.max(0, known));
+    const add = f.last_check || f.backfill ? news : [];
     if (f.kind === 'telegram' || !listId(f.link)) add.reverse(); // the oldest lesson first
-    patch(id, x => ({ title: f.kind === 'telegram' ? x.title : r.title || x.title, seen: [...x.seen, ...fresh.map(i => i.key)], todo: [...x.todo, ...add], last_check: now(), error: '',
+    patch(id, x => ({ title: f.kind === 'telegram' ? x.title : r.title || x.title, seen: [...x.seen, ...fresh.map(i => i.key)], todo: [...x.todo, ...add], cut: !!r.cut, last_check: now(), error: '',
       ...(add.length ? { new_total: (x.new_total || 0) + add.length, last_new: now() } : {}) }));
   } catch (e) { patch(id, { last_check: f.last_check || 0, tried: now(), error: String(e.message || e).slice(0, 200) }); }
   finally { checking.delete(id); }

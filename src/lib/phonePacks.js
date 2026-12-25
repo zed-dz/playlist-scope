@@ -212,7 +212,7 @@ export async function packFile(p, kind, how = 'open', stage = () => {}) {
   if (!native.canMakeFiles) return browserFile(await pageOf(p, which), name, kind);
   let f = p.files?.[kind];
   if (!f || !native.fileThere(f.uri)) {
-    f = await native.makeFile(await pageOf(p, which), name, native_, e => stage(e.progress));
+    f = await native.makeFile(await pageOf(p, which), name, native_, e => stage(e.progress), p.id);
     const body = await packBody(p.id), meta = (await listPacks()).find(x => x.id === p.id);
     if (body && meta) await savePack({ ...meta, files: { ...meta.files, [kind]: { uri: f.uri, name: f.name, mime: f.mime, pages: f.pages } }, ...(kind === 'slides' ? {} : { pages: f.pages }) }, body);
   }

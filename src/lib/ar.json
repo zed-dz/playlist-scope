@@ -1754,5 +1754,11 @@
 "Quick pack kept. The full pack did not finish: {}": "بقيت الحزمة السريعة. لم تكتمل الحزمة الكاملة: {}",
 "The link could not be read.": "تعذرت قراءة الرابط.",
 "This pack was not found on this phone.": "لم نجد هذه الحزمة على هذا الهاتف.",
-"The full pack you have stays. To make it again, the phone needs the internet.": "الحزمة الكاملة التي عندك باقية. ولصنعها من جديد يحتاج الهاتف إلى الإنترنت."
+"The full pack you have stays. To make it again, the phone needs the internet.": "الحزمة الكاملة التي عندك باقية. ولصنعها من جديد يحتاج الهاتف إلى الإنترنت.",
+"This lesson has no link to its sound.": "ليس لهذا الدرس رابط يأتي بصوته.",
+"The sound is not on this phone yet. Connect to the internet once to get it.": "الصوت ليس على هذا الهاتف بعد. اتصل بالإنترنت مرة واحدة لجلبه.",
+"This sound is in Telegram. Log in once on this phone: Add, then Telegram.": "هذا الصوت في تيليجرام. سجّل الدخول مرة واحدة على هذا الهاتف: إضافة، ثم تيليجرام.",
+"The sound did not arrive. Try again.": "لم يصل الصوت. حاول مرة أخرى.",
+"The sound file is not on this phone any more. Get it again.": "ملف الصوت لم يعد على هذا الهاتف. اجلبه مرة أخرى.",
+"Also make notes": "واصنع مذكرة أيضًا"
 }

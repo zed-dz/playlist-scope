@@ -24,12 +24,13 @@ export const LAST = 'ps_backup_at';
 /** The same notes in the browser and in the app's files. */
 export const matchFiles = () => inTurn(async () => {
   const all = N() && files(); if (!all) return;
-  const there = new Map(all.filter(f => f.kind === 'mine').map(f => [f.id, f])), gone = new Map(all.filter(f => f.kind === 'gone').map(f => [f.id, f.made]));
+  const there = new Map(all.filter(f => f.kind === 'mine').map(f => [f.id, f])), pc = new Set(all.filter(f => f.kind === 'pc').map(f => f.id)), gone = new Map(all.filter(f => f.kind === 'gone').map(f => [f.id, f.made]));
   const kept = new Set();
   for (const r of await listNotes()) {
     const f = there.get(r.id);
     if (f && f.made > r.made) { const n = read(r.id); if (n?.html) await raw.importNote({ ...n, row: { ...n.row, kept: true } }); }
     else if (!f && gone.get(r.id) >= r.made) await raw.dropLocal(r.id);     // deleted on the app's other page
+    else if (!f && r.kept && pc.has(r.id)) await raw.dropLocal(r.id);       // notes made again while the PC was off: the PC's own are here now
     else if ((!f || f.made < r.made) && await putNative(r)) kept.add(r.id);
     there.delete(r.id);
   }
@@ -92,6 +93,9 @@ export async function fixWord(id, { line, i, heard, pick }) {
   const el = [...d.querySelectorAll('.dbt[data-l]')].find(e => +e.dataset.l === line && +e.dataset.i === i && e.textContent === heard);
   if (!el) return false;
   if (el.nextElementSibling?.classList.contains('alts')) el.nextElementSibling.remove();
+  // The next marks of this line move when the word became none, or two. The PC counts the same way (doubts.apply_fix).
+  const more = (pick === '(—)' ? 0 : pick.trim().split(/\s+/).length) - 1;
+  if (more) d.querySelectorAll(`.dbt[data-l="${line}"]`).forEach(e => { if (+e.dataset.i > i) e.dataset.i = +e.dataset.i + more; });
   if (pick === '(—)') el.remove(); else el.replaceWith(d.createTextNode(pick));
   const page = `<!doctype html>\n${d.documentElement.outerHTML}`;
   const doc = own ? await Storage.get(jsonKey(id)) : copyDoc(id);
@@ -113,7 +117,7 @@ export async function lessonPdf(it, how = 'share') {
   if (!html) throw new Error('These notes were not found on this phone.');
   const name = fileName(it, 'notes');
   if (!native.canMakeFiles) { if (!native.printToPdf(html, name)) throw new Error('Open the lesson and press PDF.'); return; }
-  const f = await native.makeFile(html, name, 'pdf');
+  const f = await native.makeFile(html, name, 'pdf', null, id);
   if (f.uri) native.showFile(f.uri, f.mime, how);
   return f;
 }

@@ -23,7 +23,22 @@ object Fetch {
     private fun dirOf(key: String) = File(Hub.app.filesDir, "dl/${key.replace(Regex("[^A-Za-z0-9_-]"), "").take(60).ifBlank { "x" }}")
 
     /** Throws the kept part away. */
-    fun drop(key: String) { Hub.io.execute { dirOf(key).deleteRecursively() } }
+    fun drop(key: String) { Hub.io.execute { val d = dirOf(key); if (free(d.path)) d.deleteRecursively() } }
+
+    /** folder -> the job that writes in it. Two jobs never write in one folder. */
+    private val writing = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun free(dir: String): Boolean { repeat(300) { if (writing[dir] == null) return true; Thread.sleep(200) }; return false }
+    /** The older job of this folder ends (its page is gone, or you pressed Pause), then the new one goes on from its part. */
+    private fun take(dir: String, job: String, task: Hub.Task) {
+        repeat(300) {
+            val other = writing.putIfAbsent(dir, job) ?: return
+            if (task.cancelled) return
+            Hub.cancel(other); Thread.sleep(200)
+        }
+        error("This download is still running.")
+    }
+    /** Stop can come in the moment before the reader starts, so it is asked again until the job has ended. */
+    private fun stopper(job: String, task: Hub.Task) = { Hub.io.execute { while (Hub.active[job] === task) { YoutubeDL.getInstance().destroyProcessById(job); Thread.sleep(300) } } }
 
     private fun picture(q: String): String {
         if (q == "best") return "bv[height>1080][vcodec~='^vp0?9'][ext=webm]/bv[vcodec^=avc][ext=mp4]/b/bv*,ba[ext=m4a],ba[ext=webm]"
@@ -40,13 +55,14 @@ object Fetch {
         if (!Regex("^https?://\\S+$").matches(url)) { Hub.emit(job, "error", mapOf("message" to "not a link")); return }
         val o = JSONObject(opts); val dir = dirOf(o.optString("key"))
         val task = Hub.begin(job, "Downloading a video")
-        task.onCancel = { YoutubeDL.getInstance().destroyProcessById(job) }
+        task.onCancel = stopper(job, task)
         Hub.io.execute {
             try {
                 Hub.update(job, "Reading the link…")
+                take(dir.path, job, task)
                 Grab.start(); Grab.update(3 * DAY)
                 dir.mkdirs()
-                val get = { Grab.withPage(url) { media(job, url, dir, o) } }
+                val get = { if (task.cancelled) error("cancelled"); Grab.withPage(url) { media(job, url, dir, o) } }
                 val out = try { get() } catch (e: Throwable) { if (task.cancelled || !Grab.update(DAY / 24)) throw e; get() }
                 if (task.cancelled) return@execute
                 val all = out.lineSequence().map { it.trim() }.filter { it.startsWith("{") }.map { JSONObject(it) }.toList()
@@ -72,7 +88,7 @@ object Fetch {
             } catch (e: Throwable) {
                 Log.e(TAG, "download failed", e)
                 if (!task.cancelled) Hub.emit(job, "error", mapOf("message" to Grab.why(e)))
-            } finally { Hub.end(job) }
+            } finally { writing.remove(dir.path, job); Hub.end(job) }
         }
     }
 
@@ -112,10 +128,11 @@ object Fetch {
     fun list(job: String, url: String) {
         if (!Regex("^https?://\\S+$").matches(url)) { Hub.emit(job, "error", mapOf("message" to "not a link")); return }
         val task = Hub.begin(job, "Reading a playlist")
-        task.onCancel = { YoutubeDL.getInstance().destroyProcessById(job) }
+        task.onCancel = stopper(job, task)
         Hub.io.execute {
             try {
                 Grab.start(); Grab.update(3 * DAY)
+                if (task.cancelled) return@execute
                 val r = base(url).addOption("--flat-playlist").addOption("--print", "%(.{id,url,webpage_url,title,duration,playlist_title})j")
                 val rows = YoutubeDL.getInstance().execute(r, job, null).out.lineSequence().map { it.trim() }.filter { it.startsWith("{") }.map { JSONObject(it) }.toList()
                 fun JSONObject.s(k: String) = if (isNull(k)) "" else optString(k)

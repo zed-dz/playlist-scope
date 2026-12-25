@@ -47,6 +47,18 @@ function run(kind, start, onProgress, onJob) {
   });
 }
 
+// Two lessons can have the same file name. Fahm writes over its own older file of that name, so the second
+// lesson gets "(2)". owner: whose file it is.
+function ownName(name, ext, owner) {
+  const all = parse(native.kvGet('ps:names') || '{}', {}) || {};
+  for (let i = 1; ; i++) {
+    const n = i === 1 ? name : `${name} (${i})`, key = `${n}.${ext}`;
+    if (all[key] && all[key] !== owner) continue;
+    if (!all[key]) native.kvSet('ps:names', JSON.stringify({ ...all, [key]: owner }));
+    return n;
+  }
+}
+
 function parse(s, fallback) { try { return JSON.parse(s); } catch { return fallback; } }
 
 export const native = {
@@ -146,7 +158,12 @@ export const native = {
   },
   // PDF, Word and slides straight into Downloads/Fahm (bridge 9).
   get canMakeFiles() { return this.ok && typeof N().makeFile === 'function'; },
-  makeFile(html, name, kind, onProgress) { return run('paper', (job) => N().makeFile(job, kind === 'slides' ? html : forPaper(html), name, kind), onProgress); },
+  makeFile(html, name, kind, onProgress, owner = name) {
+    const as = ownName(name, kind === 'docx' ? 'docx' : 'pdf', `${owner}:${kind}`);
+    return run('paper', (job) => N().makeFile(job, kind === 'slides' ? html : forPaper(html), as, kind), onProgress);
+  },
+  // A file, a clip or a recording is on its way: the app stays on this page until it is done.
+  working() { return [...handlers.keys()].some(j => /^(paper|get|cut|grab|rec):/.test(j)); },
   fileThere(uri) { try { return !!uri && !!N()?.fileThere?.(uri); } catch { return false; } },
   showFile(uri, mime, how = 'open') { try { return !!N()?.showFile?.(uri, mime, how); } catch { return false; } },
   // Videos, clips and playlists straight into Downloads/Fahm, with no PC (bridge 9). onJob gives the id for stopJob.
@@ -179,6 +196,8 @@ export const native = {
   // What Fahm keeps on this phone (bridge 8). clean('all') also takes the recordings, 'auto' only old files.
   storage() { return parse(N()?.storage?.() || 'null', null); },
   clean(how = 'hand') { try { return Number(N()?.cleanUnused?.(how)) || 0; } catch { return 0; } },
+  // This file came from the internet and is in use today: it goes by itself only after 3 days without use (bridge 9).
+  playing(path) { try { N()?.fromNet?.(path); } catch { /* an older app */ } },
   readChunk(path, offset, length) { return N().readFileBase64(path, offset, length); },
   deleteFile(path) { N()?.deleteFile?.(path); },
 
@@ -192,10 +211,10 @@ export const native = {
     }
     return N().fileClose(h);
   },
-  printToPdf(html, name) {
+  printToPdf(html, name, owner) {
     const n = N();
     // Bridge 9 writes the PDF itself into Downloads/Fahm and opens it. The print window is for older apps.
-    if (this.canMakeFiles) { this.makeFile(html, name || 'Notes', 'pdf').then(f => f.uri && this.showFile(f.uri, f.mime, 'open')).catch(() => n.printToPdf(html, name || 'Notes')); return true; }
+    if (this.canMakeFiles) { this.makeFile(html, name || 'Notes', 'pdf', null, owner).then(f => f.uri && this.showFile(f.uri, f.mime, 'open')).catch(() => n.printToPdf(html, name || 'Notes')); return true; }
     if (n?.printToPdf) n.printToPdf(html, name || 'Notes');
     else if (n?.printHtml) n.printHtml(html);
     else return false;

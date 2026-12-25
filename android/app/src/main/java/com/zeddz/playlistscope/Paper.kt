@@ -131,13 +131,10 @@ object Paper {
     }
 
     // ------------------------------------------------------------ Downloads/Fahm
-    /** Puts a file in Downloads/Fahm. The same name made again by Fahm is written over, not doubled. Returns its address ("" before Android 10). */
+    /** Puts a file in Downloads/Fahm. The same name made again by Fahm is written over, not doubled (native.js gives two lessons two names). Returns its address. */
     fun save(from: File, name: String, mime: String): String {
         val safe = Files.safeName(name)
-        if (Build.VERSION.SDK_INT < 29) {
-            @Suppress("DEPRECATION") val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Fahm")
-            dir.mkdirs(); from.copyTo(File(dir, safe), overwrite = true); return ""
-        }
+        if (Build.VERSION.SDK_INT < 29) return old(from, File(oldDir(), safe), mime)
         val cr = Hub.app.contentResolver; val all = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val mine = cr.query(all, arrayOf(MediaStore.Downloads._ID), "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=?",
             arrayOf(safe, "${Environment.DIRECTORY_DOWNLOADS}/Fahm/", Hub.app.packageName), null)?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(all, c.getLong(0)) else null }
@@ -150,14 +147,27 @@ object Paper {
         return uri.toString()
     }
 
+    /** Android 8 and 9: a plain file (MainActivity asked for the permission), then the media list gives it an address. */
+    @Suppress("DEPRECATION") private fun oldDir() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Fahm").apply { mkdirs() }
+    @Suppress("DEPRECATION") private fun old(from: File, to: File, mime: String): String {
+        if (Hub.app.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            error("Fahm may not save files yet. Allow Storage for Fahm in the Android settings.")
+        from.copyTo(to, overwrite = true)
+        val cr = Hub.app.contentResolver; val all = MediaStore.Files.getContentUri("external")
+        val had = cr.query(all, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.DATA}=?", arrayOf(to.path), null)?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(all, c.getLong(0)) else null }
+        return (had ?: cr.insert(all, ContentValues().apply {
+            put(MediaStore.MediaColumns.DATA, to.path); put(MediaStore.MediaColumns.DISPLAY_NAME, to.name); put(MediaStore.MediaColumns.MIME_TYPE, mime); put(MediaStore.MediaColumns.SIZE, to.length())
+        }) ?: error("There is no space for the file.")).toString()
+    }
+
     internal fun ours(uri: String): Uri? = Uri.parse(uri).takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY }
     /** A download never writes over an older file: Android gives the second one its own name. -> address, name */
     fun saveNew(from: File, name: String, mime: String): Pair<String, String> {
         if (Build.VERSION.SDK_INT < 29) {
-            @Suppress("DEPRECATION") val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Fahm").apply { mkdirs() }
+            val dir = oldDir()
             var f = File(dir, name); var n = 1
             while (f.exists()) f = File(dir, "${name.substringBeforeLast('.')} (${n++}).${name.substringAfterLast('.')}")
-            from.copyTo(f); return "" to f.name
+            return old(from, f, mime) to f.name
         }
         val cr = Hub.app.contentResolver
         val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {

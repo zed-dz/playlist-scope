@@ -143,6 +143,8 @@ class MainActivity : Activity() {
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 44)
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 45)
 
         if (!handleIntent(intent)) start(savedInstanceState == null)
         early = null          // only for this first start; a later one looks again
@@ -762,6 +764,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun readFileBase64(path: String, offset: Double, length: Int): String = Files.readBase64(path, offset.toLong(), length)
         @JavascriptInterface fun fileInfo(path: String): String = Files.info(path)
         @JavascriptInterface fun deleteFile(path: String): Boolean = Files.delete(path)
+        /** The file came from the internet and is in use now: it may go by itself after 3 days without use. */
+        @JavascriptInterface fun fromNet(path: String): Boolean = Files.fromNet(path)
 
         /** What Fahm keeps on this phone, in bytes: {models, notes, media, inUse, unused, recordings, page}. */
         @JavascriptInterface fun storage(): String = Files.storage()

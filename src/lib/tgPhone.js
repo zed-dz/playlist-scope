@@ -271,6 +271,22 @@ async function mediaFor(post) {
   return mediaCache.get(post.key);
 }
 
+// One post by its address: a lesson of the PC is `tg-<chat>-<message>`. chat: -100… or a public name.
+export async function postAt(chat, id) {
+  const c = await connect();
+  const read = async () => (await c.getMessages(chat, [id]))[0];
+  let msg;
+  try { msg = await read(); }
+  catch (e) {
+    if (typeof chat !== 'number' || !/peer|CHANNEL_INVALID/i.test(`${e?.name} ${rpcText(e)}`)) throw e;
+    await listChannels({ limit: Infinity });       // this phone does not know the channel yet: the list of chats tells it
+    msg = await read();
+  }
+  const post = msg?.media && postOf(chat, msg.chat?.title || '', msg);
+  if (!post) throw new Error('This post is gone from the channel.');
+  return post;
+}
+
 function bytesToB64(u8) {
   let s = '';
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
@@ -311,6 +327,7 @@ export async function download(post, onProgress, { signal } = {}) {
       throw e;
     }
     const path = window.PSNative.fileClose(h);
+    native.playing(path);                        // Telegram gives it again: it may go when nobody uses it
     onProgress?.(1, got, got);
     return { path, name: post.name, mime: post.mime, size: got };
   }

@@ -9,7 +9,7 @@ const { build } = createRequire(path.join(process.cwd(), 'x.js'))('esbuild');
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 async function load(file, mocks) {
   const r = await build({
-    entryPoints: [path.join(repo, file)], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'error', external: ['pdfjs-dist'],
+    entryPoints: [path.join(repo, file)], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'error', external: ['pdfjs-dist', '@mtcute/web'],
     define: { 'import.meta.env': '{}' },
     plugins: [{ name: 'mock', setup(b) {
       b.onResolve({ filter: /.*/ }, (a) => (a.kind !== 'entry-point' && mocks[a.path.split('/').pop()] ? { path: a.path.split('/').pop(), namespace: 'mock' } : undefined));
@@ -237,6 +237,7 @@ await test('following: the first look adds nothing, then only the new ones, olde
   await F.followPhone.add('https://www.youtube.com/@ch'); let [f] = (await F.followPhone.list()).items;
   assert.equal(f.title, 'Ch'); assert.equal(f.known, 2); assert.equal(T.jobsOut.length, 0);
   await assert.rejects(F.followPhone.add('https://www.youtube.com/@CH/'), /already/);
+  T.vids = ['a', 'b', 'x', 'y']; F.followPhone.check(f.id); await tick(); await tick(); assert.equal(T.jobsOut.length, 0, 'older videos in a longer list are not new');
   T.vids = ['d', 'c', 'a', 'b']; F.followPhone.check(f.id); await until(() => T.jobsOut.length === 2);
   assert.match(T.jobsOut[0], /ccc/); await until(async () => !(await F.followPhone.list()).items[0].waiting);
   T.vids = ['e', 'd']; T.end = 'error'; F.followPhone.check(f.id); await until(async () => /No notes for: e/.test((await F.followPhone.list()).items[0].error)); assert.equal(T.jobsOut.length, 4);
@@ -250,6 +251,35 @@ await test('changes made with the PC off reach it in order; a PC that is off kee
   T.pc = 503; await assert.rejects(O.runOps()); assert.equal(T.done.length, 0);
   T.pc = 0; await O.runOps(); assert.deepEqual(T.done.map(x => x[0]), ['fix', 'delete', 'unpack']);
   O.addOp('remake', 'z'); T.pc = 404; await O.runOps(); T.pc = 0; await O.runOps(); assert.equal(T.done.length, 3);
+});
+// ------------------------------------------------ the sound of a lesson, file names, and marks in one line
+Object.assign(T, { files: new Map(), got: [], app: true, me: true, online: true });
+const SND = await load('src/lib/lessonSound.js', {
+  'native.js': `const t = globalThis.__t; export const native = { ${kvMock} canFetch: true, playing() {}, fileInfo: (p) => (t.files.has(p) ? { size: 9 } : {}), grab: async (u) => { t.got.push(u); t.files.set('/g', 1); return { path: '/g' }; } };`,
+  'phoneFiles.js': 'export const mediaUrl = (p) => "u:" + p;', 'phoneJobs.js': 'export const online = () => globalThis.__t.online;',
+  'tgPhone.js': `const t = globalThis.__t; export const getApp = () => t.app, me = async () => t.me, friendlyTg = (e) => e.message, postAt = async (c, i) => ({ c, i }), download = async (p, on) => { on(.5); t.got.push(p); t.files.set('/t', 1); return { path: '/t' }; };`,
+});
+await test('lesson sound: where it comes from', async () => {
+  assert.deepEqual(SND.soundFrom('tg-3367761262-80'), { chat: -1003367761262, msg: 80 });
+  assert.deepEqual(SND.soundFrom('k1', { link: 'https://t.me/c/123/9/45' }), { chat: -100123, msg: 45 });
+  assert.deepEqual(SND.soundFrom('k1', { link: 'https://t.me/some_name/45?single' }), { chat: 'some_name', msg: 45 });
+  assert.deepEqual(SND.soundFrom('jNQXAC9IVRw', {}), { url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw' });
+  assert.equal(SND.soundFrom('web-1', { link: 'https://a.b/c' }), null); assert.equal(SND.soundFrom('k1', { source: 'file' }), null);
+});
+await test('lesson sound: one download for two taps, kept after, got again when the file went, clear words when it cannot', async () => {
+  const id = 'tg-5-7', steps = []; const [a, b] = await Promise.all([SND.getSound(id, {}, p => steps.push(p)), SND.getSound(id, {})]);
+  assert.equal(a, '/t'); assert.equal(b, '/t'); assert.equal(T.got.length, 1); assert.deepEqual(steps, [.5]); assert.equal(SND.soundPath(id), '/t');
+  T.online = false; assert.equal(await SND.getSound(id, {}), '/t'); T.files.clear(); assert.equal(SND.soundPath(id), ''); await assert.rejects(SND.getSound(id, {}), /Connect to the internet/);
+  T.online = true; T.me = false; await assert.rejects(SND.getSound(id, {}), /Log in once/); T.me = true; assert.equal(await SND.getSound(id, {}), '/t');
+  assert.equal(SND.withPlayer('<main></main>').includes('id="au"'), true); assert.equal(SND.withPlayer(SND.withPlayer('<main></main>')).split('id="au"').length, 2);
+});
+T.kv.clear(); T.names = [];
+globalThis.window.PSNative = { bridgeVersion: () => 9, kvGet: k => T.kv.get(k) || '', kvSet: (k, v) => { T.kv.set(k, v); return true; }, makeFile: (job, h, name) => { T.names.push(name); setTimeout(() => globalThis.window.PSNativeEvent({ job, type: 'done', name }), 5); } };
+const { native: NV } = await load('src/lib/native.js', { 'paper.js': 'export const forPaper = (h) => h;' });
+await test('files: two lessons with one name get two files, the same lesson keeps its own', async () => {
+  const p = NV.makeFile('x', 'N', 'pdf', null, 'a'); assert.equal(NV.working(), true); await p; assert.equal(NV.working(), false);
+  for (const o of ['b', 'a', 'b']) await NV.makeFile('x', 'N', 'pdf', null, o);
+  assert.deepEqual(T.names, ['N', 'N (2)', 'N', 'N (2)']);
 });
 console.log(`${n} passed`);
 process.exit(0);
