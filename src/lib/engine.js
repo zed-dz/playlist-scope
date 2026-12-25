@@ -7,6 +7,7 @@
 // at 127.0.0.1:8775 directly; the engine allows those origins via CORS.
 
 import { useEffect, useState } from 'react';
+import { addPhone, canPhoneFiles, mediaUrl, needPhoneVideo, phoneClip, phoneVideo } from './phoneFiles.js';
 
 const DEFAULT_PORT = 8775;
 
@@ -192,6 +193,10 @@ export const downloadsApi = {
   open: (body = {}) => eFetch('/api/open', { method: 'POST', body }),
 };
 
+// The PC when it is on, else the phone itself (lib/phoneFiles.js).
+export const canDownload = (online) => online || canPhoneFiles();
+export const addDownload = (opts) => (engineState.online ? downloadsApi.add(opts) : addPhone(opts));
+
 export async function startTranscription({ videoId, url, language = 'auto', model, title }) {
   return eFetch('/api/transcribe', { method: 'POST', body: { video_id: videoId, url, language, model, title } });
 }
@@ -206,23 +211,30 @@ export const fixWord = (videoId, body) => eFetch(`/api/transcript/${encodeURICom
 export const fixStats = () => eFetch('/api/fixes');
 
 export async function polishLines(lines, title) {
+  if (!engineState.online) return (await import('./aiLines.js')).polishLines(lines, title);
   return eFetch('/api/polish', { method: 'POST', body: { lines, title } });
 }
 
 export async function translateLines(lines, target, title) {
+  if (!engineState.online) return (await import('./aiLines.js')).translateLines(lines, target, title);
   return eFetch('/api/translate-lines', { method: 'POST', body: { lines, target, title } });
 }
 
-export async function hasLocalVideo(videoId) {
-  try { return await eFetch(`/api/media/has/${encodeURIComponent(videoId)}`); }
-  catch { return { video: false }; }
+/** -> {video, src, phone?}: a copy on the PC first, else one on this phone. */
+export async function hasLocalVideo(videoId, url = '') {
+  if (engineState.online) {
+    try { const r = await eFetch(`/api/media/has/${encodeURIComponent(videoId)}`); if (r.video) return { ...r, src: localVideoUrl(videoId) }; } catch { /* the phone may have it */ }
+  }
+  const f = phoneVideo(videoId, url);
+  return f ? { video: true, phone: true, src: mediaUrl(f.uri) } : { video: false };
 }
 
 export const localVideoUrl = (videoId) => withToken(`${ENGINE_BASE}/api/media/video/${encodeURIComponent(videoId)}`);
 export const jobFileUrl = (jobId) => withToken(`${ENGINE_BASE}/api/media/job/${encodeURIComponent(jobId)}`);
-export const clipUrl = (clipId) => withToken(`${ENGINE_BASE}/api/media/clip/${encodeURIComponent(clipId)}`);
+export const clipUrl = (clipId) => (clipId.startsWith('phone:') ? mediaUrl(clipId.slice(6)) : withToken(`${ENGINE_BASE}/api/media/clip/${encodeURIComponent(clipId)}`));
 
-export async function makeClip({ videoId, ranges, title, burn, segments, onProgress }) {
+export async function makeClip({ videoId, url, ranges, title, burn, segments, onProgress, onJob }) {
+  if ((await hasLocalVideo(videoId, url)).phone) return phoneClip({ videoId, url, ranges, title, burn, segments, onProgress, onJob });
   const job = await eFetch('/api/clips', { method: 'POST', body: { video_id: videoId, ranges, title, burn, segments } });
   return pollJob(`/api/clips/${job.id}`, { onTick: onProgress, intervalMs: 1200 });
 }
@@ -232,8 +244,12 @@ export const saveSettings = (patch) => eFetch('/api/engine/settings', { method: 
 
 // Download a video (if needed) and wait until the file exists.
 export async function ensureLocalVideo(video, { quality = '720', onProgress, signal } = {}) {
-  const has = await hasLocalVideo(video.id);
+  const has = await hasLocalVideo(video.id, video.url);
   if (has.video) return true;
+  if (!engineState.online) {
+    if (!canPhoneFiles()) throw new Error('This needs the Fahm app on the phone, or your PC.');
+    return needPhoneVideo(video, { quality, onProgress, signal });
+  }
   // Reuse a download that is already running for this video.
   const ACTIVE = ['starting', 'queued', 'downloading', 'processing'];
   const { jobs: current } = await downloadsApi.list();

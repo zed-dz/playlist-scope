@@ -14,7 +14,7 @@ Kotlin calls it with `web.evaluateJavascript("window.PSNativeEvent&&window.PSNat
 on the UI thread. `job` is the id the web app passed in.
 
 ## Version
-- `PSNative.bridgeVersion(): Int` -> 8 for this contract (2 = models and jobs, 4 = `grab`, 5 = `speak`, 6 = `kvGet`/`kvSet`).
+- `PSNative.bridgeVersion(): Int` -> 9 for this contract (2 = models and jobs, 4 = `grab`, 5 = `speak`, 6 = `kvGet`/`kvSet`).
 - `PSNative.kvGet(key): String`, `PSNative.kvSet(key, value): Boolean`: app files shared by the PC's page and
   the bundled app (two origins, two browser storages). Keys: `ps:learn:pc`, `ps:learn:progress`.
 
@@ -94,7 +94,7 @@ shell (`--ez shell false` goes back to normal). If an APK was built without `dis
   `error {message}` when the phone has no voice for the language. `PSNative.stopSpeak()` stops it. Code: `Speak.kt`.
 
 ## Notes and the reminder (bridge 7)
-- `PSNative.notePut(id, metaJson, bodyJson)` -> true when saved; `noteList()` -> JSON `[{id, kind:"mine"|"pc"|"gone", made}]`;
+- `PSNative.notePut(id, metaJson, bodyJson)` -> true when saved; `noteList()` -> JSON `[{id, kind:"mine"|"pc"|"gone"|"pack"|"op", made}]`;
   `noteGet(id)` -> bodyJson or `""`; `noteDelete(id)`. Plain files in `filesDir/notes`. "mine" = made on this phone,
   "pc" = a copy of a PC lesson for reading without the PC,
   "gone" = you deleted it (made = when).
@@ -109,3 +109,21 @@ shell (`--ez shell false` goes back to normal). If an APK was built without `dis
   `all` = also the recordings. It does nothing while a job runs.
 - `window.psHold()`: true = you read or type now, so the app does not move to the PC's page.
 - The Back button calls `window.psBack()`: true = the page did something, else the app goes back or closes.
+
+## Files, videos and long work with no PC (bridge 9)
+Every file goes to `Downloads/Fahm`. An older file is never overwritten. Events go to `window.PSNativeEvent` as for the other jobs.
+- `PSNative.makeFile(job, html, name, kind)` -> `kind`: `pdf` (A4), `docx` (one picture for each PDF page, so Word shows exactly the PDF)
+  or `slides` (one page of 1920x1080 for each slide). `done {uri, name, mime, pages, size}`. Code: `Paper.kt`, `android/print/PdfMaker.java`.
+  `<!--PAGES n-->` in the page = put the page numbers here, from page n on. The page is printed, counted, and printed again with the
+  numbers. `src/lib/paper.js` adds that marker and puts the margins inside the page (`@page` margins cut the right edge in older WebViews).
+- `PSNative.fileThere(uri)` -> true when the file is still there. `PSNative.fileRemove(uri)` -> true when it was deleted.
+  `PSNative.showFile(uri, mime, how)` -> `open` or `share`; false = no app can open it.
+- `PSNative.fetchVideo(job, url, opts)` -> opts `{key, kind:"video"|"audio", quality, subs}`: yt-dlp inside the app; picture and sound are joined
+  on the phone. The same `key` goes on where it stopped; `PSNative.fetchDrop(key)` throws the half file away. `PSNative.fetchList(job, url)` -> the
+  videos of a playlist or channel. Code: `Fetch.kt`.
+- `PSNative.cutVideo(job, opts)` -> opts `{uri, name, ranges:[{start,end}], cues:[{start,end,text}]}`: one clip from the parts, with the subtitles
+  drawn on it. Code: `Cut.kt`.
+- `https://appassets.androidplatform.net/fahm-media?u=<uri>` plays a file of this phone (it answers ranges, so seeking works).
+- `PSNative.hold(job, title)` / `release(job)`: Android keeps the app awake while the page works. `job` starts with `hold:`.
+- Notes of kind `pack` = slides and a guidebook, `op` = a change made while the PC was off (`src/lib/ops.js` sends it later).
+- `gradle -PpsAbi=x86_64` builds a test APK for an emulator. The normal APK is arm64.

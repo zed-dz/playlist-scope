@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon from '../../Icon.jsx';
 import { callClaude, parseJsonLoose } from '../../../lib/api.js';
-import { useEngine, hasLocalVideo, ensureLocalVideo, makeClip, clipUrl, downloadsApi } from '../../../lib/engine.js';
+import { useEngine, hasLocalVideo, ensureLocalVideo, makeClip, clipUrl, canDownload, downloadsApi } from '../../../lib/engine.js';
+import { native } from '../../../lib/native.js';
 import { fmtTime, parseTime, timestampedText } from '../../../lib/transcript.js';
 
-// Studio — turn the transcript into new videos with ffmpeg on this PC:
+// Studio — turn the transcript into new videos, on the PC (ffmpeg) or on the phone itself (Cut.kt):
 // a highlight reel the AI picks, a subtitled copy (original or translated),
 // or a hand-picked clip.
 
 export default function StudioTab({ video, transcriptObj, currentTime, toast }) {
   const engine = useEngine();
-  const [local, setLocal] = useState(null);      // null=checking, false, true
+  const [local, setLocal] = useState(null);      // null=checking, false, 'pc', 'phone'
+  const can = canDownload(engine.online) && !!video.url;
   const [dl, setDl] = useState(null);            // download progress snapshot
   const [moments, setMoments] = useState([]);
   const [count, setCount] = useState(5);
@@ -27,23 +29,23 @@ export default function StudioTab({ video, transcriptObj, currentTime, toast }) 
   const subSegments = subLang === 'original' ? segments : (translations[subLang] || []);
 
   useEffect(() => {
-    if (!engine.online) return;
     let alive = true;
-    hasLocalVideo(video.id).then(h => alive && setLocal(!!h.video));
+    hasLocalVideo(video.id, video.url).then(h => alive && setLocal(h.phone ? 'phone' : h.video ? 'pc' : false));
     return () => { alive = false; };
-  }, [engine.online, video.id]);
+  }, [engine.online, video.id, video.url]);
 
-  if (!engine.online) {
+  const abortRef = useRef(null);
+  const cutJob = useRef(null);                   // the phone's clip being made, for Stop
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  if (!canDownload(engine.online) && !local) {
     return (
       <div className="empty-state">
-        <div className="display text-2xl">Studio needs the local engine</div>
-        <p>Start it with <code>Playlist Scope.cmd</code>. Studio cuts and subtitles videos with ffmpeg on your PC.</p>
+        <div className="display text-2xl">Studio needs the app or your PC</div>
+        <p>{native.ok ? 'Update the Fahm app on this phone: this version cannot cut videos yet.' : 'Open Fahm in the phone app, or start it on your PC. A browser alone cannot cut videos.'}</p>
       </div>
     );
   }
-
-  const abortRef = useRef(null);
-  useEffect(() => () => abortRef.current?.abort(), []);
 
   const getVideo = async () => {
     abortRef.current?.abort();
@@ -52,7 +54,7 @@ export default function StudioTab({ video, transcriptObj, currentTime, toast }) 
     try {
       await ensureLocalVideo(video, { quality: '1080', onProgress: setDl, signal: ctrl.signal });
       if (ctrl.signal.aborted) return;
-      setLocal(true);
+      setLocal(engine.online ? 'pc' : 'phone');
       toast.push('Video downloaded', { type: 'success' });
     } catch (e) {
       if (ctrl.signal.aborted) return;
@@ -90,12 +92,13 @@ ${timestampedText(segments, 10, 120000)}`,
     setJob({ label, progress: 0 });
     try {
       const done = await makeClip({
-        videoId: video.id, ranges, title: `${video.title} - ${label}`, burn, segments: burn ? segs : [],
-        onProgress: (j) => setJob({ label, progress: j.progress || 0 }),
+        videoId: video.id, url: video.url, ranges, title: `${video.title} - ${label}`, burn, segments: burn ? segs : [],
+        onProgress: (j) => setJob({ label, progress: j.progress || 0 }), onJob: (id) => { cutJob.current = id; },
       });
       setResult(done);
       toast.push(`${label} ready`, { type: 'success' });
-    } catch (e) { toast.push(`${label} failed: ${e.message.slice(0, 160)}`, { type: 'error', duration: 8000 }); }
+    } catch (e) { if (e.message !== 'Stopped.') toast.push(`${label} failed: ${e.message.slice(0, 160)}`, { type: 'error', duration: 8000 }); }
+    cutJob.current = null;
     setJob(null);
   };
 
@@ -107,10 +110,10 @@ ${timestampedText(segments, 10, 120000)}`,
       <div className="card p-4 flex items-center justify-between gap-3 flex-wrap">
         <div className="text-sm" style={{ color: 'var(--text-1)' }}>
           {local === null ? 'Checking for a local copy…' : local
-            ? <><Icon name="check" size={13} className="inline" /> Video is on your PC.</>
+            ? <><Icon name="check" size={13} className="inline" /> {local === 'phone' ? 'Video is on this phone.' : 'Video is on your PC.'}</>
             : 'Studio works on a downloaded copy of the video.'}
         </div>
-        {local === false && !dl && <button className="btn-primary text-xs" onClick={getVideo}><Icon name="download" size={12} /> Download video (1080p)</button>}
+        {local === false && !dl && can && <button className="btn-primary text-xs" onClick={getVideo}><Icon name="download" size={12} /> Download video (1080p)</button>}
         {dl && (
           <div className="w-full">
             <div className="flex justify-between text-xs mb-1" style={{ color: 'var(--text-2)' }}>
@@ -126,7 +129,7 @@ ${timestampedText(segments, 10, 120000)}`,
         <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
           <div>
             <div className="display text-xl">Highlight reel</div>
-            <div className="text-xs" style={{ color: 'var(--text-2)' }}>AI picks the best moments, ffmpeg joins them into one short video.</div>
+            <div className="text-xs" style={{ color: 'var(--text-2)' }}>AI picks the best moments and joins them into one short video.</div>
           </div>
           <div className="flex items-center gap-2">
             <select className="input-base text-xs" value={count} onChange={e => setCount(Number(e.target.value))} style={{ width: 'auto', padding: '0.3rem 0.6rem' }}>
@@ -205,9 +208,10 @@ ${timestampedText(segments, 10, 120000)}`,
       {job && (
         <div className="card p-4">
           <div className="flex justify-between text-xs mb-1" style={{ color: 'var(--text-2)' }}>
-            <span>Making {job.label.toLowerCase()} with ffmpeg…</span><span className="num">{Math.round(job.progress * 100)}%</span>
+            <span>Making the video…</span><span className="num">{Math.round(job.progress * 100)}%</span>
           </div>
           <div className="bar-track"><div className="bar-fill" style={{ width: `${job.progress * 100}%` }} /></div>
+          {cutJob.current && <button className="btn-ghost text-xs mt-3" onClick={() => native.stopJob(cutJob.current)}><Icon name="x" size={12} /> Stop</button>}
         </div>
       )}
 
@@ -215,8 +219,11 @@ ${timestampedText(segments, 10, 120000)}`,
         <div className="card p-4">
           <video src={clipUrl(result.id)} controls style={{ width: '100%', borderRadius: 8, background: '#000' }} />
           <div className="flex gap-2 mt-3 flex-wrap">
-            <button className="btn-ghost text-xs" onClick={() => downloadsApi.open({ clip_id: result.id })}><Icon name="folder" size={12} /> Show in folder</button>
-            <span className="text-xs self-center font-mono" style={{ color: 'var(--text-3)' }}>{result.output}</span>
+            {result.phone ? <>
+              <button className="btn-primary text-xs" onClick={() => native.showFile(result.uri, result.mime, 'share')}><Icon name="share" size={12} /> Share</button>
+              <button className="btn-ghost text-xs" onClick={() => native.showFile(result.uri, result.mime)}><Icon name="play" size={12} /> Open</button>
+            </> : <button className="btn-ghost text-xs" onClick={() => downloadsApi.open({ clip_id: result.id })}><Icon name="folder" size={12} /> Show in folder</button>}
+            <span className="text-xs self-center font-mono break-all" style={{ color: 'var(--text-3)' }}>{result.output}</span>
           </div>
         </div>
       )}

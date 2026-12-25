@@ -1619,7 +1619,7 @@ async def pack_make(request: Request):
         raise HTTPException(400, "The matn file could not be read.")
     if d.get("video_id"):
         src["video_id"] = str(d["video_id"])
-        if not load_cached(src["video_id"]):
+        if not lesson_pack._transcript(src["video_id"]):
             study.queue.add(src["video_id"], {"title": src["title"]})
     elif d.get("url"):
         try:

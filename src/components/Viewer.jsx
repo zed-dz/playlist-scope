@@ -3,7 +3,7 @@ import Icon from './Icon.jsx';
 import { Storage } from '../lib/storage.js';
 import { native } from '../lib/native.js';
 import { htmlKey } from '../lib/phoneJobs.js';
-import { copyHtml, copies } from '../lib/keepNotes.js';
+import { copyHtml, copies, fixWord } from '../lib/keepNotes.js';
 import { saveProgress, savePlace, loadProgress } from '../lib/learn.js';
 import { backupApi, engineState } from '../lib/engine.js';
 import { fileName } from '../lib/names.js';
@@ -24,9 +24,10 @@ const fileOf = (html) => { const m = /<meta name="fahm-file" content="([^"]*)"/.
 /** A lesson over the app, so the app itself stays loaded and Close is instant.
  *  row: {id, title, file?, line?, place?}: notes made on the phone, and copies of the PC's lessons.
  *  With src it is a page of the PC (its address says the place: #go or #l12). noPdf: a page that has its own PDF. */
-export function Viewer({ row, onClose, html: given }) {
+export function Viewer({ row, onClose, html: given = row.html }) {
   const [html, setHtml] = useState(given || null);
   const [ready, setReady] = useState(false);
+  const plain = !!row.html;                             // slides or a report: no place to keep
   const toast = useToast();
   const src = row.src || '', first = useRef('');
   const [asking, setAsking] = useState(null);          // {id, title} of the lesson on the screen
@@ -51,6 +52,8 @@ export function Viewer({ row, onClose, html: given }) {
       if (e.source !== frame.current?.contentWindow) return;
       const m = e.data?.fahmMark, p = e.data?.fahmPlace;
       if (m && Number.isInteger(m.line)) saveProgress({ marks: { [`${row.id}:${m.line}`]: { at: Date.now(), id: row.id, line: m.line, text: String(m.text).slice(0, 1500), title: row.title, off: false } } });
+      const x = e.data?.fahmFix;
+      if (x && Number.isInteger(x.line) && Number.isInteger(x.i)) { const w = e.source; fixWord(row.id, { line: x.line, i: x.i, heard: String(x.heard), pick: String(x.pick).slice(0, 120) }).catch(() => false).then(ok => w.postMessage({ fahmFixed: ok }, '*')); return; }
       if (p?.id) now.current = { id: String(p.id), title: String(p.title || row.title) };
       if (p && typeof p === 'object') savePlace(p.id ? { id: String(p.id), title: String(p.title || '') } : row, p);
     };
@@ -73,6 +76,7 @@ export function Viewer({ row, onClose, html: given }) {
     seen.current = d;
     if (native.inApp) w.print = print;                                 // the page's own print button
     d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !d.querySelector('.fx:not([hidden])')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    if (plain) return;
     if (src) { if (!first.current) first.current = w.location.pathname; return; }
     const place = row.line ? null : (row.place || (await loadProgress()).places[row.id]);
     if (w.fahm) { if (row.line) w.fahm.open(`l${row.line}`); else if (place) w.fahm.go(place); return; }

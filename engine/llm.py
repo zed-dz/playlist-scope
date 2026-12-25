@@ -118,6 +118,7 @@ def call_gemini(key: str, req: dict, model: str = "gemini-2.5-flash") -> str:
             "maxOutputTokens": int(req.get("max_tokens") or 2000),
             "temperature": req.get("temperature", 0.3),
             "thinkingConfig": {"thinkingBudget": 0},
+            **({"responseMimeType": "application/json"} if req.get("json") else {}),
         },
     }
     if req.get("system"):

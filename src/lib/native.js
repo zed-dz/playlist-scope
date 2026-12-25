@@ -1,6 +1,8 @@
 // Promise wrapper over the phone app's PSNative bridge (android/BRIDGE.md).
 // In a normal browser `native.ok` is false and every job call throws.
 
+import { forPaper } from './paper.js';
+
 const N = () => (typeof window !== 'undefined' ? window.PSNative : undefined);
 const handlers = new Map();      // job -> {onEvent}
 const shareListeners = new Set();
@@ -32,9 +34,10 @@ let seq = 0;
 const newJob = (kind) => `${kind}:${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 // Run a bridge job; resolves with the 'done' event.
-function run(kind, start, onProgress) {
+function run(kind, start, onProgress, onJob) {
   return new Promise((resolve, reject) => {
     const job = newJob(kind);
+    onJob?.(job);
     handlers.set(job, (e) => {
       if (e.type === 'progress') onProgress?.(e);
       else if (e.type === 'done') { handlers.delete(job); resolve(e); }
@@ -141,6 +144,25 @@ export const native = {
     const ar = document.documentElement.lang === 'ar';
     try { return !!N().setReminder(at, ar ? 'وقت المراجعة' : 'Time to review', ar ? 'بطاقاتك في انتظارك. عشر دقائق تكفي.' : 'Your cards are waiting. Ten minutes is enough.'); } catch { return false; }
   },
+  // PDF, Word and slides straight into Downloads/Fahm (bridge 9).
+  get canMakeFiles() { return this.ok && typeof N().makeFile === 'function'; },
+  makeFile(html, name, kind, onProgress) { return run('paper', (job) => N().makeFile(job, kind === 'slides' ? html : forPaper(html), name, kind), onProgress); },
+  fileThere(uri) { try { return !!uri && !!N()?.fileThere?.(uri); } catch { return false; } },
+  showFile(uri, mime, how = 'open') { try { return !!N()?.showFile?.(uri, mime, how); } catch { return false; } },
+  // Videos, clips and playlists straight into Downloads/Fahm, with no PC (bridge 9). onJob gives the id for stopJob.
+  get canFetch() { return this.ok && typeof N().fetchVideo === 'function'; },
+  fetchVideo(url, opts, onProgress, onJob) { return run('get', (job) => N().fetchVideo(job, url, JSON.stringify(opts)), onProgress, onJob); },
+  fetchList(url, onJob) { return run('get', (job) => N().fetchList(job, url), null, onJob); },
+  fetchDrop(key) { try { N()?.fetchDrop?.(key); } catch { /* nothing kept */ } },
+  fileRemove(uri) { try { return !!N()?.fileRemove?.(uri); } catch { return false; } },
+  cutVideo(opts, onProgress, onJob) { return run('cut', (job) => N().cutVideo(job, JSON.stringify(opts)), onProgress, onJob); },
+  stopJob(job) {
+    try { N()?.cancelJob?.(job); } catch { /* ignore */ }
+    handlers.get(job)?.({ type: 'error', message: 'Stopped.' });
+  },
+  // Small lists the PC's page and the app's own page share. In a browser: its own storage.
+  kvGet(key) { try { const n = N(); return (typeof n?.kvGet === 'function' ? n.kvGet(key) : localStorage.getItem(key)) || ''; } catch { return ''; } },
+  kvSet(key, value) { try { const n = N(); if (typeof n?.kvSet === 'function') return !!n.kvSet(key, value); localStorage.setItem(key, value); return true; } catch { return false; } },
   async pickMedia() { return run('pick', (job) => N().pickMedia(job)); },
   recordStart() {
     const job = newJob('rec');
@@ -172,6 +194,8 @@ export const native = {
   },
   printToPdf(html, name) {
     const n = N();
+    // Bridge 9 writes the PDF itself into Downloads/Fahm and opens it. The print window is for older apps.
+    if (this.canMakeFiles) { this.makeFile(html, name || 'Notes', 'pdf').then(f => f.uri && this.showFile(f.uri, f.mime, 'open')).catch(() => n.printToPdf(html, name || 'Notes')); return true; }
     if (n?.printToPdf) n.printToPdf(html, name || 'Notes');
     else if (n?.printHtml) n.printHtml(html);
     else return false;

@@ -64,8 +64,8 @@ export default function VideosTab({ data, onOpenVideo, initialFilter, bookmarks,
       <div className="flex flex-wrap gap-3 mb-5">
         <div className="flex-1 min-w-[220px] relative">
           <input type="text" placeholder="Search title, channel, bullets, tools..."
-            className="input-base pl-10" value={query} onChange={e => setQuery(e.target.value)} />
-          <Icon name="search" size={16} className="absolute left-3 top-3 opacity-50" />
+            className="input-base" style={{ paddingInlineStart: "2.5rem" }} value={query} onChange={e => setQuery(e.target.value)} />
+          <Icon name="search" size={16} className="absolute start-3 top-3 opacity-50" />
         </div>
         <select className="input-base" style={{ width: 'auto' }} value={filterChannel} onChange={e => setFilterChannel(e.target.value)}>
           <option value="all">All channels ({channelCounts.length})</option>

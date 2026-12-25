@@ -518,10 +518,11 @@ class MainActivity : Activity() {
 
     inner class Client : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            assetLoader.shouldInterceptRequest(request.url)
+            Paper.stream(request) ?: assetLoader.shouldInterceptRequest(request.url)
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             pageReady = false
+            Hub.active.keys.filter { it.startsWith("hold:") }.forEach { Hub.end(it) }   // the page that asked is gone
             Hub.sink = null  // events wait until the real page has loaded
             view.evaluateJavascript(patch, null)
         }
@@ -560,6 +561,11 @@ class MainActivity : Activity() {
             fileCallback = cb
             val pick = params.createIntent().apply {
                 if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                // Android itself looks only at the first type of the list (".pdf"): give it all of them.
+                val kinds = params.acceptTypes.flatMap { it.split(",") }.map { it.trim() }.filter { it.isNotEmpty() }
+                    .mapNotNull { if (it.startsWith(".")) android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.drop(1).lowercase()) else it }.distinct()
+                type = kinds.singleOrNull() ?: "*/*"
+                if (kinds.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, kinds.toTypedArray())
             }
             return try {
                 @Suppress("DEPRECATION") startActivityForResult(Intent.createChooser(pick, "Choose"), FILE_REQ); true
@@ -699,7 +705,7 @@ class MainActivity : Activity() {
         }
 
         // ---------------------------------------------------------------- contract v2
-        @JavascriptInterface fun bridgeVersion(): Int = 8
+        @JavascriptInterface fun bridgeVersion(): Int = 9
 
         /** Review progress and the small lesson copies: the same for the PC's page and the bundled app. */
         @JavascriptInterface fun kvGet(key: String): String = Files.kvGet(key)
@@ -710,6 +716,15 @@ class MainActivity : Activity() {
         @JavascriptInterface fun noteList(): String = Files.noteList()
         @JavascriptInterface fun noteGet(id: String): String = Files.noteGet(id)
         @JavascriptInterface fun noteDelete(id: String): Boolean = Files.noteDelete(id)
+
+        /** A PDF, a Word file or slides from a page, straight into Downloads/Fahm (Paper.kt). done {uri,name,mime,pages,size}. */
+        @JavascriptInterface fun makeFile(job: String, html: String, name: String, kind: String) = Paper.make(this@MainActivity, job, html, name, kind)
+        /** The page works for minutes (a lesson pack): the notification shows it and Android does not stop the app. */
+        @JavascriptInterface fun hold(job: String, title: String) { if (job.startsWith("hold:")) Hub.begin(job, title.take(80)) }
+        @JavascriptInterface fun release(job: String) { if (job.startsWith("hold:")) Hub.end(job) }
+        @JavascriptInterface fun fileThere(uri: String): Boolean = Paper.exists(uri)
+        /** how: "open" | "share". */
+        @JavascriptInterface fun showFile(uri: String, mime: String, how: String): Boolean = Paper.show(this@MainActivity, uri, mime, how)
 
         /** One reminder a day at "HH:MM"; "" = off. False when notifications are not allowed. */
         @JavascriptInterface fun setReminder(at: String, title: String, text: String): Boolean = Remind.set(this@MainActivity, at, title, text)
@@ -728,6 +743,14 @@ class MainActivity : Activity() {
         @JavascriptInterface fun sttWithModel(job: String, path: String, lang: String, modelId: String) = Stt.run(job, path, lang, modelId)
         /** The sound of any video link. Event done {path,name,mime,title,uploader,duration,description,link,id,site}. */
         @JavascriptInterface fun grab(job: String, url: String) = Grab.run(job, url)
+        /** The video itself (or its sound) into Downloads/Fahm (Fetch.kt). A stopped one goes on from its part with the same key. */
+        @JavascriptInterface fun fetchVideo(job: String, url: String, opts: String) = Fetch.run(job, url, opts)
+        /** The videos of a playlist or channel link. done {title, entries}. */
+        @JavascriptInterface fun fetchList(job: String, url: String) = Fetch.list(job, url)
+        @JavascriptInterface fun fetchDrop(key: String) = Fetch.drop(key)
+        @JavascriptInterface fun fileRemove(uri: String): Boolean = Paper.remove(uri)
+        /** Clips, highlight videos and subtitles in the picture (Cut.kt). */
+        @JavascriptInterface fun cutVideo(job: String, opts: String) = Cut.run(job, opts)
         /** Reads text aloud with the phone's voice. done = finished or stopped. */
         @JavascriptInterface fun speak(job: String, text: String, lang: String, rate: Double) = Speak.say(job, text, lang, rate.toFloat())
         @JavascriptInterface fun stopSpeak() = Speak.stop()

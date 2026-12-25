@@ -157,7 +157,7 @@ await test('an unsure "Arabic" answer is checked and becomes the English words; 
 Object.assign(T, { say: () => '', prompts: [], hits: [], asks: {}, own: null, doc: null, html: '' });
 const K = await load('src/lib/ask.js', {
   'storage.js': 'export const Storage = { get: async () => globalThis.__t.own };', 'phoneJobs.js': 'export const jsonKey = (x) => x; export const work = globalThis.__t.work = { other: 0 };',
-  'keepNotes.js': 'export const copyHtml = () => globalThis.__t.html;',
+  'keepNotes.js': 'export const copyHtml = () => globalThis.__t.html; export const copyDoc = () => null;',
   'engine.js': `export const engineState = { online: true }; export const studyApi = { doc: async () => { if (!globalThis.__t.doc) throw new Error('off'); return globalThis.__t.doc; } };
     export const eFetch = async (u) => { globalThis.__t.prompts.push('S ' + decodeURIComponent(u.split('q=')[1])); return { hits: globalThis.__t.hits }; };`,
   'api.js': 'export const callClaude = async (o) => { globalThis.__t.prompts.push(o.task + " " + o.prompt); return globalThis.__t.say(o); };',
@@ -190,6 +190,66 @@ await test('ask: "not found" inside a sentence is an answer; two windows add to 
   T.say = (o) => (o.task === 'chat' ? '' : 'NOT FOUND.'); assert.equal((await K.ask('q?')).why, 'none');
   const c = { id: 'c1', title: 't', turns: [] }; await K.addTurn(c, { q: '1' }); await Promise.all([K.addTurn(c, { q: '2' }), K.addTurn(c, { q: '3' })]);
   assert.deepEqual(T.asks.c1.turns.map(x => x.q), ['1', '2', '3']); await K.drop('c1'); assert.equal(await K.addTurn(c, { q: '4' }), null); assert.equal(T.asks.c1.off, true);
+});
+
+// ---------------------------------------------------------------- downloads, following and changes made with no PC
+Object.assign(T, { kv: new Map(), run: new Map(), dropped: [], there: new Set(), added: [], online: true });
+const kvMock = "kvGet: (k) => t.kv.get(k) || '', kvSet: (k, v) => { t.kv.set(k, v); return true; },";
+globalThis.CustomEvent ??= class { constructor(n, o) { this.type = n; this.detail = o?.detail; } };
+const D = await load('src/lib/phoneFiles.js', {
+  'native.js': `const t = globalThis.__t; let n = 0; export const native = { canFetch: true, ${kvMock} fileThere: (u) => t.there.has(u), fetchDrop: (k) => t.dropped.push(k),
+    fileRemove: (u) => t.there.delete(u), stopJob: (j) => t.run.get(j)?.no(new Error('Stopped.')),
+    fetchList: async () => ({ title: 'Series', entries: [1, 2, 3].map(i => ({ url: 'https://youtu.be/aaaaaaaaaa' + i, title: 'L' + i })) }),
+    fetchVideo: (url, o, on, job) => new Promise((ok, no) => { const j = 'j' + (++n); job(j); t.run.set(j, { url, o, on, ok: () => { t.there.add('content://' + o.key); ok({ id: url.slice(-11), title: 'T', link: url, files: [{ uri: 'content://' + o.key, name: 'T.mp4', mime: 'video/mp4', size: 9 }] }); }, no }); }),
+    cutVideo: async (o) => { t.cut = o; return { uri: 'content://cut', name: 'c.mp4', mime: 'video/mp4' }; } };`,
+  'phoneJobs.js': 'export const addLink = (u) => globalThis.__t.added.push(u);',
+});
+const row = (i) => D.phoneJobsList()[i], tick = () => new Promise(r => setTimeout(r, 5));
+await test('downloads: a playlist becomes its videos, two at once, pause keeps the part, resume goes on', async () => {
+  await D.addPhone({ urls: ['https://www.youtube.com/playlist?list=PLabcdefghijkl'], transcribe: true }); await tick();
+  assert.deepEqual(D.phoneJobsList().map(j => j.status), ['downloading', 'downloading', 'queued']); assert.equal(row(0).playlist, 'Series');
+  T.run.get('j1').on({ step: 'get', progress: 0.5, total: 10 }); assert.equal(row(0).downloaded, 5);
+  D.phoneAct(row(0).id, 'pause'); await tick(); assert.equal(row(0).status, 'paused'); assert.equal(row(2).status, 'downloading'); assert.deepEqual(T.dropped, []);
+  T.run.get('j2').ok(); await tick(); assert.equal(row(1).status, 'done'); assert.deepEqual(T.added, ['https://youtu.be/aaaaaaaaaa2']);
+  D.phoneAct(row(0).id, 'resume'); await tick(); assert.equal(T.run.get('j4').o.key, row(0).id, 'the same key: it goes on from its part');
+  T.run.get('j4').no(new Error('ERROR: <urlopen error timed out>')); await tick(); assert.equal(row(0).status, 'error'); assert.match(row(0).error, /internet stopped/);
+});
+await test('downloads: a watch link with a list is one video; the kept list survives a restart; delete removes the file', async () => {
+  const before = D.phoneJobsList().length; T.run.get('j3').ok(); await tick();
+  await D.addPhone({ urls: ['https://www.youtube.com/watch?v=bbbbbbbbbbb&list=PLabcdefghijkl'], kind: 'audio' }); assert.equal(D.phoneJobsList().length, before + 1); assert.equal(row(3).quality, 'm4a');
+  assert.equal(JSON.parse(T.kv.get('ps:downloads')).length, before + 1);
+  assert.equal(D.phoneVideo('aaaaaaaaaa2').name, 'T.mp4'); assert.equal(D.phoneVideo('bbbbbbbbbbb'), null);
+  D.phoneAct(row(1).id, 'erase'); assert.equal(D.phoneVideo('aaaaaaaaaa2'), null);
+});
+await test('clips on the phone: subtitles never overlap and the file is named', async () => {
+  const r = await D.phoneClip({ videoId: 'aaaaaaaaaa3', ranges: [{ start: 1, end: 9 }], title: 'x', burn: true, segments: [{ start: 0, duration: 9, text: 'a' }, { start: 4, text: 'b' }] });
+  assert.deepEqual(T.cut.cues, [{ start: 0, end: 4, text: 'a' }, { start: 4, end: 8, text: 'b' }]); assert.equal(r.id, 'phone:content://cut');
+  await assert.rejects(D.phoneClip({ videoId: 'nope' }), /Download the video first/);
+});
+Object.assign(T, { vids: ['a', 'b'], jobsOut: [], fail: false });
+const F = await load('src/lib/followPhone.js', {
+  'native.js': `const t = globalThis.__t; export const native = { ${kvMock} canFetch: false };`, 'apiBase.js': 'export const BUNDLED = true;', 'engine.js': 'export const engineState = { online: false };',
+  'tgPhone.js': 'export {}', 'tgRunner.js': 'export {}',
+  'ingest.js': `export const isChannelUrl = (u) => /\\/@/.test(u); export const fetchFree = async () => { const t = globalThis.__t; if (t.fail) throw new Error('blocked'); return { ok: true, uploader: 'Ch', videos: t.vids.map(id => ({ id: id.repeat(11), title: id })) }; };`,
+  'phoneJobs.js': `const t = globalThis.__t; export const online = () => t.online; export const addLink = (u) => { t.jobsOut.push(u); return 'job'; }; export const subscribe = (f) => { queueMicrotask(() => f([{ id: 'job', status: t.end || 'done' }])); return () => {}; };`,
+});
+await test('following: the first look adds nothing, then only the new ones, oldest first; a bad video does not block', async () => {
+  await F.followPhone.add('https://www.youtube.com/@ch'); let [f] = (await F.followPhone.list()).items;
+  assert.equal(f.title, 'Ch'); assert.equal(f.known, 2); assert.equal(T.jobsOut.length, 0);
+  await assert.rejects(F.followPhone.add('https://www.youtube.com/@CH/'), /already/);
+  T.vids = ['d', 'c', 'a', 'b']; F.followPhone.check(f.id); await until(() => T.jobsOut.length === 2);
+  assert.match(T.jobsOut[0], /ccc/); await until(async () => !(await F.followPhone.list()).items[0].waiting);
+  T.vids = ['e', 'd']; T.end = 'error'; F.followPhone.check(f.id); await until(async () => /No notes for: e/.test((await F.followPhone.list()).items[0].error)); assert.equal(T.jobsOut.length, 4);
+  T.fail = true; await assert.rejects(F.followPhone.add('https://www.youtube.com/@other'), /blocked/); assert.equal((await F.followPhone.list()).items.length, 1);
+});
+T.done = []; globalThis.window.PSNative = (() => { const m = new Map(); return { notePut: (id, x) => { m.set(id, { ...JSON.parse(x), id }); return true; }, noteList: () => JSON.stringify([...m.values()]), noteDelete: (id) => m.delete(id) }; })();
+const O = await load('src/lib/ops.js', { 'engine.js': `const t = globalThis.__t; const go = async (...a) => { if (t.pc) throw Object.assign(new Error('x'), { status: t.pc }); t.done.push(a); };
+  export const eFetch = (u, o) => go('fix', u, o.body); export const studyApi = { control: (id, w) => go(w, id), remake: (id) => go('remake', id) }; export const packApi = { remove: (id) => go('unpack', id) };` });
+await test('changes made with the PC off reach it in order; a PC that is off keeps them; a lesson that is gone does not block', async () => {
+  O.addOp('fix', 'a', { pick: 'x' }); O.addOp('delete', 'b'); O.addOp('unpack', 'c');
+  T.pc = 503; await assert.rejects(O.runOps()); assert.equal(T.done.length, 0);
+  T.pc = 0; await O.runOps(); assert.deepEqual(T.done.map(x => x[0]), ['fix', 'delete', 'unpack']);
+  O.addOp('remake', 'z'); T.pc = 404; await O.runOps(); T.pc = 0; await O.runOps(); assert.equal(T.done.length, 3);
 });
 console.log(`${n} passed`);
 process.exit(0);

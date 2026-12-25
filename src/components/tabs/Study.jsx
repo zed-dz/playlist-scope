@@ -14,6 +14,9 @@ import More from '../More.jsx';
 import LessonPacks from '../LessonPacks.jsx';
 import Learn from '../Learn.jsx';
 import Following from '../Following.jsx';
+import TeachFinder from '../TeachFinder.jsx';
+import { lessonPdf } from '../../lib/keepNotes.js';
+import { native } from '../../lib/native.js';
 
 // Study: one place to learn from anything. Paste a link (YouTube, Telegram,
 // a web page, a PDF) or add files (book, pictures of pages, audio, video).
@@ -172,7 +175,8 @@ export default function StudyTab(props) {
     } catch (e) { setErr(friendly(e.message)); }
   };
   const sound = async (it) => { try { await storageApi.sound(it.video_id); refresh(); } catch (e) { setErr(friendly(e.message)); } };
-  const act = { onSound: sound, onRemake: remake, onControl: control, onPack: (it) => setPackReq({ video_id: it.video_id, title: it.title }), onOpen: (it, place) => openHere(lessonRow(it, { place })), show: openHere, toast };
+  const act = { onSound: sound, onRemake: remake, onControl: control, onPack: (it) => setPackReq({ video_id: it.video_id, title: it.title }), onOpen: (it, place) => openHere(lessonRow(it, { place })), show: openHere, toast,
+    onShare: native.canMakeFiles ? (it) => lessonPdf(it).catch(e => setErr(friendly(e.message))) : null };
 
   const all = useMemo(() => { const ids = new Set((items || []).map(i => i.video_id)); return [...(items || []), ...mine.filter(m => !ids.has(m.video_id))]; }, [items, mine]);
 
@@ -247,54 +251,6 @@ export default function StudyTab(props) {
 
 export const Empty = ({ onGoTab }) => (useEngine().looking ? <p className="stx-busy"><span className="stx-spin" /> Looking for your PC…</p> : <div className="empty-l"><b>No lessons yet</b><p>Add a link, a book, a recording or pictures. Fahm writes the notes.</p>
   <button className="btn-primary" type="button" onClick={() => onGoTab('add')}><Icon name="plus" size={14} /> Add your first lesson</button></div>);
-
-const KINDS = [
-  { id: '', label: 'Everything' }, { id: 'quran', label: 'Verses' }, { id: 'hadith', label: 'Hadith' },
-  { id: 'ruling', label: 'Rulings' }, { id: 'term', label: 'Terms' }, { id: 'benefit', label: 'Benefits' },
-  { id: 'question', label: 'Questions' }, { id: 'point', label: 'Key points' }, { id: 'line', label: 'Exact words' },
-];
-
-// Find & teach: every verse, hadith, ruling, term, benefit and question across all notes,
-// with search, so a student can find what to teach, share or revise.
-function TeachFinder({ toast, sig, show }) {
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState('');
-  const [res, setRes] = useState(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    let on = true;
-    const t = setTimeout(() => studyApi.find(q.trim(), kind).then(r => on && setRes(r)).catch(() => on && setRes({ hits: [], counts: {}, total: 0 })), 250);
-    return () => { on = false; clearTimeout(t); };
-  }, [q, kind, open, sig]);
-  const copy = async (h) => {
-    const txt = `${h.text}${h.ref ? `\n— ${h.ref}` : ''}${h.extra ? `\n${h.extra}` : ''}\n(${h.title})`;
-    try { if (navigator.share) await navigator.share({ text: txt }); else { await navigator.clipboard.writeText(txt); toast?.push('Copied.'); } } catch {}
-  };
-  return <details className="stx-find" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary><Icon name="search" size={15} /> <b>Find &amp; teach</b><small>Verses, hadith, rulings, terms and questions from all your notes</small></summary>
-    <label className="sx-search"><Icon name="search" size={16} /><span className="sr-only">Search your notes</span>
-      <input type="search" dir="auto" value={q} onChange={e => setQ(e.target.value)} placeholder="Search a word, a topic, a verse…" /></label>
-    <div className="stx-filter" role="tablist" aria-label="What to find">
-      {KINDS.filter(k => !k.id || k.id !== 'line' || q.trim()).map(k =>
-        <button key={k.id || 'all'} role="tab" aria-selected={kind === k.id} className={kind === k.id ? 'on' : ''} onClick={() => setKind(k.id)}>
-          {k.label}{k.id && res?.counts?.[k.id] ? <span className="num">{res.counts[k.id]}</span> : null}
-        </button>)}
-    </div>
-    {!res ? <p className="tgx-hint">Looking…</p> : !res.hits.length ? <p className="tgx-hint">Nothing found{q ? ` for “${q}”` : ''}.</p> :
-      <ul className="stx-hits">{res.hits.map((h, i) => <li key={i} className={`k-${h.kind}`}>
-        <span className="stx-kind">{KINDS.find(k => k.id === h.kind)?.label}</span>
-        <p dir="auto" className="stx-hit-t">{h.text}</p>
-        {h.ref && <small dir="auto" className="stx-ref">{h.ref}</small>}
-        {h.extra && <p dir="auto" className="stx-hit-x">{h.extra}</p>}
-        <span className="stx-hit-a">
-          <a {...linkTo({ id: h.video_id, title: h.title, src: studyApi.pageUrl(h.video_id) + (h.line ? `#l${h.line}` : '') }, show)} dir="auto">{h.title || 'Open'}</a>
-          <button type="button" className="stx-ic" onClick={() => copy(h)} aria-label="Share or copy" title="Share or copy"><Icon name="share" size={14} /></button>
-        </span>
-      </li>)}</ul>}
-    {res && res.total > res.hits.length && <p className="tgx-hint">Showing {res.hits.length} of {res.total}. Search to narrow it down.</p>}
-  </details>;
-}
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const KIND_LABEL = { models: 'Two speech models heard it differently', low: 'The speech model was unsure', mushaf: 'Recited Quran, checked against the mushaf' };

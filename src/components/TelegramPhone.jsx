@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Icon from './Icon.jsx';
 import * as tg from '../lib/tgPhone.js';
+import { runner, waitingLessons } from '../lib/tgRunner.js';
+import { FollowButton } from './Following.jsx';
 import { native } from '../lib/native.js';
 import { dateLang } from '../lib/lang.js';
 
@@ -9,84 +11,13 @@ import { dateLang } from '../lib/lang.js';
 // window.psStudyFromMedia (Study tab decides cloud or on-device). A whole
 // channel runs as a queue that survives closing the tab or the app.
 
-const LS_DONE = 'ps_tgp_done';   // { "chatId:msgId": jobId }
-const LS_QUEUE = 'ps_tgp_queue'; // { chatId, chatTitle, items: [post] }
 const n = (x) => Number(x || 0).toLocaleString('en-US');
-const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
-const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* full */ } };
 const mb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b ? `${Math.max(1, Math.round(b / 1e3))} KB` : '');
 const dur = (s) => { s = Math.round(s || 0); if (!s) return ''; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${m} min` : m ? `${m} min` : `${s} s`; };
 const day = (t) => new Date(t * 1000).toLocaleDateString(dateLang() || 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const goStudy = () => window.dispatchEvent(new CustomEvent('ps-go-tab', { detail: 'study' }));
 const KIND_LABEL = { audio: 'Audio', voice: 'Voice note', video: 'Video', pdf: 'PDF' };
 
-// ------------------------------------------------------------------ the job runner
-// Module-level so a running queue keeps going when the tab changes.
-const runner = (() => {
-  let jobs = {};          // key -> { state: 'wait'|'down'|'send'|'added'|'error', p, error }
-  let done = read(LS_DONE, {});
-  let busy = false;
-  let snap = { jobs, done, busy };
-  const subs = new Set();
-  const emit = () => { snap = { jobs, done, busy }; subs.forEach(f => f()); };
-  const set = (key, v) => { jobs = { ...jobs, [key]: v && { ...(jobs[key] || {}), ...v } }; if (!v) delete jobs[key]; emit(); };
-
-  async function one(post, lesson) {
-    if (typeof window.psStudyFromMedia !== 'function') throw new Error('Update the app: this version cannot make notes from Telegram yet.');
-    set(post.key, { state: 'down', p: 0, error: '' });
-    const file = await tg.download(post, (p) => set(post.key, { state: 'down', p }));
-    set(post.key, { state: 'send', p: 1 });
-    const r = await window.psStudyFromMedia({
-      ...(file.path ? { path: file.path } : { blob: file.blob }),
-      name: file.name, mime: file.mime || post.mime, title: post.title, series: post.chatTitle,
-      lesson, link: post.link || undefined, date: post.date ? new Date(post.date * 1000).toISOString() : undefined, source: 'telegram',
-    });
-    done = { ...done, [post.key]: r?.jobId || true };
-    write(LS_DONE, done);
-    set(post.key, { state: 'added', p: 1 });
-  }
-
-  async function drain() {
-    if (busy) return;
-    busy = true; emit();
-    try {
-      for (;;) {
-        const q = read(LS_QUEUE, null);
-        const next = q?.items?.find(it => !done[it.key] && jobs[it.key]?.state !== 'error');
-        if (!next) { if (q && q.items.every(it => done[it.key])) write(LS_QUEUE, null); break; }
-        try { await one(next, next.lesson); }
-        catch (e) {
-          set(next.key, { state: 'error', error: tg.friendlyTg(e) });
-          if (/Update the app|logged out|internet/i.test(String(e?.message || tg.friendlyTg(e)))) break;
-        }
-      }
-    } finally { busy = false; emit(); }
-  }
-
-  return {
-    subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
-    get: () => snap,
-    async single(post, lesson) {
-      try { await one(post, lesson); }
-      catch (e) { set(post.key, { state: 'error', error: tg.friendlyTg(e) }); }
-    },
-    queue(chat, posts) {
-      const q = read(LS_QUEUE, null);
-      const keep = q && String(q.chatId) === String(chat.id) ? q.items : [];
-      const have = new Set(keep.map(i => i.key));
-      const items = [...keep, ...posts.filter(p => !have.has(p.key) && !done[p.key])];
-      write(LS_QUEUE, { chatId: chat.id, chatTitle: chat.title, items });
-      items.forEach(it => { if (!done[it.key] && !jobs[it.key]) set(it.key, { state: 'wait', p: 0 }); else if (jobs[it.key]?.state === 'error') set(it.key, { state: 'wait', p: 0, error: '' }); });
-      drain();
-    },
-    resume() {
-      const q = read(LS_QUEUE, null);
-      q?.items?.forEach(it => { if (!done[it.key] && jobs[it.key]?.state !== 'down') set(it.key, { state: 'wait', p: 0, error: '' }); });
-      drain();
-    },
-    stop() { write(LS_QUEUE, null); Object.entries(jobs).forEach(([k, v]) => { if (v?.state === 'wait') set(k, null); }); },
-  };
-})();
 const useRunner = () => useSyncExternalStore(runner.subscribe, runner.get);
 
 // ------------------------------------------------------------------ main
@@ -228,7 +159,7 @@ function ChannelList({ user, onOpen, onLogout, setErr }) {
   const [list, setList] = useState(null);
   const [q, setQ] = useState('');
   const { busy, done } = useRunner();
-  const queue = read(LS_QUEUE, null);
+  const queue = waitingLessons();
   const left = queue?.items?.filter(i => !done[i.key]).length || 0;
   useEffect(() => {
     let alive = true;
@@ -291,7 +222,7 @@ function Posts({ chat, onBack, setErr }) {
     if (next) {
       setLoadingAll(true);
       let off = next;
-      while (off && all.length < 2000) {
+      while (off) {
         const r = await tg.listMedia(chat.id, { offset: off, chatTitle: chat.title, want: 100, scan: 600 }).catch(e => { setErr(tg.friendlyTg(e)); return null; });
         if (!r) break;
         const have = new Set(all.map(x => x.key));
@@ -323,6 +254,7 @@ function Posts({ chat, onBack, setErr }) {
     {total > 0 && <span className="tgp-meter" aria-hidden="true"><i style={{ width: `${pct}%` }} /></span>}
     {total > 0 && left > 0 && <button className="btn-primary tgp-btn" disabled={loadingAll || (busy && running > 0)} onClick={makeAll}>
       <Icon name="sparkles" size={14} /> {loadingAll ? `Finding all lessons… ${n(posts.length)}` : running ? `Working · ${n(running)} left` : `Make notes for all${next ? '' : ` · ${n(left)}`}`}</button>}
+    <FollowButton phone chat={chat} link={chat.username ? `https://t.me/${chat.username}` : `https://t.me/c/${String(chat.id).replace(/^-100/, '')}`} toast={{ push: (m, o) => setErr(o?.type === 'error' ? m : '') }} />
     {doneCount > 0 && <button className="btn-ghost tgp-btn" onClick={goStudy}><Icon name="book" size={14} /> Open Study</button>}
     {running > 0 && <button className="tgp-link" onClick={() => runner.stop()}>Stop after this lesson</button>}
 

@@ -3,7 +3,7 @@
 // answers from the lines that were found. Every sentence must name its line, or it is not shown.
 import { Storage } from './storage.js';
 import { jsonKey, work } from './phoneJobs.js';
-import { copyHtml } from './keepNotes.js';
+import { copyHtml, copyDoc } from './keepNotes.js';
 import { eFetch, engineState, studyApi } from './engine.js';
 import { callClaude } from './api.js';
 import { buildSearch, searchNotes, normWord } from './studyTools.js';
@@ -18,6 +18,7 @@ export async function linesOf(id) {
   const own = (await Storage.get(jsonKey(id)))?.lines;
   if (own?.length) return own.map((l, i) => ({ n: l.n ?? i + 1, text: l.text || '' }));
   if (engineState.online) { try { const d = await studyApi.doc(id); if (d?.lines?.length) return d.lines.map((l, i) => ({ n: l.n ?? i + 1, text: l.text || '' })); } catch { /* the kept copy */ } }
+  const kept = copyDoc(id)?.lines; if (kept?.length) return kept.map((l, i) => ({ n: l.n ?? i + 1, text: l.text || '' }));
   const html = copyHtml(id); if (!html) return [];
   return [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('span[id^="l"]')]
     .filter(e => /^l\d+$/.test(e.id)).map(e => ({ n: +e.id.slice(1), text: e.textContent.trim() }));

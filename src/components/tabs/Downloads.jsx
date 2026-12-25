@@ -3,6 +3,9 @@ import Icon from '../Icon.jsx';
 import AiRouter from '../AiRouter.jsx';
 import CloudPicker from '../CloudPicker.jsx';
 import { stopCloud } from '../../lib/cloudEngine.js';
+import { native } from '../../lib/native.js';
+import { phrase } from '../../lib/lang.js';
+import { addPhone, canPhoneFiles, onPhoneFiles, phoneAct } from '../../lib/phoneFiles.js';
 import { useEngine, downloadsApi, listTranscriptions, saveSettings, connectEngine, connectRemoteEngine, disconnectEngine, engineOpenUrl, ENGINE_BASE, isRemoteEngine, jobFileUrl } from '../../lib/engine.js';
 
 // Downloads — a download manager in the spirit of IDM / JDownloader:
@@ -11,6 +14,7 @@ import { useEngine, downloadsApi, listTranscriptions, saveSettings, connectEngin
 // pieces. Pause keeps the partial file; resume continues from there.
 
 const VIDEO_Q = [['best', 'Best (4K if any)'], ['2160', '2160p 4K'], ['1440', '1440p'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']];
+const PHONE_AUDIO = [['m4a', 'M4A']];
 const AUDIO_Q = [['mp3', 'MP3'], ['m4a', 'M4A (AAC)'], ['opus', 'Opus'], ['wav', 'WAV']];
 
 export const fmtBytes = (b) => {
@@ -35,11 +39,18 @@ const STATUS = {
 
 export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   const engine = useEngine();
+  // The phone downloads by itself. With the PC on as well, you choose where the file goes.
+  const [where, setWhere] = useState('pc');
+  const phone = canPhoneFiles() && (!engine.online || where === 'phone');
+  const [mine, setMine] = useState([]);
+  useEffect(() => onPhoneFiles(l => setMine(l.filter(j => !j.hidden).reverse())), []);
+  const [phoneWrite, setPhoneWrite] = useState(false);
   const [input, setInput] = useState(initialUrl);
   const [kind, setKind] = useState('video');
   const [quality, setQuality] = useState('1080');
   const [subs, setSubs] = useState(false);
-  const [jobs, setJobs] = useState([]);
+  const [pcJobs, setJobs] = useState([]);
+  const jobs = phone ? mine : pcJobs;
   const [settings, setSettings] = useState(null);
   const [whisper, setWhisper] = useState([]);
   const [showSettings, setShowSettings] = useState(false);
@@ -74,7 +85,8 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   const start = async () => {
     if (!urls.length) return;
     try {
-      await downloadsApi.add({ urls, kind, quality, subs, transcribe: !!settings?.auto_transcribe_downloads });
+      if (phone) await addPhone({ urls, kind, quality: kind === 'audio' ? 'm4a' : quality, subs, transcribe: phoneWrite });
+      else await downloadsApi.add({ urls, kind, quality, subs, transcribe: !!settings?.auto_transcribe_downloads });
       toast.push(`${urls.length} link${urls.length > 1 ? 's' : ''} added`, { type: 'success' });
       setInput(''); again.current();
     } catch (e) { toast.push('Could not add: ' + e.message, { type: 'error' }); }
@@ -88,6 +100,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
   };
 
   const act = async (id, action) => {
+    if (phone) { const no = phoneAct(id, action); if (no) toast.push(no, { type: 'error' }); return; }
     try { await downloadsApi.action(id, action); again.current(); } catch (e) { toast.push(e.message, { type: 'error' }); }
   };
 
@@ -96,7 +109,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
     catch (e) { toast.push('Save failed: ' + e.message, { type: 'error' }); }
   };
 
-  if (!engine.online) return <EngineOffline />;
+  if (!engine.online && !phone) return <EngineOffline />;
 
   const active = jobs.filter(j => ['downloading', 'processing'].includes(j.status));
   const totalSpeed = active.reduce((s, j) => s + (j.speed || 0), 0);
@@ -121,10 +134,17 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
             <div className="text-xs" style={{ color: 'var(--text-2)' }}>Videos, playlists, channels — YouTube, Vimeo, X, TikTok, Facebook and 1,000+ more sites.</div>
           </div>
           <div className="flex gap-2">
-            {!isRemoteEngine && <button className="btn-ghost text-xs" onClick={() => downloadsApi.open({})}><Icon name="folder" size={12} /> Open folder</button>}
-            <button className="btn-ghost text-xs" onClick={() => setShowSettings(s => !s)}><Icon name="settings" size={12} /> Settings</button>
+            {!phone && !isRemoteEngine && <button className="btn-ghost text-xs" onClick={() => downloadsApi.open({})}><Icon name="folder" size={12} /> Open folder</button>}
+            {!phone && <button className="btn-ghost text-xs" onClick={() => setShowSettings(s => !s)}><Icon name="settings" size={12} /> Settings</button>}
           </div>
         </div>
+        {canPhoneFiles() && engine.online && (
+          <div className="switch mb-3" role="group" aria-label="Save to">
+            <button type="button" className={phone ? '' : 'active'} aria-pressed={!phone} onClick={() => setWhere('pc')}>Save on the PC</button>
+            <button type="button" className={phone ? 'active' : ''} aria-pressed={phone} onClick={() => { setWhere('phone'); if (kind === 'audio') setQuality('m4a'); }}>Save on this phone</button>
+          </div>
+        )}
+        {phone && <p className="text-xs mb-2" style={{ color: 'var(--text-2)' }}>Files go to Downloads/Fahm on this phone.</p>}
         <textarea value={input} onChange={e => setInput(e.target.value)} rows={3}
                   onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) start(); }}
                   placeholder={'Paste one or more links (one per line)…\nhttps://www.youtube.com/watch?v=…\nhttps://www.youtube.com/playlist?list=…'}
@@ -132,25 +152,27 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
         <div className="flex items-center gap-2 mt-3 flex-wrap">
           <div className="switch">
             <button className={kind === 'video' ? 'active' : ''} onClick={() => { setKind('video'); setQuality('1080'); }}>Video</button>
-            <button className={kind === 'audio' ? 'active' : ''} onClick={() => { setKind('audio'); setQuality('mp3'); }}>Audio only</button>
+            <button className={kind === 'audio' ? 'active' : ''} onClick={() => { setKind('audio'); setQuality(phone ? 'm4a' : 'mp3'); }}>Audio only</button>
           </div>
           <select className="input-base text-xs" value={quality} onChange={e => setQuality(e.target.value)} style={{ width: 'auto', padding: '0.35rem 0.6rem' }}>
-            {(kind === 'video' ? VIDEO_Q : AUDIO_Q).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            {(kind === 'video' ? VIDEO_Q : phone ? PHONE_AUDIO : AUDIO_Q).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           <label className="text-xs flex items-center gap-1" title="Save Arabic/English/French subtitles with the video">
             <input type="checkbox" checked={subs} onChange={e => setSubs(e.target.checked)} /> Subtitles
           </label>
-          <label className="text-xs flex items-center gap-1 toggle-label" title="Every finished download is transcribed automatically. Saved as a setting.">
+          {phone ? <label className="text-xs flex items-center gap-1 toggle-label">
+            <input type="checkbox" role="switch" checked={phoneWrite} onChange={e => setPhoneWrite(e.target.checked)} /> Also make notes
+          </label> : <label className="text-xs flex items-center gap-1 toggle-label" title="Every finished download is transcribed automatically. Saved as a setting.">
             <input type="checkbox" role="switch" checked={!!settings?.auto_transcribe_downloads} disabled={!settings}
                    onChange={e => updateSetting({ auto_transcribe_downloads: e.target.checked })} /> Transcribe every download
-          </label>
+          </label>}
           <div className="flex-1" />
           <button className="btn-ghost text-xs" onClick={pasteClipboard}><Icon name="copy" size={12} /> Paste</button>
           <button className="btn-primary" onClick={start} disabled={!urls.length}>
             <Icon name="download" size={13} /> Download{urls.length > 1 ? ` ${urls.length}` : ''}
           </button>
         </div>
-        {showSettings && settings && (
+        {!phone && showSettings && settings && (
           <div className="grid md:grid-cols-3 gap-3 mt-4 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
             <label className="text-xs" style={{ color: 'var(--text-2)' }}>Save to
               <input className="input-base font-mono mt-1" defaultValue={settings.download_dir}
@@ -209,7 +231,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
         </div>
       )}
 
-      {whisper.length > 0 && (
+      {!phone && whisper.length > 0 && (
         <div className="card p-4">
           <div className="text-xs uppercase tracking-wider mb-2" style={{ color: 'var(--text-3)' }}>Whisper transcriptions</div>
           {whisper.map(w => (
@@ -226,7 +248,7 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
         <div key={g.key || '_'}>
           {g.key && <div className="text-xs uppercase tracking-wider mb-2 flex items-center gap-2" style={{ color: 'var(--text-3)' }}><Icon name="folder" size={12} /> {g.key} <span className="num">· {g.jobs.length}</span></div>}
           <div className="card divide-y" style={{ borderColor: 'var(--border)' }}>
-            {g.jobs.map(j => <JobRow key={j.id} j={j} act={act} onOpenUrl={onOpenUrl} />)}
+            {g.jobs.map(j => <JobRow key={j.id} j={j} act={act} onOpenUrl={onOpenUrl} phone={phone} />)}
           </div>
         </div>
       ))}
@@ -240,14 +262,17 @@ export default function DownloadsTab({ toast, initialUrl = '', onOpenUrl }) {
       {jobs.length === 0 && (
         <div className="empty-state">
           <div className="display text-2xl">No downloads yet</div>
-          <p>Tip: drag the <BookmarkletLink /> button to your bookmarks bar. Click it on any video page to send it here.</p>
+          {phone ? <p>Paste a link above. You can also press Share in YouTube or TikTok and choose Fahm.</p>
+            : <p>Tip: drag the <BookmarkletLink /> button to your bookmarks bar. Click it on any video page to send it here.</p>}
         </div>
       )}
     </div>
   );
 }
 
-function JobRow({ j, act, onOpenUrl }) {
+function JobRow({ j, act, onOpenUrl, phone }) {
+  const film = phone && j.files?.[0];
+  const there = film && native.fileThere(film.uri);
   const [label, tone] = STATUS[j.status] || [j.status, 'muted'];
   const pct = Math.round((j.progress || 0) * 100);
   const running = ['downloading', 'processing', 'queued', 'starting'].includes(j.status);
@@ -264,6 +289,7 @@ function JobRow({ j, act, onOpenUrl }) {
           {j.status === 'downloading' && <span className="num">{pct}% · {fmtBytes(j.downloaded)}{j.total ? ` / ${fmtBytes(j.total)}` : ''} · {fmtBytes(j.speed)}/s · {fmtEta(j.eta)} left</span>}
           {j.status === 'done' && j.total && <span className="num">{fmtBytes(j.total)}</span>}
           {j.transcribe && <span><Icon name="mic" size={10} className="inline" /> transcribe</span>}
+          {j.status === 'done' && phone && !there && <span>The file was deleted.</span>}
           {j.error && <span style={{ color: 'var(--danger)' }}>{j.error}</span>}
         </div>
         {(j.status === 'downloading' || j.status === 'processing' || (j.status === 'paused' && j.progress > 0)) && (
@@ -273,11 +299,14 @@ function JobRow({ j, act, onOpenUrl }) {
       <div className="flex items-center gap-1 flex-shrink-0">
         {running && <button className="btn-icon" title="Pause" onClick={() => act(j.id, 'pause')}><Icon name="pause" size={13} /></button>}
         {['paused', 'error', 'canceled'].includes(j.status) && <button className="btn-icon" title={j.status === 'paused' ? 'Resume' : 'Retry'} onClick={() => act(j.id, 'resume')}><Icon name={j.status === 'paused' ? 'play' : 'refresh'} size={13} /></button>}
-        {j.status === 'done' && <a className="btn-icon" title="Save to this device" href={jobFileUrl(j.id)} download><Icon name="download" size={13} /></a>}
-        {j.status === 'done' && !isRemoteEngine && <button className="btn-icon" title="Show in folder" onClick={() => downloadsApi.open({ job_id: j.id })}><Icon name="folder" size={13} /></button>}
+        {there && <button className="btn-icon" title="Open" aria-label="Open" onClick={() => native.showFile(film.uri, film.mime)}><Icon name="play" size={13} /></button>}
+        {there && <button className="btn-icon" title="Share" aria-label="Share" onClick={() => native.showFile(film.uri, film.mime, 'share')}><Icon name="share" size={13} /></button>}
+        {j.status === 'done' && !phone && <a className="btn-icon" title="Save to this device" href={jobFileUrl(j.id)} download><Icon name="download" size={13} /></a>}
+        {j.status === 'done' && !phone && !isRemoteEngine && <button className="btn-icon" title="Show in folder" onClick={() => downloadsApi.open({ job_id: j.id })}><Icon name="folder" size={13} /></button>}
         {j.status === 'done' && onOpenUrl && <button className="btn-icon" title="Open in Fahm (transcript, Ask, Studio)" onClick={() => onOpenUrl(j.url)}><Icon name="sparkles" size={13} /></button>}
         {running && <button className="btn-icon" title="Cancel" onClick={() => act(j.id, 'cancel')}><Icon name="x" size={13} /></button>}
-        {!running && <button className="btn-icon" title="Remove from list (file stays)" onClick={() => act(j.id, 'remove')}><Icon name="trash" size={13} /></button>}
+        {there && <button className="btn-icon" title="Delete the file" aria-label="Delete the file" onClick={() => { if (confirm(phrase('Delete this file from the phone?'))) act(j.id, 'erase'); }}><Icon name="trash" size={13} /></button>}
+        {!running && !there && <button className="btn-icon" title="Remove from list (file stays)" onClick={() => act(j.id, 'remove')}><Icon name="trash" size={13} /></button>}
       </div>
     </div>
   );
@@ -300,7 +329,8 @@ export function EngineOffline() {
     <div className="card p-6 max-w-2xl space-y-4">
       <div>
         <div className="display text-2xl mb-2">The engine is not connected</div>
-        <p className="text-sm" style={{ color: 'var(--text-1)' }}>Downloads, transcription and Studio need the engine. It can run on your PC or on a server.</p>
+        <p className="text-sm" style={{ color: 'var(--text-1)' }}>In a browser, downloads and Studio need the engine on your PC or on a server. The Fahm app on the phone does them by itself.</p>
+        {native.ok && !canPhoneFiles() && <p className="text-sm mt-2">Update the Fahm app on this phone: this version cannot download yet.</p>}
         {engine.authFailed && <p className="text-sm mt-2" style={{ color: 'var(--danger)' }}>The server refused the access token. Check it and connect again.</p>}
       </div>
       {onPhone && <CloudPicker />}

@@ -367,8 +367,8 @@ if(b.tagName==='SPAN'&&String(getSelection()).length)return;au.currentTime=+b.da
 <p id="fx-m" class="fx-m" aria-live="polite"></p>
 <button type="button" class="fx-x" id="fx-x">{"Close" if en else "إغلاق"}</button></div></div>
 <script>
-(function(){{var p=location.pathname,k='/api/study/';if(p.indexOf(k)!==0||p.slice(-5)!=='.html'||location.protocol==='file:')return;
-var vid=p.slice(k.length,-5),tok=new URLSearchParams(location.search).get('token')||'',fx=document.getElementById('fx'),o=document.getElementById('fx-o'),
+(function(){{var p=location.pathname,k='/api/study/',live=p.indexOf(k)===0&&p.slice(-5)==='.html'&&location.protocol!=='file:';if(!live&&window.parent===window)return;
+var vid=live?p.slice(k.length,-5):'',tok=new URLSearchParams(location.search).get('token')||'',fx=document.getElementById('fx'),o=document.getElementById('fx-o'),
 msg=document.getElementById('fx-m'),cur=null,KEEP={fx_keep},NONE={fx_none},FAIL={fx_fail},BEFORE={fx_before};
 function close(){{fx.hidden=true;if(cur)cur.focus();cur=null;}}
 function btn(label,pick,cls){{var b=document.createElement('button');b.type='button';b.className=cls||'';b.textContent=label;
@@ -376,10 +376,12 @@ b.onclick=function(){{save(pick);}};o.appendChild(b);}}
 function open(el){{cur=el;o.textContent='';msg.textContent='';var w=el.textContent;
 (el.dataset.a||'').split('|').filter(Boolean).forEach(function(a){{a==='(—)'?btn(NONE,a,'fx-n'):btn(a===el.dataset.y?a+' · '+BEFORE:a,a,'fx-a');}});
 btn(KEEP.replace('%s',w),w,'fx-k');fx.hidden=false;var f=o.querySelector('button');if(f)f.focus();}}
-function save(pick){{var el=cur;if(!el)return;msg.textContent='…';
-fetch('/api/transcript/'+vid+'/fix'+(tok?'?token='+encodeURIComponent(tok):''),{{method:'POST',
-headers:{{'Content-Type':'application/json','x-ps-client':'1'}},body:JSON.stringify({{line:+el.dataset.l,i:+el.dataset.i,heard:el.textContent,pick:pick}})}})
-.then(function(r){{if(!r.ok)return r.json().then(function(j){{throw new Error((j&&j.detail)||FAIL);}});return r.json();}})
+function here(b){{return new Promise(function(ok,no){{function f(e){{if(e.source!==parent||!e.data||!('fahmFixed' in e.data))return;window.removeEventListener('message',f);e.data.fahmFixed?ok():no(new Error(FAIL));}}
+window.addEventListener('message',f);parent.postMessage({{fahmFix:b}},'*');}});}}
+function save(pick){{var el=cur;if(!el)return;msg.textContent='…';var b={{line:+el.dataset.l,i:+el.dataset.i,heard:el.textContent,pick:pick}};
+(!vid?here(b):fetch('/api/transcript/'+vid+'/fix'+(tok?'?token='+encodeURIComponent(tok):''),{{method:'POST',
+headers:{{'Content-Type':'application/json','x-ps-client':'1'}},body:JSON.stringify(b)}})
+.then(function(r){{if(!r.ok)return r.json().then(function(j){{throw new Error((j&&j.detail)||FAIL);}});return r.json();}}))
 .then(function(){{var a=el.nextElementSibling;if(a&&a.classList.contains('alts'))a.remove();
 if(pick==='(—)'){{el.remove();}}else{{el.replaceWith(document.createTextNode(pick));}}cur=null;fx.hidden=true;}})
 .catch(function(e){{msg.textContent=e.message||FAIL;}});}}

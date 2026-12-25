@@ -184,6 +184,7 @@ function toGemini(req) {
       maxOutputTokens: req.max_tokens || 2000,
       temperature: req.temperature ?? 0.7,
       thinkingConfig: { thinkingBudget: 0 },
+      ...(req.json ? { responseMimeType: 'application/json' } : {}),   // a long answer that must be read by code
     },
   };
   if (req.tools && req.tools.some(t => t?.type?.startsWith('web_search') || t?.name === 'web_search')) {
@@ -397,7 +398,7 @@ export default async function handle(req) {
     let result;
     try {
       result = typeof link.caller === 'string'
-        ? await callAnthropic(rawBody, link.caller.slice('anthropic:'.length))
+        ? await callAnthropic(parsed.json ? JSON.stringify({ ...parsed, json: undefined }) : rawBody, link.caller.slice('anthropic:'.length))
         : await link.caller(parsed);
     } catch (e) {
       result = { ok: false, err: { kind: 'server_error', message: `${link.provider}: ${String(e?.message || e).slice(0, 200)}`, status: 502 } };

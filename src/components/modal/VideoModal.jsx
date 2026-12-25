@@ -9,7 +9,7 @@ import { LANG_LABELS, langKey, isArabic } from '../../lib/i18n.js';
 import { fileName } from '../../lib/names.js';
 import { formatNum, formatChars } from '../../lib/format.js';
 import { handleTimestampClick } from '../../lib/markdown.jsx';
-import { useEngine, eFetch, downloadsApi } from '../../lib/engine.js';
+import { useEngine, eFetch, addDownload, canDownload } from '../../lib/engine.js';
 import { fmtTime, parseTime, timestampedText, transcriptText } from '../../lib/transcript.js';
 
 import OverviewTab from './tabs/Overview.jsx';
@@ -209,9 +209,10 @@ ${aiSource}`,
     setTimeout(() => setNotesSaved(false), 1500);
   };
 
+  const canSave = canDownload(engine.online) && !!video.url;
   const queueDownload = async (kind, quality) => {
     try {
-      await downloadsApi.add({ urls: [video.url], kind, quality });
+      await addDownload({ urls: [video.url], kind, quality });
       toast.push(kind === 'audio' ? 'Audio added to Downloads' : `Video (${quality}p) added to Downloads`, { type: 'success' });
     } catch (e) { toast.push('Download failed to start: ' + e.message.slice(0, 100), { type: 'error' }); }
   };
@@ -282,19 +283,19 @@ ${ts}
                   title={isBookmarked ? 'Remove bookmark' : 'Bookmark this video'}>
             <Icon name="bookmark" size={16} className={isBookmarked ? 'bookmark-active' : ''} />
           </button>
-          {engine.online && (
+          {canSave && (
             <div className="dl-menu">
               <button className="btn-icon" title="Download"><Icon name="download" size={14} /></button>
               <div className="dl-menu-list">
                 <button onClick={() => queueDownload('video', '1080')}>Video · 1080p</button>
                 <button onClick={() => queueDownload('video', 'best')}>Video · best (4K if any)</button>
                 <button onClick={() => queueDownload('video', '720')}>Video · 720p</button>
-                <button onClick={() => queueDownload('audio', 'mp3')}>Audio · MP3</button>
+                <button onClick={() => queueDownload('audio', engine.online ? 'mp3' : 'm4a')}>{engine.online ? 'Audio · MP3' : 'Audio · M4A'}</button>
                 <button onClick={exportAsMarkdown}>Notes + transcript · .md</button>
               </div>
             </div>
           )}
-          {!engine.online && <button onClick={exportAsMarkdown} className="btn-icon" title="Export as Markdown"><Icon name="download" size={14} /></button>}
+          {!canSave && <button onClick={exportAsMarkdown} className="btn-icon" title="Export as Markdown"><Icon name="download" size={14} /></button>}
           <a href={video.url} target="_blank" rel="noopener noreferrer" className="btn-icon" title="Open on the original site"><Icon name="link" size={14} /></a>
           <button onClick={onClose} className="btn-icon" title="Close (Esc)"><Icon name="x" size={16} /></button>
         </div>

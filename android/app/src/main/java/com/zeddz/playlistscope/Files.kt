@@ -23,7 +23,8 @@ object Files {
     fun safeName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().ifBlank { "file" }.take(120)
 
     // Only these two: the page must not be able to fill the phone with other things.
-    private val KV = mapOf("ps:learn:pc" to "learn-pc.json", "ps:learn:progress" to "learn-progress.json")
+    private val KV = mapOf("ps:learn:pc" to "learn-pc.json", "ps:learn:progress" to "learn-progress.json",
+        "ps:downloads" to "downloads.json", "ps:follow" to "follow.json")
     @Synchronized fun kvGet(key: String): String = KV[key]?.let { File(Hub.app.filesDir, it) }?.takeIf { it.exists() }?.readText() ?: ""
     @Synchronized fun kvSet(key: String, value: String): Boolean {
         val f = File(Hub.app.filesDir, KV[key] ?: return false)
@@ -57,8 +58,8 @@ object Files {
      *  only when it sees the mark, never because a file is missing. */
     @Synchronized fun noteDelete(id: String): Boolean = try {
         val g = noteFile(id, ".meta")
-        val pc = g != null && g.exists() && try { org.json.JSONObject(g.readText()).optString("kind") == "pc" } catch (_: Exception) { false }
-        if (pc) g!!.delete() else if (g != null) put(g, org.json.JSONObject().put("id", id).put("kind", "gone").put("made", System.currentTimeMillis()).toString())
+        val mark = g != null && !g.exists() || g != null && try { org.json.JSONObject(g.readText()).optString("kind") in listOf("mine", "gone") } catch (_: Exception) { true }
+        if (!mark) g?.delete() else if (g != null) put(g, org.json.JSONObject().put("id", id).put("kind", "gone").put("made", System.currentTimeMillis()).toString())
         noteFile(id, ".json")?.delete() ?: false
     } catch (_: Exception) { false }
 

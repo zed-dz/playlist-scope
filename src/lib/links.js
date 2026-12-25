@@ -38,3 +38,13 @@ export function siteName(url) {
   const h = hostOf(url).replace(/^(www|m|vm|vt|web|mobile)\./i, '');
   return NAMES[h] || NAMES[h.split('.').at(-2)] || h || 'this site';
 }
+
+// Why a video did not come, in plain words.
+const LOGIN = /log.?in|logged.?in|empty media|sign.?in|cookies|authentication|private|not available|unsupported url|\b403\b|blocked/i;
+export function grabError(url, msg) {
+  const site = siteName(url);
+  if (/age|confirm your age/i.test(msg) && !/page/i.test(msg)) return new Error('This video is for adults only. Fahm does not open it.');
+  if (/no sound/i.test(msg)) return new Error(`This ${site} video has no sound, so there are no words to write.`);
+  if (LOGIN.test(msg)) return new Error(`${site} did not give this video (private, or it wants a login). Save the video on the phone, then share the file to Fahm.`);
+  return new Error(`This ${site} link did not give a video. ${String(msg).replace(/^ERROR:\s*/, '').slice(0, 140)}`);
+}

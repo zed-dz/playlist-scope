@@ -8,6 +8,8 @@ import unicodedata
 def parse_json_obj(text: str) -> dict:
     """The biggest whole JSON object in an AI reply. Text before or after it (a note,
     code fences) is ignored, and a small object nested inside a broken one never wins."""
+    # a slip the AI makes in long answers: {"word": "x", its meaning} with the name "meaning" left out
+    text = re.sub(r'("word"\s*:\s*"[^"]*"\s*,\s*)([^"{}\[\]\s][^"{}\[\]]*?)"?\s*\}', r'\1"meaning": "\2"}', text)
     dec = json.JSONDecoder()
     best, best_len = None, 0
     start = text.find("{")

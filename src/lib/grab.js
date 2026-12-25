@@ -4,17 +4,9 @@
 //   2. Browser, or an older app: the cloud gets the sound and listens (short videos only).
 import { native } from './native.js';
 import { cloudToken } from './cloudEngine.js';
-import { siteName, isYouTubeLink, parseYouTubeUrl } from './links.js';
+import { siteName, isYouTubeLink, parseYouTubeUrl, grabError } from './links.js';
 
-const LOGIN = /log.?in|logged.?in|empty media|sign.?in|cookies|authentication|private|not available|unsupported url|\b403\b|blocked/i;
-export function grabError(url, msg) {
-  const site = siteName(url);
-  if (/age|confirm your age/i.test(msg) && !/page/i.test(msg)) return new Error('This video is for adults only. Fahm does not open it.');
-  if (/no sound/i.test(msg)) return new Error(`This ${site} video has no sound, so there are no words to write.`);
-  if (LOGIN.test(msg)) return new Error(`${site} did not give this video (private, or it wants a login). Save the video on the phone, then share the file to Fahm.`);
-  return new Error(`This ${site} link did not give a video. ${String(msg).replace(/^ERROR:\s*/, '').slice(0, 140)}`);
-}
-
+export { grabError };
 export const canGrab = () => native.canGrab;
 
 // -> {path, name, mime, title, uploader, duration, description, link, id}

@@ -88,7 +88,22 @@ def inline(text: str, sec: dict, deck: bool = False) -> str:
     t = re.sub(r"\[\[w:(.+?)\]\]", lambda m: f'<b class="w">({m.group(1)})</b>' if not deck else f'<span class="w">({m.group(1)})</span>', t)
     t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
     t = re.sub(r"\[\[[^\]]*\]\]", "", t)  # any mark we do not know
+    t = re.sub(r"([\u0621-\u0652])((?:<[^>]+>)*[«﴿])", r"\1 \2", t)  # a quote never sticks to the word before it
     return _saw(t)
+
+
+def no_poem(p: dict) -> dict:
+    """A lesson with no poem has no "verse words": those marks become plain words (bold before a colon)."""
+    if p.get("matn"):
+        return p
+
+    def walk(x):
+        if isinstance(x, str):
+            return re.sub(r"\[\[w:(.+?)\]\]", r"\1", re.sub(r"\[\[w:([^\]]+)\]\](?=\s*:)", r"**\1**", x))
+        if isinstance(x, list):
+            return [walk(i) for i in x]
+        return {k: walk(v) for k, v in x.items()} if isinstance(x, dict) else x
+    return walk(p)
 
 
 def strip_marks(text: str) -> str:
@@ -223,6 +238,7 @@ def _next_box(rc: dict) -> str:
 
 
 def guidebook(p: dict) -> str:
+    p = no_poem(p)
     title, n = p.get("title") or "", p.get("lesson") or 1
     word = lesson_word(n)
     verses = {int(v["n"]): v for v in p.get("matn") or [] if str(v.get("n", "")).isdigit()}
@@ -231,19 +247,20 @@ def guidebook(p: dict) -> str:
 <h1>{esc(title)}</h1><p class="csub">{esc(p.get("subtitle"))}</p>
 <p class="cpill">دليل الطالب والمعلم · الدرس {esc(word)}</p>
 <p class="cfoot">{MOSQUE}</p></div></section>''')
-    # how to use + about the author
+    # how to use + about the author. quick: made from the notes by code, with no teacher boxes and no poem
+    quick = bool(p.get("quick"))
     intro = p.get("nazim_intro") or {}
     about = "".join(f"<p>{inline(x, {})}</p>" for x in intro.get("author") or [])
     text_about = "".join(f"<p>{inline(x, {})}</p>" for x in intro.get("text") or [])
     extra = "".join(block(b, intro, verses) for b in intro.get("blocks") or [])
     B.append(f'''<section class="pg">{SEC('مقدمة', 'كيف تستعمل هذا الدليل')}
 <p>هذا الدليل هو الشرح الكامل للدرس {esc(word)} من «{esc(title)}»، ويرافق عرض الشرائح خطوة خطوة: كل شريحة في العرض لها هنا شرح مفصل.</p>
-<ul><li><b>للطالب:</b> اقرأ الشرح بعد الحصة، ثم راجع الشرائح، ثم أجب عن أسئلة المراجعة في آخر الدليل، واحفظ الأبيات.</li>
-<li><b>للمعلم:</b> في كل قسم صندوق «للمعلم» فيه طريقة الشرح، والأسئلة التي تطرحها على الطلبة، وما يحفظونه.</li>
+<ul><li><b>للطالب:</b> اقرأ الشرح بعد الحصة، ثم راجع الشرائح، ثم أجب عن أسئلة المراجعة في آخر الدليل{'، واحفظ الأبيات' if verses else ''}.</li>
+{'' if quick else '''<li><b>للمعلم:</b> في كل قسم صندوق «للمعلم» فيه طريقة الشرح، والأسئلة التي تطرحها على الطلبة، وما يحفظونه.</li>'''}
 <li><b>{'المتن' if verses else 'المصادر'}:</b> {(esc(p.get("matn_note") or "الأبيات مقابلة على المتن المطبوع") + '، ') if verses else ''}والآيات من المصحف، ورقم الآية بعدها بين معقوفين [السورة: الرقم]، وكل حديث معه مصدره.</li></ul>
-<div class="key"><p><b class="w">(كلمات البيت)</b> بلون أخضر غامق بين قوسين</p><p><span class="q">﴿الآيات﴾</span> بخط المصحف</p><p><span class="h">«الأحاديث»</span> مع مصادرها</p></div>
-{T(p.get("teacher_timing") or "")}
-{SEC('التعريف', intro.get("heading") or 'الناظم والمنظومة')}
+<div class="key">{'' if not verses else '<p><b class="w">(كلمات البيت)</b> بلون أخضر غامق بين قوسين</p>'}<p><span class="q">﴿الآيات﴾</span> بخط المصحف</p><p><span class="h">«الأحاديث»</span> مع مصادرها</p></div>
+{'' if quick else T(p.get("teacher_timing") or "")}
+{SEC('التعريف', intro.get("heading") or 'الناظم والمنظومة') if about or text_about or extra or not quick else ''}
 {about}{('<h3>' + esc(intro.get("text_heading") or "المنظومة") + '</h3>') if text_about else ''}{text_about}{extra}
 {T(intro["teacher_note"]) if intro.get("teacher_note") else ''}
 </section>''')
@@ -282,32 +299,39 @@ def guidebook(p: dict) -> str:
     # glossary + fawaid
     gl = "".join(f"<tr><td>{esc(g.get('word'))}</td><td>{_saw(esc(g.get('meaning')))}</td></tr>" for g in p.get("glossary") or [])
     fw = "".join(f"<li>{_saw(esc(strip_marks(x)))}</li>" for x in p.get("fawaid") or [])
-    B.append(f'''<section class="flow">{SEC('المراجعة', 'معاني الكلمات')}
+    full = not quick
+    words_part = f'''{SEC('المراجعة', 'معاني الكلمات')}
 <table class="tb gl"><tr><th>الكلمة</th><th>معناها</th></tr>{gl}</table>
-<div class="brk"></div>{SEC('الخلاصة', 'فوائد الدرس')}
-<ol class="fw">{fw}</ol>
-</section>''')
+<div class="brk"></div>''' if gl or full else ""
+    fw_part = f'''{SEC('الخلاصة', 'فوائد الدرس')}
+<ol class="fw">{fw}</ol>''' if fw or full else ""
+    if words_part or fw_part:
+        B.append(f'<section class="flow">{words_part}{fw_part}</section>')
     qa = p.get("questions") or []
-    B.append(f'''<section class="flow">{SEC('المراجعة', 'أسئلة المراجعة')}
-<ol class="qs">{''.join(f'<li>{_saw(esc(x.get("q")))}<span class="ln"></span></li>' for x in qa)}</ol>
+    ask = f'''{SEC('المراجعة', 'أسئلة المراجعة')}
+<ol class="qs">{''.join(f'<li>{_saw(esc(x.get("q")))}<span class="ln"></span></li>' for x in qa)}</ol>''' if qa or full else ""
+    told = f'''
 <div class="brk"></div>{SEC('للمعلم', 'أجوبة مختصرة')}
-<ol class="ans">{''.join(f'<li><b>{_saw(esc(x.get("q")))}</b> {_saw(esc(x.get("a")))}</li>' for x in qa)}</ol>
+<ol class="ans">{''.join(f'<li><b>{_saw(esc(x.get("q")))}</b> {_saw(esc(x.get("a")))}</li>' for x in qa)}</ol>''' if full or any(x.get("a") for x in qa) else ""
+    B.append(f'''<section class="flow">{ask}{told}
 {_next_box(rc) if rc else ''}
 <div class="end">{ORN}<p>{CLOSING}</p></div>
 </section>''')
     title_line = f"{title} · الدرس {word}"
     doc = f'''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>{esc(title_line)}</title>
 {pack_fonts.head()}<style>{css_for(title_line)}</style></head><body>{''.join(B)}</body></html>'''
-    # keep a verse box with the paragraph after it, and a heading with what follows (as the reference does)
-    doc = re.sub(r'(<div class="vb">.*?</div>)\s*(<p>.*?</p>)', r'<div class="keep">\1\2</div>', doc, flags=re.S)
-    # a heading is glued to what follows it. The pair moves to the next page as one block
-    # only when it is short; a long block is not moved (that left pages nearly empty) and
-    # the heading then holds on by break-after:avoid
+    # a verse box stays with the paragraph after it, and a heading with what follows (as the reference does).
+    # The heading is matched whole, so a match never runs from one part of the page into the next.
+    doc = re.sub(r'(<div class="vb">(?:(?!</div>).)*</div>)\s*(<p>.*?</p>)', r'<div class="keep">\1\2</div>', doc, flags=re.S)
+
+    # The pair moves to the next page as one block only when it is short; a long block is not moved
+    # (that left pages nearly empty) and the heading then holds on by break-after:avoid
     def glue(m):
-        # a list or a table is never moved whole (its height is not known from its text)
+        # a numbered list or a table is never moved whole (its height is not known from its text)
         short = not m.group(2).startswith(("<ol", "<table")) and len(re.sub(r"<[^>]+>", "", m.group(2))) <= 450
         return f'<div class="keep{" hk" if short else ""}">{m.group(1)}{m.group(2)}</div>'
-    doc = re.sub(r'(<div class="sec">.*?<div class="orn">.*?</div></div>)\s*(<p>.*?</p>|<div class="keep">.*?</div></div>|<table.*?</table>|<ol.*?</ol>)',
+    head = r'(<div class="sec"><p class="kick">[^<]*</p><h2>(?:(?!</h2>).)*</h2>' + re.escape(ORN) + r'</div>)'
+    doc = re.sub(head + r'\s*(<p>.*?</p>|<ul>.*?</ul>|<div class="keep">(?:(?!</div>).)*</div>.*?</div>|<table.*?</table>|<ol.*?</ol>)',
                  glue, doc, flags=re.S)
     return _with_tashkil(doc, p)
 

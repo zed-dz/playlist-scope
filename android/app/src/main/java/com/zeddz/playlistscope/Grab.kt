@@ -16,11 +16,11 @@ object Grab {
     private val lock = Any()
     private var ready = false
     private const val READER = "fahm/yt_dlp_plugins/extractor/fahm_open.py"
-    private val readers get() = File(Hub.app.filesDir, "ytdlp")
+    internal val readers get() = File(Hub.app.filesDir, "ytdlp")
 
     private fun prefs() = Hub.app.getSharedPreferences("grab", 0)
 
-    private fun start() = synchronized(lock) {
+    internal fun start() = synchronized(lock) {
         if (!ready) {
             YoutubeDL.getInstance().init(Hub.app)
             // our own readers for Vimeo, Reddit, Threads and Snapchat (the same file as the PC: engine/ytdlp)
@@ -30,7 +30,7 @@ object Grab {
     }
 
     /** Sites change often: a new yt-dlp every 3 days, or at once after a failure (at most once an hour). */
-    private fun update(maxAge: Long): Boolean = synchronized(lock) {
+    internal fun update(maxAge: Long): Boolean = synchronized(lock) {
         if (System.currentTimeMillis() - prefs().getLong("updated", 0) < maxAge) return false
         try {
             // the updater looks its helpers up through the thread; a pool thread has no loader of its own
@@ -51,9 +51,9 @@ object Grab {
                 Hub.update(job, "Reading the link…")
                 start()
                 update(3 * DAY)
-                val out = try { withPage(job, url, dir) } catch (e: Throwable) {
+                val out = try { withPage(url) { fetch(job, url, dir) } } catch (e: Throwable) {
                     if (task.cancelled || !update(DAY / 24)) throw e
-                    withPage(job, url, dir)
+                    withPage(url) { fetch(job, url, dir) }
                 }
                 if (task.cancelled) return@execute
                 val info = JSONObject(out.lineSequence().map { it.trim() }.lastOrNull { it.startsWith("{") } ?: error("age limit"))
@@ -72,10 +72,7 @@ object Grab {
                     "link" to s("webpage_url").ifBlank { url }))
             } catch (e: Throwable) {
                 Log.e(TAG, "grab failed", e)
-                if (!task.cancelled) {
-                    val m = (e.message ?: "").lines().lastOrNull { it.contains("ERROR") } ?: e.message ?: e.javaClass.simpleName
-                    Hub.emit(job, "error", mapOf("message" to m.take(400)))
-                }
+                if (!task.cancelled) Hub.emit(job, "error", mapOf("message" to why(e)))
             } finally {
                 dir.deleteRecursively()
                 Hub.end(job)
@@ -83,8 +80,10 @@ object Grab {
         }
     }
 
+    internal fun why(e: Throwable) = ((e.message ?: "").lines().lastOrNull { it.contains("ERROR") } ?: e.message ?: e.javaClass.simpleName).take(400)
+
     /** Same rules as nice_title in engine/media.py: skip "Video by…", "12 reactions | …" and hashtags only. */
-    private fun niceTitle(title: String, desc: String, site: String, who: String): String {
+    internal fun niceTitle(title: String, desc: String, site: String, who: String): String {
         fun words(x: String): String {
             val t = x.trim().replace(Regex("^[\\d.,]+[KMkm]?\\s+(reactions|views|likes|comments)\\b.{0,40}?\\|\\s*"), "")
             return if (Regex("[\\p{L}\\p{N}]{2}").containsMatchIn(t.replace(Regex("#\\S+"), ""))) t else ""
@@ -99,9 +98,11 @@ object Grab {
     private val WANT = Regex("FAHM_PAGE (https://(?:player\\.vimeo|embed\\.reddit|www\\.snapchat|www\\.threads)\\.(?:com|net)/\\S*)")
 
     /** Some sites refuse the Python inside the app: then Android's own web client reads the public page for it. */
-    private fun withPage(job: String, url: String, dir: File): String {
-        pages.deleteRecursively(); pages.mkdirs()
-        return try { fetch(job, url, dir) } catch (e: Throwable) {
+    internal fun withPage(url: String, read: () -> String): String {
+        // two downloads can run side by side: each one takes away only the page it wrote (and what a crash left)
+        pages.mkdirs(); pages.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > DAY / 24) it.delete() }
+        var mine: File? = null
+        return try { read() } catch (e: Throwable) {
             val want = WANT.find(e.message ?: "")?.groupValues?.get(1) ?: throw e
             val c = java.net.URL(want).openConnection() as java.net.HttpURLConnection
             c.connectTimeout = 20_000; c.readTimeout = 30_000
@@ -110,9 +111,10 @@ object Grab {
             c.setRequestProperty("Sec-Fetch-Mode", "navigate")
             if (c.responseCode != 200) error("The site did not give the page (${c.responseCode}); it wants a login")
             val name = java.security.MessageDigest.getInstance("SHA-1").digest(want.toByteArray()).joinToString("") { "%02x".format(it) }
-            c.inputStream.use { i -> File(pages, name).outputStream().use { i.copyTo(it) } }
-            fetch(job, url, dir)
-        } finally { pages.deleteRecursively() }
+            mine = File(pages, name)
+            c.inputStream.use { i -> mine!!.outputStream().use { i.copyTo(it) } }
+            read()
+        } finally { mine?.delete() }
     }
 
     private fun fetch(job: String, url: String, dir: File): String {

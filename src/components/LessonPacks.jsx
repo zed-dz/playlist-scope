@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { friendly } from './Toast.jsx';
 import { packApi } from '../lib/engine.js';
+import { listPacks, onPacks, makePack, makePackFromLink, removePack, pageOf, packFile } from '../lib/phonePacks.js';
+import { subscribe } from '../lib/phoneJobs.js';
 import { useViewer, linkTo } from './Viewer.jsx';
 
-// Lesson pack: paste a link (or pick a lesson already here) and the PC makes the
+// Lesson pack: paste a link (or pick a lesson already here) and the PC, or this phone alone, makes the
 // teaching pack: a slide deck, a guidebook as PDF and Word, and a proofreading report.
 // Quran comes from the mushaf file, the matn is checked against a printed copy,
 // and extra research from classical books is added with its sources.
@@ -20,7 +22,8 @@ function toB64(file) {
   });
 }
 
-export default function LessonPacks({ toast, request, onRequestDone }) {
+/** phone: no PC now. The phone makes the packs, and shows the copies of the PC's packs too. */
+export default function LessonPacks({ toast, request, onRequestDone, phone = false }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState(null);
   const [link, setLink] = useState('');
@@ -33,8 +36,13 @@ export default function LessonPacks({ toast, request, onRequestDone }) {
   const fileRef = useRef(null);
 
   const refresh = useCallback(async () => {
-    try { const r = await packApi.list(); setItems(r.items || []); } catch (e) { setErr(friendly(e.message)); }
-  }, []);
+    const mine = (await listPacks()).filter(p => phone || p.from !== 'pc').map(p => ({ id: p.id, status: 'done', own: p }));
+    if (phone) { setItems(mine); return; }
+    try { const r = await packApi.list(); setItems([...(r.items || []), ...mine]); } catch (e) { setItems(mine); setErr(friendly(e.message)); }
+  }, [phone]);
+  useEffect(() => (open ? onPacks(refresh) : undefined), [open, refresh]);
+  const [working, setWorking] = useState([]);         // the phone's own jobs
+  useEffect(() => (phone ? subscribe(js => setWorking(js.filter(j => j.source === 'pack' && ['waiting', 'running'].includes(j.status)))) : undefined), [phone]);
   useEffect(() => { if (open) refresh(); }, [open, refresh]);
   const live = (items || []).some(p => LIVE.includes(p.status));
   useEffect(() => {
@@ -44,7 +52,15 @@ export default function LessonPacks({ toast, request, onRequestDone }) {
   }, [open, live, refresh]);
 
   const make = useCallback(async (body) => {
-    setErr(''); setBusy(true);
+    setErr('');
+    if (phone) {
+      const opts = { lesson, matn };
+      if (body.url) makePackFromLink(body.url, opts); else makePack(body.it, opts);
+      setLink(''); setMatn(null); setLesson('');
+      toast?.push('Started. First a quick pack, then the full one when there is internet. Keep the app open.', { type: 'success' });
+      return;
+    }
+    setBusy(true);
     try {
       const extra = {};
       if (matn) extra.matn_file = { name: matn.name, data: await toB64(matn) };
@@ -55,18 +71,18 @@ export default function LessonPacks({ toast, request, onRequestDone }) {
       await refresh();
     } catch (e) { setErr(friendly(e.message)); }
     finally { setBusy(false); }
-  }, [matn, lesson, refresh, toast]);
+  }, [matn, lesson, refresh, toast, phone]);
 
   // a "Lesson pack" press on a lesson in the list
   useEffect(() => {
     if (!request) return;
     setOpen(true);
     if (ref.current) { ref.current.open = true; ref.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-    make({ video_id: request.video_id, title: request.title || '' }).finally(() => onRequestDone?.());
+    make({ video_id: request.video_id, title: request.title || '', it: request }).finally(() => onRequestDone?.());
   }, [request]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = async (p) => { try { await packApi.stop(p.id); refresh(); } catch (e) { setErr(friendly(e.message)); } };
-  const remove = async (p) => { try { await packApi.remove(p.id); toast?.push('Deleted.'); refresh(); } catch (e) { setErr(friendly(e.message)); } };
+  const remove = async (p) => { try { await (p.own ? removePack(p.id) : packApi.remove(p.id)); toast?.push('Deleted.'); refresh(); } catch (e) { setErr(friendly(e.message)); } };
 
   return <details className="stx-find lpk" ref={ref} onToggle={e => setOpen(e.currentTarget.open)}>
     <summary><Icon name="layers" size={15} /> <b>Lesson pack</b><small>Slides + guidebook (PDF and Word) for teaching one lesson</small></summary>
@@ -88,9 +104,43 @@ export default function LessonPacks({ toast, request, onRequestDone }) {
       </button>
       <p className="tgx-hint">Or press <span style={{ display: 'inline-flex', verticalAlign: '-2px' }}><Icon name="layers" size={13} /></span> on a lesson in your list. Without a printed matn, the verses are checked in the Shamela books.</p>
     </form>
-    {items && items.length > 0 && <ul className="lpk-list">{items.map(p => <Pack key={p.id} p={p} onStop={stop} onDelete={remove} show={show} />)}</ul>}
+    {working.map(j => <p key={j.id} className="stx-busy" aria-live="polite"><span className="stx-spin" /> <span><bdi>{j.title}</bdi> · <span dir="auto" data-ui>{j.stage}</span></span></p>)}
+    {items && items.length > 0 && <ul className="lpk-list">{items.map(p => (p.own ? <PhonePack key={p.id} p={p.own} onDelete={() => remove(p)} show={show} onError={setErr} />
+      : <Pack key={p.id} p={p} onStop={stop} onDelete={remove} show={show} />))}</ul>}
     {viewer}
   </details>;
+}
+
+// A pack that is on this phone. Its PDF and Word files are made when you press them, and stay in Downloads/Fahm.
+function PhonePack({ p, onDelete, show, onError }) {
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(null);           // {kind, at}
+  const title = `${p.name || p.title}${p.lesson ? ` · الدرس ${p.lesson}` : ''}`;
+  const run = async (kind, f) => { onError(''); setBusy({ kind, at: null }); try { await f(); } catch (e) { onError(friendly(e.message)); } finally { setBusy(null); } };
+  const open = (which) => run(which, async () => show({ id: `${p.id}:${which}`, title, noPdf: true, html: await pageOf(p, which) }));
+  const file = (kind) => run(kind, () => packFile(p, kind, 'open', at => setBusy({ kind, at })));
+  const B = ({ k, icon, main, onClick, children }) => <button type="button" className={main ? 'btn-primary' : 'btn-ghost'} disabled={!!busy} onClick={onClick}>
+    {busy?.kind === k ? <span className="stx-spin" /> : <Icon name={icon} size={14} />} {children}</button>;
+  return <li className="lpk-item">
+    <div className="lpk-top"><span className="lpk-t" dir="auto">{title}</span>
+      <span className="stx-ctl"><button type="button" className="stx-ic del" onClick={() => setAsk(a => !a)} aria-expanded={ask} aria-label="Delete" title="Delete"><Icon name="trash" size={14} /></button></span></div>
+    {p.title && p.title !== p.name && <p className="lpk-check" dir="auto">{p.title}</p>}
+    <div className="lpk-files">
+      {B({ k: 'deck', icon: 'play', main: true, onClick: () => open('deck'), children: 'Slides' })}
+      {B({ k: 'pdf', icon: 'book', onClick: () => file('pdf'), children: 'Guidebook PDF' })}
+      {B({ k: 'docx', icon: 'file', onClick: () => file('docx'), children: 'Word' })}
+      {B({ k: 'slides', icon: 'download', onClick: () => file('slides'), children: 'Slides PDF' })}
+      {B({ k: 'report', icon: 'check', onClick: () => open('report'), children: 'Report' })}
+    </div>
+    {busy && ['pdf', 'docx', 'slides'].includes(busy.kind) && <p className="stx-busy" aria-live="polite"><span>Making the file…{busy.at ? ` ${Math.round(busy.at * 100)}%` : ''}</span></p>}
+    <p className="lpk-check">{p.slides || 0} slides{p.pages ? ` · ${p.pages} pages` : ''}{p.verses ? ` · ${p.verses} verses from the mushaf` : ''}</p>
+    {p.quick && <p className="tgx-hint">Quick pack, made from the notes. The full pack replaces it when there is internet.</p>}
+    {ask && <div className="stx-ask" role="group" aria-label="Delete this pack">
+      <p>{p.from === 'pc' ? 'Delete this pack here and on the PC? This cannot be undone.' : 'Delete this pack? This cannot be undone. Files you saved in Downloads/Fahm stay.'}</p>
+      <div><button type="button" className="btn-ghost danger" onClick={() => { setAsk(false); onDelete(); }}>Delete</button>
+        <button type="button" className="btn-ghost" onClick={() => setAsk(false)}>Keep it</button></div>
+    </div>}
+  </li>;
 }
 
 function Pack({ p, onStop, onDelete, show }) {

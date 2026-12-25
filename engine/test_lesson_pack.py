@@ -96,6 +96,12 @@ def test_parse_json_obj_never_returns_a_piece_of_a_broken_object():
     assert lesson_pack.parse_json_obj("intro " + whole + ' then {"z": 1}')["title"] == "x"
 
 
+def test_parse_json_obj_mends_a_left_out_meaning():
+    import lesson_pack
+    t = '{"title": "t", "words_slide": [{"word": "الحدث",  وصف للأمر المعنوي}, {"word": "الخبث", "meaning": "النجاسة"}], "sections": []}'
+    assert lesson_pack.parse_json_obj(t) == {"title": "t", "sections": [], "words_slide": [{"word": "الحدث", "meaning": "وصف للأمر المعنوي"}, {"word": "الخبث", "meaning": "النجاسة"}]}
+
+
 def test_ask_retries_when_keys_are_missing(monkeypatch):
     import lesson_pack
     replies = iter(['{"verse": 7}', '{"title": "t", "sections": []}'])
@@ -153,3 +159,61 @@ def test_teacher_checked_hadith_is_not_flagged(tmp_path, monkeypatch):
     rep = {"rules": {"tashkeel_removed": 0, "digits_fixed": 0}, "hadith": [], "names": []}
     lesson_pack.code_rules(pack, rep)
     assert rep["hadith"] == [] and len(rep["hadith_checked"]) == 1
+
+
+# ------------------------------------------------------------ the pack made at once from the notes (phone, no internet)
+def _notes():
+    return {
+        "title": "باب المياه", "series": "الفقه الميسر", "lesson": 1, "video_id": "v1",
+        "lines": [{"n": 1, "text": "الحمد لله"}, {"n": 2, "text": "الماء [[الطهور]] باق على خلقته"}, {"n": 3, "text": "والله أعلم"}],
+        "sections": [{"title": "الماء الطهور", "from": 1, "to": 2, "summary": "تعريفه"}, {"title": "الخاتمة", "from": 3, "to": 3}],
+        "evidence": [
+            {"type": "quran", "verified": True, "exact": "وَأَنزَلْنَا مِنَ ٱلسَّمَآءِ مَآءًۭ طَهُورًۭا ﴿٤٨﴾", "surah": 25, "ayah_from": 48, "ayah_to": 48,
+             "said": "وأنزلنا من السماء ماء طهورا", "point": "الماء طهور", "line_from": 2},
+            {"type": "quran", "verified": False, "exact": "", "surah": 1, "ayah_from": 1, "said": "آية لم تطابق", "point": "نقطة", "line_from": 2}],
+        "rulings": [{"issue": "الوضوء به", "ruling": "يصح", "evidence": "الآية"}],
+        "terms": [{"term": "الطهور", "meaning": "المطهّر لغيره"}], "questions": ["ما الماء الطهور؟"], "benefits": ["فائدة"]}
+
+
+def test_quick_pack_uses_only_checked_verses_and_every_word():
+    pack, rep = L.pack_from_notes(_notes())
+    assert pack["quick"] and rep["quran_ok"] == 1
+    ayat = [a for s in pack["sections"] for a in s["ayat"]]
+    assert len(ayat) == 1 and ayat[0]["text"] == "وَأَنزَلْنَا مِنَ ٱلسَّمَآءِ مَآءًۭ طَهُورًۭا" and ayat[0]["surah"] == 25
+    said = " ".join(b.get("p", "") for s in pack["sections"] for b in s["blocks"])
+    for words in ("الحمد لله", "الماء الطهور باق على خلقته", "والله أعلم"):
+        assert words in said                       # nothing the teacher said is lost, and our own marks are gone
+    assert "آية لم تطابق" not in said              # a verse that did not match the mushaf is not shown as a verse
+
+
+def test_quick_pack_draws_slides_guidebook_and_report():
+    import pack_render
+    pack, rep = L.pack_from_notes(_notes())
+    deck, guide = pack_render.deck(pack), pack_render.guidebook(pack)
+    assert "<section" in deck and "الماء الطهور" in deck and "الفرقان" in guide and "المطهر لغيره" in guide
+
+
+def test_quick_pack_of_almost_empty_notes():
+    pack, _ = L.pack_from_notes({"title": "درس", "lines": [{"text": "كلمة واحدة"}]})
+    assert len(pack["sections"]) == 1 and pack["sections"][0]["slide"]["points"]
+
+
+def test_phone_note_is_a_transcript_for_the_pack(tmp_path, monkeypatch):
+    import json
+    (tmp_path / "phone-notes").mkdir()
+    (tmp_path / "phone-notes" / "my1.json").write_text(json.dumps({"doc": {"title": "ت", "lines": [{"n": 1, "text": "قال الشيخ"}]}}), encoding="utf-8")
+    monkeypatch.setattr(L, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(L.study, "load_cached", lambda vid: None)
+    assert L._transcript("my1")["segments"][0]["text"] == "قال الشيخ"
+    assert L._transcript("../my1") and L._transcript("nothing") is None
+
+
+def test_make_pack_runs_every_step_in_order(monkeypatch):
+    done = []
+    monkeypatch.setattr(L, "structure", lambda lines, meta, matn="": done.append("structure") or {"title": "ت", "sections": [], "matn": []})
+    for n in ("expand", "proofread", "code_rules", "fill_quran", "ayat_said_check"):
+        monkeypatch.setattr(L, n, lambda *a, _n=n, **k: done.append(_n))
+    monkeypatch.setattr(L.hadith_check, "apply", lambda *a, **k: done.append("hadith"))
+    pack, rep = L.make_pack([{"n": 1, "text": "ا"}], {"title": "ت", "lesson": 3, "video_id": "v"})
+    assert done == ["structure", "expand", "proofread", "code_rules", "hadith", "fill_quran", "ayat_said_check"]
+    assert pack["lesson"] == 3 and pack["research"] is None

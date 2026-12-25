@@ -59,16 +59,16 @@ export default function LessonList({ items, act, places = {} }) {
     </div>}
     <ul className="tgx-series ll">
       {view.map(v => (v.it ? <li key={v.it.video_id} className="tgx-s stx-one">{row(v.it, false)}</li>
-        : <Series key={`s:${v.name}`} g={v} places={places} open={q.trim() ? true : openS === v.name} onToggle={() => setOpenS(o => (o === v.name ? null : v.name))} row={row} show={act.show} />))}
+        : <Series key={`s:${v.name}`} g={v} places={places} open={q.trim() ? true : openS === v.name} onToggle={() => setOpenS(o => (o === v.name ? null : v.name))} row={row} show={act.show} onBook={act.onBook} />))}
     </ul>
     {!view.length && <p className="tgx-hint">No lesson matches.</p>}
   </>;
 }
 
-function Series({ g, open, onToggle, row, places, show }) {
+function Series({ g, open, onToggle, row, places, show, onBook }) {
   const live = g.rows.filter(r => !IDLE.includes(r.status)).length;
   const seen = g.rows.filter(r => places[r.video_id]).length;
-  const book = g.rows.some(r => r.status === 'done' && !r.local);
+  const book = g.rows.some(r => r.status === 'done' && !r.local), own = !book && onBook && g.rows.filter(r => r.status === 'done' && !r.away);
   return <li className={`tgx-s ${open ? 'open' : ''}`}>
     <button className="tgx-s-top" onClick={onToggle} aria-expanded={open}>
       <span className="tgx-s-name" dir="auto">{g.name}</span>
@@ -77,6 +77,7 @@ function Series({ g, open, onToggle, row, places, show }) {
     </button>
     {open && <>
       <ol className="tgx-lessons">{g.rows.map(r => <li key={r.video_id}>{row(r, true)}</li>)}</ol>
+      {own?.length > 1 && <div className="tgx-s-actions"><button type="button" className="btn-ghost" onClick={() => onBook(g.name, own)}><Icon name="book" size={14} /> Open the series as one book</button></div>}
       {book && <div className="tgx-s-actions"><a className="btn-ghost" {...linkTo({ id: `s:${g.name}`, title: g.name, src: studyApi.seriesUrl(g.name), noPdf: true }, show)}><Icon name="book" size={14} /> Open the series as one book</a></div>}
     </>}
   </li>;
@@ -121,19 +122,19 @@ function Row({ it, name, act, inSeries, place }) {
         {it.status === 'paused' && <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'resume')} aria-label="Resume" title="Resume"><Icon name="play" size={15} /></button>}
         {live && <button type="button" className="stx-ic" onClick={() => act.onControl(it, 'stop')} aria-label="Stop" title="Stop"><Icon name="x" size={15} /></button>}
         {(it.status === 'error' || it.status === 'stopped') && <button type="button" className="tgx-pill make" onClick={() => act.onRemake(it)}>Try again</button>}
-        {!it.copy && <button type="button" className="stx-ic" onClick={() => setOpen(o => (o ? '' : 'menu'))} aria-expanded={!!open} aria-label="More" title="More"><Icon name="more" size={17} /></button>}
+        <button type="button" className="stx-ic" onClick={() => setOpen(o => (o ? '' : 'menu'))} aria-expanded={!!open} aria-label="More" title="More"><Icon name="more" size={17} /></button>
       </span>
     </div>
     {open === 'menu' && <div className="ll-menu">
-      {done && !it.local && <button type="button" onClick={share}><Icon name="share" size={15} /> Share</button>}
+      {done && !it.away && (!it.local || act.onShare) && <button type="button" onClick={it.local ? pick(act.onShare) : share}><Icon name="share" size={15} /> Share</button>}
       {done && it.no_sound && it.getting == null && act.onSound && <button type="button" onClick={pick(act.onSound)}><Icon name="headphones" size={15} /> Get the sound again</button>}
-      {done && !it.local && act.onPack && <button type="button" onClick={pick(act.onPack)}><Icon name="layers" size={15} /> Make slides and a guidebook</button>}
-      {done && (it.local ? it.quality !== 'full' && act.onFull : act.onRemake) && <button type="button" onClick={pick(it.local ? act.onFull : act.onRemake)}><Icon name="sparkles" size={15} /> {it.local ? 'Make full notes' : 'Make the notes again'}</button>}
+      {done && !it.away && act.onPack && <button type="button" onClick={pick(act.onPack)}><Icon name="layers" size={15} /> Make slides and a guidebook</button>}
+      {done && !it.away && (it.local ? act.onFull : act.onRemake) && <button type="button" onClick={pick(it.local ? act.onFull : act.onRemake)}><Icon name="sparkles" size={15} /> {it.local && !it.copy && it.quality !== 'full' ? 'Make full notes' : 'Make the notes again'}</button>}
       <button type="button" className="danger" onClick={() => setOpen('delete')}><Icon name="trash" size={15} /> Delete…</button>
     </div>}
     {open === 'delete' && <div className="stx-ask" role="group" aria-label="Delete this lesson">
       <p>Delete <b dir="auto">{name}</b>?</p>
-      <p className="tgx-hint">{it.local ? 'It goes away from this phone.' : 'You can bring the notes and the text back for 30 days: More, then Backup. A deleted sound file does not come back.'}</p>
+      <p className="tgx-hint">{it.copy ? 'It goes away from this phone now, and from your PC when the PC is on. The PC keeps it 30 more days: More, then Backup.' : it.local ? 'It goes away from this phone.' : 'You can bring the notes and the text back for 30 days: More, then Backup. A deleted sound file does not come back.'}</p>
       <div>
         <button type="button" className="btn-ghost danger" onClick={() => { setOpen(''); act.onControl(it, 'delete'); }}>{it.local ? 'Delete' : 'Notes and text'}</button>
         {!it.local && <button type="button" className="btn-ghost danger" onClick={() => { setOpen(''); act.onControl(it, 'delete', true); }}>Also the sound file</button>}

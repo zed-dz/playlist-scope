@@ -43,7 +43,7 @@ export function translator(dict) {
     if (r.length && r.every(x => x != null)) return join();
     for (const s of shapes) {
       const g = t.match(s.re); if (!g) continue;
-      let i = 0; return s.ar.replace(/\{(\d?)(?:#(\w+))?\}/g, (_, n, unit) => { const v = g[n ? +n : ++i] || ''; return unit ? count(v.trim(), units[unit]) : (exact.get(v.trim()) ?? v); });
+      let i = 0; return s.ar.replace(/\{(\d?)(?:#(\w+))?\}/g, (_, n, unit) => { const v = g[n ? +n : ++i] || ''; return unit ? count(v.trim(), units[unit]) : (exact.get(v.trim()) ?? (LATIN.test(v) ? one(v.trim()) : null) ?? v); });
     }
     return r.some((x, i) => x != null && x !== p[i]) ? join() : null;
   };
@@ -57,6 +57,8 @@ const raw = (el) => { const r = el.closest(`${RAW},[data-ui]`); return !!r && !r
 const was = new WeakMap();            // text node -> { en, shown }
 const wasAttr = new WeakMap();        // element -> { name: { en, shown } }
 let say = null, eye = null;
+/** One phrase now, for the phone's own question box. */
+export const phrase = (s) => (lang === 'ar' && say?.(s)) || s;
 export const missing = new Set();
 if (typeof window !== 'undefined') window.__psMissing = missing;
 

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import Icon from './Icon.jsx';
 import { friendly } from './Toast.jsx';
-import { followApi } from '../lib/engine.js';
+import { followApi as pcApi } from '../lib/engine.js';
+import { followPhone } from '../lib/followPhone.js';
 
 // Following: Telegram channels and YouTube channels / playlists the PC checks on its own.
 // Each new upload is downloaded, written out and turned into study notes, like a lesson
@@ -18,7 +19,8 @@ export function ago(t) {
   return `${Math.round(s / 86400)} days ago`;
 }
 
-export default function Following({ toast }) {
+export default function Following({ toast, phone = false }) {
+  const followApi = phone ? followPhone : pcApi;
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState(null);
   const [link, setLink] = useState('');
@@ -29,9 +31,9 @@ export default function Following({ toast }) {
 
   const refresh = useCallback(async () => {
     try { const r = await followApi.list(); setItems(r.items || []); } catch (e) { setErr(friendly(e.message)); }
-  }, []);
+  }, [followApi]);
   useEffect(() => { if (open) refresh(); }, [open, refresh]);
-  const checking = (items || []).some(f => f.checking);
+  const checking = (items || []).some(f => f.checking || f.waiting);
   useEffect(() => {
     if (!open || !checking) return;
     const t = setInterval(refresh, 3000);
@@ -55,7 +57,7 @@ export default function Following({ toast }) {
   };
 
   return <details className="stx-find fol" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary><Icon name="bell" size={15} /> <b>Following</b><small>Channels and playlists the PC checks for new lessons</small></summary>
+    <summary><Icon name="bell" size={15} /> <b>Following</b><small>{phone ? 'Channels and playlists this phone checks for new lessons' : 'Channels and playlists the PC checks for new lessons'}</small></summary>
     {err && <div className="tg-err" role="alert">{err}</div>}
     <form className="lpk-form" onSubmit={add}>
       <label className="sr-only" htmlFor="fol-link">Channel or playlist link</label>
@@ -82,30 +84,32 @@ export default function Following({ toast }) {
       </div>
       <p className="lpk-check">
         {f.checking ? 'Checking now…' : f.paused ? 'Paused' : `${EVERY[f.every_h] || `Every ${f.every_h} h`} · checked ${ago(f.last_check)}`}
-        {f.new_total ? ` · ${f.new_total} new lesson${f.new_total > 1 ? 's' : ''} added` : ''}{f.last_new ? ` (last ${ago(f.last_new)})` : ''} · {f.known} known
+        {f.new_total ? ` · ${f.new_total} new lesson${f.new_total > 1 ? 's' : ''} added` : ''}{f.last_new ? ` (last ${ago(f.last_new)})` : ''} · {f.known} known{f.waiting ? ` · ${f.waiting} to do` : ''}
       </p>
       {f.error && <p className="lpk-err">{f.error}</p>}
       <select className="input-base fol-every" value={f.every_h} aria-label="How often" onChange={e => act(() => followApi.update(f.id, { every_h: Number(e.target.value) }))}>
         {Object.entries(EVERY).map(([h, l]) => <option key={h} value={h}>{l}</option>)}
       </select>
     </li>)}</ul>}
-    {items && !items.length && <p className="tgx-hint">Nothing followed yet. Paste a channel or playlist above. The PC keeps checking while it is on.</p>}
+    {items && !items.length && <p className="tgx-hint">Nothing followed yet. Paste a channel or playlist above. {phone ? 'The phone checks while Fahm is open.' : 'The PC keeps checking while it is on.'}</p>}
+    {phone && items?.length > 0 && <p className="tgx-hint">The phone checks while Fahm is open. Your PC has its own list.</p>}
   </details>;
 }
 
 // One button for the Telegram channel screen.
-export function FollowButton({ link, toast }) {
+export function FollowButton({ link, toast, phone = false, chat = null }) {
+  const followApi = phone ? followPhone : pcApi;
   const [f, setF] = useState(undefined);
   useEffect(() => {
     let on = true;
     followApi.list().then(r => on && setF((r.items || []).find(x => x.link.replace(/\/$/, '').toLowerCase() === link.replace(/\/$/, '').toLowerCase()) || null)).catch(() => on && setF(null));
     return () => { on = false; };
-  }, [link]);
+  }, [link, followApi]);
   if (f === undefined) return null;
   const go = async () => {
     try {
       if (f) { await followApi.remove(f.id); setF(null); toast?.push('Not following any more.'); }
-      else { setF(await followApi.add(link, 6, false)); toast?.push('Following. New voice notes will be written out on their own.', { type: 'success' }); }
+      else { setF(await followApi.add(link, 6, false, chat)); toast?.push('Following. New voice notes will be written out on their own.', { type: 'success' }); }
     } catch (e) { toast?.push(friendly(e.message), { type: 'error' }); }
   };
   return <button className={`btn-ghost fol-btn ${f ? 'on' : ''}`} onClick={go} aria-pressed={!!f} title={f ? `Checked ${ago(f.last_check)}` : 'Check this channel for new voice notes on its own'}>

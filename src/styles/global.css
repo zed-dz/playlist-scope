@@ -770,6 +770,7 @@
   .player-box { max-height: 34vh; }
   .dl-thumb { width: 64px; height: 36px; }
   .dl-row { flex-wrap: wrap; }
+  .dl-row > :last-child { width: 100%; justify-content: flex-end; }
   .chat-msg { max-width: 100%; }
   .transcript-list { max-height: none; }
   .tline { gap: 8px; padding: 6px; }
@@ -1235,7 +1236,7 @@
 .lpk-top { display: flex; align-items: center; gap: 8px; }
 .lpk-t { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .lpk-files { display: flex; flex-wrap: wrap; gap: 8px; }
-.lpk-files a { flex: 1 1 140px; justify-content: center; min-height: 44px; }
+.lpk-files a, .lpk-files button { flex: 1 1 140px; justify-content: center; min-height: 44px; }
 .lpk-check { font-size: 12.5px; color: var(--text-1); margin: 0; }
 .lpk-check.bad, .lpk-err { color: var(--danger, #e07a6a); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
 

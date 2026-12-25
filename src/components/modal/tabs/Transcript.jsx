@@ -4,10 +4,13 @@ import { LANG_LABELS, langKey, isRTL } from '../../../lib/i18n.js';
 import { highlightMatches } from '../../../lib/markdown.jsx';
 import { activeIndex, download, fmtTime, parseTime, SOURCE_LABELS, timestampedText, toSRT, toVTT, transcriptText } from '../../../lib/transcript.js';
 import {
-  useEngine, startTranscription, transcribeJob, listTranscriptions, fixWord, cancelTranscription, pauseTranscription, transcriptFor, polishLines, translateLines,
+  engineState, useEngine, startTranscription, transcribeJob, listTranscriptions, fixWord, cancelTranscription, pauseTranscription, transcriptFor, polishLines, translateLines,
 } from '../../../lib/engine.js';
 import { callClaude, parseJsonLoose } from '../../../lib/api.js';
-import { fetchFree, fetchViaSupadata, captionLang, setCaptionLang } from '../../../lib/ingest.js';
+import { native } from '../../../lib/native.js';
+import { addOp } from '../../../lib/ops.js';
+import { work } from '../../../lib/phoneJobs.js';
+import { listenToLink, fetchFree, fetchViaSupadata, captionLang, setCaptionLang } from '../../../lib/ingest.js';
 import { fetchUsage } from '../../../lib/usage.js';
 import { Storage } from '../../../lib/storage.js';
 import { fileName } from '../../../lib/names.js';
@@ -126,7 +129,7 @@ export default function TranscriptTab({
   // Opened while the Arabic check still runs (e.g. right after "Transcribe a file"): wait for it,
   // then show the full set of marks.
   useEffect(() => {
-    if (!video?.id) return;
+    if (!video?.id || !engineState.online) return;
     let live = true;
     listTranscriptions().then(r => {
       const j = (r?.jobs || []).find(x => x.video_id === video.id && ['waiting', 'running'].includes(x.check));
@@ -134,6 +137,25 @@ export default function TranscriptTab({
     }).catch(() => {});
     return () => { live = false; };
   }, [video?.id]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // No PC: the phone gets the sound of the video, the cloud (or the phone's own model) listens.
+  const hearing = useRef(null);
+  const hearHere = async () => {
+    const me = hearing.current = { stopped: false };
+    const now = (current) => { if (me.stopped) throw new Error('Stopped.'); setJob({ here: true, status: 'running', stage: current, progress: Number(/(\d+)%/.exec(current)?.[1] || 0) / 100 }); };
+    work.other++;
+    try {
+      now('Getting the audio…');
+      const v = await listenToLink(video.url, { known: { title: video.title, channel: video.uploader, duration: video.duration_sec }, onProgress: p => now(p.current) });
+      if (me.stopped) return;
+      onUpdate({ lang: v.transcript_lang, text: v.transcript, segments: v.segments || [], source: v.transcript_source, translations: {} });
+      setView('original');
+      toast.push('Written out.', { type: 'success' });
+    } catch (e) { if (!me.stopped) toast.push(e.message.slice(0, 200), { type: 'error', duration: 8000 }); }
+    finally { work.other--; if (hearing.current === me) { hearing.current = null; setJob(null); } }
+  };
+  const stopHere = () => { if (hearing.current) { hearing.current.stopped = true; hearing.current = null; native.stopAll(); setJob(null); } };
+  useEffect(() => stopHere, [video.id]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const runWhisper = async () => {
     try {
@@ -194,7 +216,7 @@ export default function TranscriptTab({
   const onTranslate = (target) => {
     if (!target) return;
     if (translations[target]) { setView(target); return; }
-    if (engine.online && base.length) runBatched('translate', target);
+    if (base.length) runBatched('translate', target);
     else legacyTranslate?.(target);
   };
 
@@ -333,11 +355,11 @@ ${timestampedText(base, 10, 90000)}`,
   const whisperRunning = job && ['queued', 'running', 'paused'].includes(job.status);
   const busyLabel = { polish: 'Polishing with AI…', translate: 'Translating line by line…', skips: 'Looking for the intro, ads and outro…', share: 'Making the share page…' };
 
-  if (!transcriptObj && !engine.online && !isYT) {
+  if (!transcriptObj && !engine.online && !video.url) {
     return (
       <div className="empty-state">
         <div className="display text-2xl">No transcript</div>
-        <p>Start the local engine to transcribe this file with Whisper.</p>
+        <p>This file is on your PC. Turn the PC on to write it out.</p>
       </div>
     );
   }
@@ -347,6 +369,14 @@ ${timestampedText(base, 10, 90000)}`,
     if (!f) return;
     setFixing({ ...f, saving: true, error: '' });
     const line = segments.slice(0, f.seg + 1).filter(x => String(x.text || '').trim()).length;
+    if (!engine.online) {          // here now; the PC learns it when it is back
+      const next = base.map((s, k) => (k === f.seg ? fixedLine(s, f.d, pick) : s));
+      onUpdate({ ...transcriptObj, segments: next, text: next.map(s => s.text).join(' '), translations: {} });
+      if (transcriptObj?.source === 'whisper') addOp('fix', video.id, { line, i: f.d.i, heard: f.d.w, pick });
+      setFixing(null);
+      toast.push(pick === f.d.w ? 'Kept.' : 'Fixed.', { type: 'success' });
+      return;
+    }
     try {
       await fixWord(video.id, { line, i: f.d.i, heard: f.d.w, pick });
       const t = await transcriptFor(video.id);
@@ -383,7 +413,7 @@ ${timestampedText(base, 10, 90000)}`,
           {transcriptObj && <span>{langName(transcriptObj.lang)}</span>}
           {base.length > 0 && <span>· <span className="num">{base.length}</span> lines</span>}
           {transcriptObj?.source === 'youtube_auto' && (
-            <span style={{ color: 'var(--accent-bright)' }}>Auto-captions miss words — Whisper is much more accurate.</span>
+            <span style={{ color: 'var(--accent-bright)' }}>{engine.online ? 'Auto-captions miss words — Whisper is much more accurate.' : 'Auto-captions miss words. Listen again to get them right.'}</span>
           )}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -392,6 +422,9 @@ ${timestampedText(base, 10, 90000)}`,
               <Icon name="languages" size={12} /> Languages
             </button>
           )}
+          {!engine.online && video.url && (job?.here
+            ? <button className="btn-ghost text-xs" onClick={stopHere}><Icon name="x" size={12} /> Stop</button>
+            : <button className="btn-primary text-xs" onClick={hearHere} disabled={!!busy}><Icon name="mic" size={12} /> {transcriptObj ? 'Listen again' : 'Listen and write it'}</button>)}
           {engine.online && <>
             <select className="input-base text-xs" value={wLang} onChange={e => setWLang(e.target.value)}
                     disabled={whisperRunning} style={{ width: 'auto', padding: '0.3rem 0.6rem' }} title="Spoken language">
@@ -414,7 +447,7 @@ ${timestampedText(base, 10, 90000)}`,
         {whisperRunning && (
           <div className="w-full">
             <div className="flex justify-between text-xs mb-1" style={{ color: 'var(--text-2)' }}>
-              <span>{job.status === 'paused' ? 'Paused' : job.status === 'queued' ? 'Waiting for the GPU…' : job.stage === 'audio' ? 'Getting the audio…' : job.stage === 'loading model' ? 'Loading the speech model…' : 'Transcribing…'}</span>
+              <span>{job.here ? job.stage : job.status === 'paused' ? 'Paused' : job.status === 'queued' ? 'Waiting for the GPU…' : job.stage === 'audio' ? 'Getting the audio…' : job.stage === 'loading model' ? 'Loading the speech model…' : 'Transcribing…'}</span>
               <span className="num">{Math.round((job.progress || 0) * 100)}%</span>
             </div>
             <div className="bar-track"><div className="bar-fill" style={{ width: `${(job.progress || 0) * 100}%` }} /></div>
@@ -470,7 +503,7 @@ ${timestampedText(base, 10, 90000)}`,
           <div className="display text-2xl">No transcript yet</div>
           <p>{engine.online
             ? <>Press <strong>Transcribe with Whisper</strong>. A 10-minute video takes about 30 seconds on your GPU.</>
-            : <>Press <strong>Languages</strong> to pick a caption track, or start the local engine to transcribe it with Whisper.</>}</p>
+            : isYT ? 'Press Languages to pick the captions, or press Listen and write it.' : 'Press Listen and write it.'}</p>
         </div>
       ) : (
         <>
@@ -520,7 +553,7 @@ ${timestampedText(base, 10, 90000)}`,
                 <Icon name="skip" size={12} /> {skipOn ? `Skipping ${skips.length}` : `Skip ${skips.length} part${skips.length > 1 ? 's' : ''}`}
               </button>
             ))}
-            {engine.online && base.length > 0 && view === 'original' && !showBoth && (
+            {base.length > 0 && view === 'original' && !showBoth && (
               <button className="btn-ghost text-xs" onClick={() => runBatched('polish')} disabled={!!busy || whisperRunning}
                       title="Fix spelling, punctuation and misheard words. Timestamps stay the same.">
                 <Icon name="sparkles" size={12} /> Polish
@@ -592,7 +625,7 @@ ${timestampedText(base, 10, 90000)}`,
                     <div className={`tline ${i === active ? 'tline-active' : ''}`} onClick={() => onSeek(s.start)}>
                       <button className="tline-time num" onClick={(e) => { e.stopPropagation(); onSeek(s.start); }}>{fmtTime(s.start)}</button>
                       <span className="tline-body">
-                        <span className="tline-text" dir={showBoth ? 'auto' : undefined}>{query ? highlightMatches(s.text, query.trim()) : (s.doubt?.length && (showBoth || view === 'original') ? markDoubts(s.text, s.doubt, engine.online ? (d) => setFixing({ seg: i, d }) : null) : s.text)}</span>
+                        <span className="tline-text" dir={showBoth ? 'auto' : undefined}>{query ? highlightMatches(s.text, query.trim()) : (s.doubt?.length && (showBoth || view === 'original') ? markDoubts(s.text, s.doubt, (d) => setFixing({ seg: i, d })) : s.text)}</span>
                         {second && <span className="tline-sub" dir="auto">{query ? highlightMatches(second[i]?.text || '', query.trim()) : second[i]?.text}</span>}
                       </span>
                       <button className={`tline-note-btn ${notes[k] ? 'has' : ''}`} aria-label="Add a note to this line" title="Note"
@@ -622,8 +655,8 @@ ${timestampedText(base, 10, 90000)}`,
             <div className={`card p-6 ${rtl ? 'rtl-content' : ''}`}
                  style={{ maxHeight: '60vh', overflowY: 'auto', lineHeight: rtl ? '2' : '1.8', color: 'var(--text-1)', whiteSpace: 'pre-wrap' }}>
               {query ? highlightMatches(plain, query.trim()) : plain}
-              {engine.online && (
-                <p className="text-xs mt-4" style={{ color: 'var(--text-3)' }}>This transcript has no timestamps. Transcribe with Whisper to get clickable, timed lines.</p>
+              {(engine.online || video.url) && (
+                <p className="text-xs mt-4" style={{ color: 'var(--text-3)' }}>{engine.online ? 'This transcript has no timestamps. Transcribe with Whisper to get clickable, timed lines.' : 'This transcript has no timestamps. Press Listen again to get timed lines.'}</p>
               )}
             </div>
           )}
@@ -633,6 +666,15 @@ ${timestampedText(base, 10, 90000)}`,
   );
 }
 
+
+// The line with the picked word in place of the marked one; the marks after it move along.
+export function fixedLine(s, d, pick) {
+  const w = String(s.text || '').split(' ');
+  const put = pick === '(—)' ? [] : pick.split(/\s+/).filter(Boolean);
+  if (w[d.i] !== d.w && pick !== d.w) return s;
+  w.splice(d.i, 1, ...put);
+  return { ...s, text: w.join(' '), doubt: (s.doubt || []).filter(x => x.i !== d.i).map(x => (x.i > d.i ? { ...x, i: x.i + put.length - 1 } : x)) };
+}
 
 // A word the speech models were not sure about: wavy underline, the other possible words in «».
 // Green = the exact word from the mushaf (the line recites an ayah).

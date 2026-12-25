@@ -2,7 +2,8 @@
 // from a whole series. All of it works offline. Review cards and tests are in learn.js.
 import MiniSearch from 'minisearch';
 import { Storage } from './storage.js';
-import { listNotes, jsonKey, htmlKey } from './phoneJobs.js';
+import { listNotes, jsonKey } from './phoneJobs.js';
+import { copies, copyDoc, pageHtml } from './keepNotes.js';
 
 // ------------------------------------------------------------ Arabic-aware words
 const DIAC = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
@@ -24,6 +25,54 @@ export function bestLines(question, lines, k = 2) {
   return scored.map(x => lines[x.i]);
 }
 
+/** Every lesson whose text is on this phone: made here, or copied from the PC. -> [{row:{id,title,…}, doc}] */
+export async function phoneDocs() {
+  const out = [], own = new Set();
+  for (const row of await listNotes()) { own.add(row.id); out.push({ row, doc: (await Storage.get(jsonKey(row.id))) || {} }); }
+  for (const id of copies().keys()) {
+    if (own.has(id)) continue;
+    const doc = copyDoc(id); if (!doc) continue;
+    out.push({ row: { id, title: doc.ai_title || doc.title || '', series: doc.series || '', lesson: doc.lesson || null, made: (doc.made || 0) * 1000, copy: true }, doc });
+    await new Promise(r => setTimeout(r));                 // big files: let the screen breathe between two
+  }
+  return out;
+}
+
+// Find & teach on the phone. The same kinds and order as engine/server.py study_find.
+export const TEACH_KINDS = ['quran', 'hadith', 'ruling', 'term', 'benefit', 'question', 'point', 'line'];
+const flat = (t) => String(t || '').split(/\s+/).map(normWord).join(' ');
+function teachItems(d) {
+  const out = [], put = (kind, text, extra = '', ref = '', line = null) => out.push({ kind, text: String(text || ''), extra: String(extra || ''), ref: String(ref || ''), line });
+  for (const e of d.evidence || []) {
+    const quran = e.type === 'quran', sure = quran && e.verified;
+    put(quran ? 'quran' : e.type === 'hadith' || e.type === 'athar' ? 'hadith' : 'point', (e.verified && e.exact) || e.said, e.point,
+      sure ? `${e.surah_name || ''} ${e.ayah_from || ''}`.trim() : e.source, e.line_from ?? null);
+  }
+  for (const r of d.rulings || []) if (r && typeof r === 'object') put('ruling', `${r.issue || ''}: ${r.ruling || ''}`, r.evidence);
+  for (const t of d.terms || []) if (t && typeof t === 'object') put('term', t.term, t.meaning);
+  for (const b of d.benefits || []) put('benefit', b);
+  for (const q of d.questions || []) put('question', typeof q === 'string' ? q : q?.q || q?.question);
+  for (const p of d.key_points || []) put('point', p);
+  return out;
+}
+export function findToTeach(all, q = '', kind = '', limit = 60) {
+  const need = q.split(/\s+/).map(normWord).filter(Boolean), hits = [], counts = {};
+  const kinds = kind ? new Set([kind]) : new Set(TEACH_KINDS.filter(k => k !== 'line' || need.length));
+  for (const { row, doc } of all) {
+    const items = teachItems(doc);
+    if (need.length) (doc.lines || []).forEach((l, i) => items.push({ kind: 'line', text: l.text || '', extra: '', ref: '', line: l.n ?? i + 1 }));
+    for (const x of items) {
+      if (!x.text.trim()) continue;
+      if (need.length) { const hay = flat(`${x.text} ${x.extra}`); if (!need.every(w => hay.includes(w))) continue; }
+      counts[x.kind] = (counts[x.kind] || 0) + 1;
+      if (kinds.has(x.kind)) hits.push({ ...x, video_id: row.id, title: row.title, made: row.made || 0, lesson: row.lesson || 0 });
+    }
+  }
+  const at = (k) => TEACH_KINDS.indexOf(k);
+  hits.sort((a, b) => at(a.kind) - at(b.kind) || b.made - a.made || a.lesson - b.lesson);
+  return { hits: hits.slice(0, limit), total: hits.length, counts };
+}
+
 // ------------------------------------------------------------ search
 // One document per note line (so a hit can say where it is) plus one per note summary.
 export async function buildSearch() {
@@ -33,10 +82,9 @@ export async function buildSearch() {
     processTerm: (t) => { const w = normWord(t); return w.length > 1 ? w : null; },
     searchOptions: { prefix: true, fuzzy: 0.15, boost: { title: 2 }, combineWith: 'AND' },
   });
-  const notes = await listNotes();
-  const docs = [];
-  for (const n of notes) {
-    const d = (await Storage.get(jsonKey(n.id))) || {};
+  const docs = [], notes = [];
+  for (const { row: n, doc: d } of await phoneDocs()) {
+    notes.push(n);
     const head = [d.summary, ...(d.key_points || [])].filter(Boolean).join(' ');
     docs.push({ id: `${n.id}:s`, noteId: n.id, title: n.title, text: head || n.summary || '', n: null, kind: 'summary' });
     (d.lines || []).forEach((l, i) => l?.text && docs.push({ id: `${n.id}:l:${i}`, noteId: n.id, title: n.title, text: l.text, n: l.n ?? i + 1, kind: 'line' }));
@@ -66,7 +114,7 @@ export async function makeBook(name, rows) {
   let styles = '', dir = 'rtl', lang = 'ar';
   const parts = [];
   for (const [i, r] of rows.entries()) {
-    const html = await Storage.get(htmlKey(r.id));
+    const html = await pageHtml(r.id);
     if (!html) continue;
     const doc = new DOMParser().parseFromString(html, 'text/html');
     if (!styles) {

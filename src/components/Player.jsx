@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { useEngine, hasLocalVideo, localVideoUrl } from '../lib/engine.js';
+import { useEngine, hasLocalVideo } from '../lib/engine.js';
 
 // One player for both cases:
 // - the video is downloaded → play the local file from the engine (works offline)
@@ -27,6 +27,9 @@ const isYouTube = (video) => /youtu\.?be/.test(video.url || '') || /^[A-Za-z0-9_
 const Player = forwardRef(function Player({ video, onTime }, ref) {
   const engine = useEngine();
   const [mode, setMode] = useState('checking'); // checking | local | youtube | none
+  const [src, setSrc] = useState('');
+  const [fresh, setFresh] = useState(0);          // a download on this phone has just finished
+  useEffect(() => { const f = () => setFresh(n => n + 1); window.addEventListener('ps-phone-file', f); return () => window.removeEventListener('ps-phone-file', f); }, []);
   const videoEl = useRef(null);
   const ytHost = useRef(null);
   const yt = useRef(null);
@@ -36,16 +39,14 @@ const Player = forwardRef(function Player({ video, onTime }, ref) {
     let alive = true;
     setMode('checking');
     (async () => {
-      if (engine.online) {
-        const has = await hasLocalVideo(video.id);
-        if (!alive) return;
-        if (has.video) { setMode('local'); return; }
-      }
+      const has = await hasLocalVideo(video.id, video.url);
+      if (!alive) return;
+      if (has.video) { setSrc(has.src); setMode('local'); return; }
       setMode(isYouTube(video) ? 'youtube' : 'none');
     })();
     return () => { alive = false; };
     // re-check when the engine comes online (e.g. after a download)
-  }, [video.id, engine.online]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video.id, engine.online, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // YouTube player lifecycle
   useEffect(() => {
@@ -109,7 +110,7 @@ const Player = forwardRef(function Player({ video, onTime }, ref) {
   return (
     <div className="player-box">
       {mode === 'local' ? (
-        <video ref={videoEl} src={localVideoUrl(video.id)} controls playsInline preload="metadata"
+        <video ref={videoEl} src={src} controls playsInline preload="metadata"
                onTimeUpdate={(e) => onTime?.(e.currentTarget.currentTime)} />
       ) : (
         <div ref={ytHost} className="yt-host" />

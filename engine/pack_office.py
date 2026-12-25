@@ -18,6 +18,9 @@ import io
 import re
 from pathlib import Path
 
+# one file for the PC (here) and the phone (src/lib/phonePacks.js)
+FIT_JS = Path(__file__).with_name("pack_fit.js").read_text(encoding="utf-8")
+
 
 def _browser(pw):
     for kw in ({"channel": "chrome"}, {"channel": "msedge"}, {}):
@@ -64,48 +67,7 @@ def deck_pdf(html_file: Path, pdf_file: Path) -> dict:
         pg.goto(html_file.as_uri() + "?print")
         pg.wait_for_timeout(1200)
         pg.evaluate("document.fonts.ready")
-        check = """() => [...document.querySelectorAll('section')].map((s, i) => {
-            const lim = s.getBoundingClientRect().top + 1080 - 140; let worst = 0;
-            for (const el of s.querySelectorAll('.head,.cards,.card,.ayah,.had,.poem,.list,.lead,.chips,.note'))
-              worst = Math.max(worst, el.getBoundingClientRect().bottom - lim);
-            return worst > 2 ? i : -1 }).filter(i => i >= 0)"""
-        full = pg.evaluate(check)
-        if full:
-            pg.evaluate("ids => ids.forEach(i => document.querySelectorAll('section')[i].classList.add('small'))", full)
-            full = pg.evaluate(check)
-        if full:  # shrink the poem further
-            pg.evaluate("ids => ids.forEach(i => document.querySelectorAll('section')[i].querySelectorAll('.poem').forEach(p => p.classList.add('tight','tighter')))", full)
-            full = pg.evaluate(check)
-        for k in (0.92, 0.85, 0.78, 0.72):  # last step: scale the slide's content, never under 72%
-            if not full:
-                break
-            pg.evaluate("""([ids, k]) => ids.forEach(i => [...document.querySelectorAll('section')[i].children]
-                .filter(c => !c.matches('.frame, footer, .foot, .brand'))
-                .forEach(c => { c.style.zoom = k; }))""", [full, k])
-            full = pg.evaluate(check)
-        # Still too full at 72%: move the last blocks of the slide to a new slide right
-        # after it (same heading). Nothing is ever cut.
-        for _ in range(4):
-            if not full:
-                break
-            pg.evaluate("""ids => ids.slice().sort((a, b) => b - a).forEach(i => {
-                const s = document.querySelectorAll('section')[i];
-                const keep = el => el.matches('.head, .foot, aside');
-                const items = [...s.children].filter(c => !keep(c));
-                if (items.length < 2) return;
-                const c = s.cloneNode(false);
-                const head = s.querySelector('.head'); if (head) c.appendChild(head.cloneNode(true));
-                const foot = s.querySelector('.foot'), aside = s.querySelector('aside');
-                const lim = s.getBoundingClientRect().top + 1080 - 140;
-                const moved = [];
-                while (items.length > 1 && items[items.length - 1].getBoundingClientRect().bottom > lim) moved.unshift(items.pop());
-                if (!moved.length) moved.unshift(items.pop());
-                moved.forEach(m => c.appendChild(m));
-                if (foot) c.appendChild(foot.cloneNode(true));
-                if (aside) c.appendChild(aside.cloneNode(true));
-                s.after(c);
-            })""", full)
-            full = pg.evaluate(check)
+        full = pg.evaluate(FIT_JS)
         html_fixed = pg.content()
         pg.pdf(path=str(pdf_file), width="1920px", height="1080px", print_background=True,
                margin={"top": "0", "bottom": "0", "left": "0", "right": "0"})

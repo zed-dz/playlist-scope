@@ -4,8 +4,11 @@
 //   3. Lessons from the PC are copied to the phone, so they open when the PC is off.
 //   4. One file holds everything, for a phone that has no PC.
 import { Storage } from './storage.js';
-import { listNotes, htmlKey, jsonKey, putNative, importNote, inTurn, raw, GONE } from './phoneJobs.js';
-import { engineState, backupApi } from './engine.js';
+import { listNotes, htmlKey, jsonKey, putNative, importNote, inTurn, raw, GONE, removeNote, queue, online, cloudNotes, keep } from './phoneJobs.js';
+import { addOp, runOps } from './ops.js';
+import { native } from './native.js';
+import { fileName } from './names.js';
+import { engineState, backupApi, studyApi } from './engine.js';
 import { loadDocs, loadProgress, saveProgress, setPc, Shared } from './learn.js';
 
 const N = () => (typeof window !== 'undefined' && typeof window.PSNative?.notePut === 'function' ? window.PSNative : null);
@@ -57,6 +60,65 @@ export async function sendNotes() {
 /** Lessons of the PC, kept on the phone for reading without it. Newest first; a changed lesson is copied again. */
 export const copies = () => new Map((files() || []).filter(f => f.kind === 'pc').map(f => [f.id, f]));
 export const copyHtml = (id) => read(id)?.html || '';
+/** the notes behind the copied page: for slides, sharing and new notes without the PC */
+export const copyDoc = (id) => read(id)?.doc || null;
+/** the page of a lesson on this phone, made here or copied from the PC */
+export const pageHtml = async (id) => (await Storage.get(htmlKey(id))) || copyHtml(id);
+
+/** Delete a PC lesson from the phone while the PC is off: here now, on the PC when it answers. */
+export async function deleteCopy(id) {
+  addOp('delete', id); N().noteDelete(id);
+  await setPc(((await Shared.get('ps:learn:pc')) || []).filter(d => d.id !== id));
+  window.dispatchEvent(new CustomEvent('ps-copied'));
+}
+/** New notes for a PC lesson, written by the cloud from its text. The PC makes its own again later. */
+export function remakeCopy(it) {
+  return queue(it.title, it.source || 'pc', async (_job, stage) => {
+    const doc = copyDoc(it.video_id);
+    if (!doc?.lines?.length) throw new Error('The text of this lesson is not on this phone yet. Turn the PC on once.');
+    if (!online()) throw new Error('Connect to the internet to make full notes.');
+    stage('Writing full notes in the cloud…');
+    const meta = { title: it.title, series: it.series, lesson: it.lesson, link: doc.link || '', source: doc.source || '', channel: doc.channel || '', date: doc.date || '' };
+    const res = { ...(await cloudNotes({ lines: doc.lines.map(l => ({ start: l.start ?? null, text: l.text })), title: it.title, duration: doc.duration, meta })), quality: 'full' };
+    addOp('remake', it.video_id);
+    return keep(it.video_id, res, { title: it.title, source: doc.source || 'file', series: it.series, lesson: it.lesson });
+  });
+}
+
+/** You picked the right word for a marked word. The page changes by itself; here the kept page and text change too. */
+export async function fixWord(id, { line, i, heard, pick }) {
+  const own = await Storage.get(htmlKey(id)), html = own || copyHtml(id); if (!html) return false;
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  const el = [...d.querySelectorAll('.dbt[data-l]')].find(e => +e.dataset.l === line && +e.dataset.i === i && e.textContent === heard);
+  if (!el) return false;
+  if (el.nextElementSibling?.classList.contains('alts')) el.nextElementSibling.remove();
+  if (pick === '(—)') el.remove(); else el.replaceWith(d.createTextNode(pick));
+  const page = `<!doctype html>\n${d.documentElement.outerHTML}`;
+  const doc = own ? await Storage.get(jsonKey(id)) : copyDoc(id);
+  const ln = (doc?.lines || []).find((l, k) => (l.n ?? k + 1) === line);
+  if (ln) { const w = String(ln.text || '').split(' '); if (w[i] === heard) { w.splice(i, 1, ...(pick === '(—)' ? [] : pick.split(/\s+/))); ln.text = w.join(' '); } }
+  if (own) {
+    const row = (await listNotes()).find(r => r.id === id); if (!row) return false;
+    const next = { ...row, made: row.made + 1 };                       // a little newer: the other copies follow
+    await importNote({ row: next, html: page, doc }); await inTurn(() => putNative(next)); return true;
+  }
+  const meta = copies().get(id);
+  if (!meta || !N().notePut(id, JSON.stringify(meta), JSON.stringify({ html: page, doc }))) return false;
+  addOp('fix', id, { line, i, heard, pick }); return true;
+}
+
+/** The lesson as a PDF: to another app, or open. On an older app the print window makes it. */
+export async function lessonPdf(it, how = 'share') {
+  const id = it.video_id || it.id, html = await pageHtml(id);
+  if (!html) throw new Error('These notes were not found on this phone.');
+  const name = fileName(it, 'notes');
+  if (!native.canMakeFiles) { if (!native.printToPdf(html, name)) throw new Error('Open the lesson and press PDF.'); return; }
+  const f = await native.makeFile(html, name, 'pdf');
+  if (f.uri) native.showFile(f.uri, f.mime, how);
+  return f;
+}
+
+const COPY = 3;                   // a new number: the PC's pages are copied again (3: a marked word can be fixed on the phone)
 let copying = false;
 export async function copyLessons(onStep) {
   if (!N() || !onPc() || copying) return;
@@ -64,11 +126,11 @@ export async function copyLessons(onStep) {
   try {
     const docs = (await loadDocs()).filter(d => !d.onPhone), have = copies();
     if (docs.length) for (const id of have.keys()) if (!docs.some(d => d.id === id)) N().noteDelete(id);
-    const todo = docs.filter(d => have.get(d.id)?.made !== d.made).sort((a, b) => b.made - a.made);
+    const todo = docs.filter(d => have.get(d.id)?.made !== d.made || have.get(d.id)?.v !== COPY).sort((a, b) => b.made - a.made);
     for (let i = 0; i < todo.length; i++) {
       if (!onPc() || N().freeSpaceMb() < 300) return;
       const d = todo[i];
-      try { N().notePut(d.id, JSON.stringify({ kind: 'pc', id: d.id, made: d.made }), JSON.stringify({ html: await backupApi.pageCopy(d.id) })); } catch { /* next time */ }
+      try { N().notePut(d.id, JSON.stringify({ kind: 'pc', v: COPY, id: d.id, made: d.made }), JSON.stringify({ html: await backupApi.pageCopy(d.id), doc: await studyApi.doc(d.id) })); } catch { /* next time */ }
       onStep?.(i + 1, todo.length);
       await nap(250);
     }
@@ -85,10 +147,10 @@ async function cleanPhone() {
   try { if (Date.now() - (+localStorage.getItem(CLEANED) || 0) < 864e5) return; localStorage.setItem(CLEANED, String(Date.now())); } catch { return; }
   window.PSNative.cleanUnused('auto');
 }
-const notesNow = async () => { try { await matchFiles(); await cleanPhone(); await sendNotes(); } catch { /* the PC went away: next time */ } };
+const notesNow = async () => { try { if (onPc()) await runOps(async (o) => { if (o.what === 'remake') await removeNote({ id: o.of }); }); await matchFiles(); await cleanPhone(); await sendNotes(); } catch { /* the PC went away: next time */ } };
 export function syncAll() {
   if (going) return Promise.all([notesNow(), going]);     // a new note does not wait for the long copy of the lessons
-  going = (async () => { await notesNow(); await copyLessons().catch(() => {}); window.dispatchEvent(new CustomEvent('ps-copied')); })().finally(() => { going = null; });
+  going = (async () => { await notesNow(); await copyLessons().catch(() => {}); await (await import('./phonePacks.js')).copyPacks(); window.dispatchEvent(new CustomEvent('ps-copied')); })().finally(() => { going = null; });
   return going;
 }
 
@@ -96,7 +158,9 @@ export function syncAll() {
 export async function exportFile() {
   const notes = [];
   for (const r of await listNotes()) { const { audio, kept, ...row } = r; notes.push({ row, html: await Storage.get(htmlKey(r.id)), doc: await Storage.get(jsonKey(r.id)) }); }
-  return { fahm: 1, at: Date.now(), notes, progress: await loadProgress(), pc: (await Shared.get('ps:learn:pc')) || [] };
+  const { listPacks, packBody } = await import('./phonePacks.js'), packs = [];
+  for (const p of await listPacks()) if (p.from !== 'pc') { const { files, ...meta } = p; packs.push({ meta: { ...meta, files: {} }, body: await packBody(p.id) }); }   // the PC keeps its own packs
+  return { fahm: 1, at: Date.now(), notes, packs, progress: await loadProgress(), pc: (await Shared.get('ps:learn:pc')) || [] };
 }
 export async function importFile(text) {
   let d; try { d = JSON.parse(text); } catch { d = null; }
@@ -106,6 +170,10 @@ export async function importFile(text) {
   for (const x of d.notes) {
     if (!x?.row?.id || typeof x.html !== 'string' || (have.get(x.row.id)?.made || 0) >= x.row.made) continue;
     await importNote(x); await inTurn(() => putNative(x.row)); n++;
+  }
+  if (Array.isArray(d.packs) && d.packs.length) {
+    const { listPacks, savePack } = await import('./phonePacks.js'), old = new Map((await listPacks()).map(p => [p.id, p.made]));
+    for (const p of d.packs) if (p?.meta?.id && p.body?.deck && (old.get(p.meta.id) || 0) < p.meta.made) await savePack({ ...p.meta, kind: 'pack' }, p.body);
   }
   if (d.progress) await saveProgress(d.progress);
   if (Array.isArray(d.pc) && d.pc.length && !((await Shared.get('ps:learn:pc')) || []).length) await setPc(d.pc);

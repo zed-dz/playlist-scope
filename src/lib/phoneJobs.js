@@ -21,6 +21,7 @@ const PIC_RE = /\.(jpe?g|png|webp|bmp|gif|heic)$/i;
 const isMedia = (f) => MEDIA_RE.test(f.name || '') || /^(audio|video)\//.test(f.mime || f.type || '');
 const isPic = (f) => PIC_RE.test(f.name || '') || /^image\//.test(f.mime || f.type || '');
 const isPdf = (f) => /\.pdf$/i.test(f.name || '') || (f.mime || f.type) === 'application/pdf';
+const isDoc = (f) => /\.(docx|epub)$/i.test(f.name || '');
 const isText = (f) => /\.(txt|md|html?)$/i.test(f.name || '');
 
 // Notes also live in the app's own files (bridge 7): the PC's page and the bundled app then show the same
@@ -49,6 +50,14 @@ async function dropRaw(id) {
 }
 
 export const online = () => typeof navigator === 'undefined' || navigator.onLine !== false;
+
+/** One lesson pack in the store: the app's files, else the browser. */
+export const INDEX_PACKS = 'ps:packs';
+export async function putPack(meta, body) {
+  if (N()) { try { return !!N().notePut(meta.id, JSON.stringify(meta), JSON.stringify(body)); } catch { return false; } }
+  if (!await Storage.set(`ps:pack:${meta.id}`, body)) return false;
+  return Storage.set(INDEX_PACKS, [meta, ...((await Storage.get(INDEX_PACKS)) || []).filter(p => p.id !== meta.id)]);
+}
 
 export const work = { other: 0 };      // work that is not a job: an answer being written (ask.js)
 
@@ -82,7 +91,7 @@ export const removeNote = (row) => inTurn(async () => {
   await dropRaw(row.id);
 });
 
-async function keep(id, res, extra) {
+export async function keep(id, res, extra) {
   const d = res.doc || {};
   await Storage.set(htmlKey(id), res.html);
   await Storage.set(jsonKey(id), d);
@@ -105,7 +114,7 @@ async function keep(id, res, extra) {
 }
 
 // ------------------------------------------------------------ step 2: notes
-async function cloudNotes(body) {
+export async function cloudNotes(body) {
   const r = await fetch('/api/study', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   let data = null;
   try { data = await r.json(); } catch { /* not JSON */ }
@@ -171,7 +180,7 @@ async function ocrOne(blob) {
   return native.ocr(await blobToB64(blob), 'auto');
 }
 
-async function textFromPdf(file, stage) {
+export async function textFromPdf(file, stage) {
   stage('Reading the PDF…');
   const { readPdf, pageImage } = await import('./pdfText.js');
   const pdf = await readPdf(file);
@@ -216,7 +225,9 @@ export const soundToKeep = (tr, src, own = false) => (tr?.heardOn === 'phone' &&
 
 // ------------------------------------------------------------ the runner
 let chain = Promise.resolve();   // one job at a time: the phone has little memory
-function queue(title, source, work) {
+const stoppers = new Map();      // job -> what Stop has to end (a worker)
+export const onStop = (id, f) => { if (f) stoppers.set(id, f); else stoppers.delete(id); };
+export function queue(title, source, work) {
   const id = newId();
   jobs = [{ id, title, source, stage: 'Waiting…', progress: null, status: 'waiting', made: Date.now() }, ...jobs];
   emit();
@@ -228,7 +239,7 @@ function queue(title, source, work) {
     try {
       const row = await work(id, stage);
       if (stopped()) return;
-      upd(id, { status: 'done', stage: row.skipped ? 'Phone busy: quick notes kept (full notes come when online)' : ({ quick: 'Quick notes (full notes come when online)', short: 'Notes by the phone AI' }[row.quality] || 'Full notes'), row });
+      upd(id, { status: 'done', stage: row.said ? row.said : row.skipped ? 'Phone busy: quick notes kept (full notes come when online)' : ({ quick: 'Quick notes (full notes come when online)', short: 'Notes by the phone AI' }[row.quality] || 'Full notes'), row });
       setTimeout(() => { jobs = jobs.filter(j => j.id !== id); emit(); }, 15000);
     } catch (e) {
       if (stopped()) return;
@@ -246,7 +257,7 @@ export function stopJob(id) {
   if (!j || !['waiting', 'running'].includes(j.status)) return;
   const wasRunning = j.status === 'running';
   upd(id, { status: 'stopped', stage: 'Stopped', progress: null });
-  if (wasRunning) native.stopAll();
+  if (wasRunning) { native.stopAll(); stoppers.get(id)?.(); }
 }
 
 // Any video link: get its sound, listen, write the notes.
@@ -320,8 +331,9 @@ export function addFiles(files, extra = {}) {
   const pics = list.filter(isPic);
   const media = list.filter(f => !pics.includes(f) && isMedia(f));
   const pdfs = list.filter(f => !pics.includes(f) && !media.includes(f) && isPdf(f));
+  const docs = list.filter(f => isDoc(f) && !pdfs.includes(f));
   const texts = list.filter(f => isText(f) && !pdfs.includes(f));
-  const skipped = list.length - pics.length - media.length - pdfs.length - texts.length;
+  const skipped = list.length - pics.length - media.length - pdfs.length - docs.length - texts.length;
   const ids = [];
   if (pics.length) {
     ids.push(queue(pics.length > 1 ? `${pics.length} pictures` : (pics[0].name || 'Picture'), 'pictures', async (id, stage) => {
@@ -338,6 +350,18 @@ export function addFiles(files, extra = {}) {
       if (text.replace(/\s/g, '').length < 120) throw new Error('Almost no text was found in this PDF.');
       const title = (extra.title || f.name || '').replace(/\.pdf$/i, '');
       const res = await makeNotes({ text }, { title, source: 'book' }, stage);
+      return keep(id, res, { source: 'book', title });
+    }));
+  }
+  for (const f of docs) {
+    ids.push(queue(f.name, 'book', async (id, stage) => {
+      stage('Reading the file…');
+      const { docxText, epubText } = await import('./docText.js');
+      const epub = /\.epub$/i.test(f.name), b = await asBlob(f);
+      const got = epub ? await epubText(b) : { title: '', text: await docxText(b) };
+      if (got.text.replace(/\s/g, '').length < 120) throw new Error('Almost no text was found in this file.');
+      const title = extra.title || got.title || f.name.replace(/\.(docx|epub)$/i, '');
+      const res = await makeNotes({ text: got.text }, { title, source: 'book' }, stage);
       return keep(id, res, { source: 'book', title });
     }));
   }
@@ -452,8 +476,8 @@ if (typeof window !== 'undefined') {
 // The Telegram tab (and the share sheet) hand media over here.
 if (typeof window !== 'undefined') {
   window.psStudyFromMedia = async (input) => {
-    const isDoc = isPdf(input) || isPic(input);
-    const jobId = isDoc ? addFiles([input.path ? input : Object.assign(input.blob, { name: input.name })], input).ids[0] : addMedia(input);
+    const paper = isPdf(input) || isPic(input) || isDoc(input);
+    const jobId = paper ? addFiles([input.path ? input : Object.assign(input.blob, { name: input.name })], input).ids[0] : addMedia(input);
     return { jobId };
   };
   native.onShare((e) => {

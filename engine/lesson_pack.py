@@ -291,14 +291,18 @@ PROOF_SYSTEM = """أنت مدقق لغوي وشرعي لحقيبة تعليمي�
 اجعل before قصيرًا (كلمة إلى جملة) وموجودًا بنصه في المدخل."""
 
 
+def _request(system: str, prompt: str, max_tokens: int, task: str = "pack") -> dict:
+    return {"system": system, "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens, "temperature": 0.2, "task": task, "json": True}
+
+
 def _ask(system: str, prompt: str, max_tokens: int, task: str = "pack", need: tuple = ()) -> dict:
     """Ask the AI for one JSON object. It must hold the keys in `need`; if not, ask
-    once more. The raw reply of a failed try is kept in last_bad_reply.txt."""
+    again, twice at most. The raw reply of a failed try is kept in last_bad_reply.txt."""
     last = ""
-    for attempt in range(2):
-        p = prompt if attempt == 0 else prompt + "\n\nأعد كائن JSON واحدًا كاملًا فقط، بلا أي نص قبله أو بعده."
-        res = llm.complete({"system": system, "messages": [{"role": "user", "content": p}],
-                            "max_tokens": max_tokens, "temperature": 0.2, "task": task})
+    for attempt in range(3):
+        p = prompt if attempt == 0 else prompt + "\n" * (attempt - 1) + "\n\nأعد كائن JSON واحدًا كاملًا فقط، بلا أي نص قبله أو بعده."
+        res = llm.complete(_request(system, p, max_tokens, task))
         last = res["content"][0]["text"] or ""
         try:
             out = parse_json_obj(last)
@@ -354,7 +358,6 @@ def expand(pack: dict, lines: list[dict], note=lambda s: None) -> None:
     """A second AI pass per section: the full explanation from that section's own lines,
     so the guidebook carries everything the teacher said (the first pass only plans).
     Sections run 3 at a time; results are applied in order."""
-    from concurrent.futures import ThreadPoolExecutor
     secs = pack.get("sections") or []
     n = len(lines)
     verses = {int(v["n"]): v for v in pack.get("matn") or [] if str(v.get("n", "")).isdigit()}
@@ -372,17 +375,25 @@ def expand(pack: dict, lines: list[dict], note=lambda s: None) -> None:
         prompt = (f"عنوان الدليل: {pack.get('title')}\nالقسم: {sec.get('heading')}\n"
                   f"{('أبيات القسم:' + chr(10) + vs) if vs else ''}\n\nأسطر الدرس لهذا القسم:\n{body}\n\n{EXPAND_SCHEMA}")
         jobs.append((i, sec, prompt))
+    warm = getattr(llm, "warm", None)   # the phone has no threads: it asks for all the sections at once
+    if warm:
+        warm([_request(EXPAND_SYSTEM, prompt, 32000) for _, _, prompt in jobs], lambda k: note(f"شرح الأقسام: {k} من {len(jobs)}"))
 
     def run(job):
         i, sec, prompt = job
-        note(f"شرح القسم {i + 1} من {len(secs)}")
+        if not warm:
+            note(f"شرح القسم {i + 1} من {len(secs)}")
         try:
             return _ask(EXPAND_SYSTEM, prompt, 32000, need=("blocks",))
         except (llm.ProviderError, ValueError):
             return None  # keep the first pass for this section
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        outs = list(pool.map(run, jobs))
+    if warm:
+        outs = [run(j) for j in jobs]
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            outs = list(pool.map(run, jobs))
     for (i, sec, _), out in zip(jobs, outs):
         if not out:
             continue
@@ -639,8 +650,24 @@ def _printed_half(said: str, texts: list[tuple[str, str]]) -> tuple[str, str] | 
 
 
 # ------------------------------------------------------------ the job
-def _lines(vid: str) -> tuple[list[dict], dict]:
+def _phone_note(vid: str) -> dict:
+    """The notes of a lesson the phone made alone (sent here for safety), or {}."""
+    try:
+        return json.loads((DATA_DIR / "phone-notes" / f"{Path(vid).name}.json").read_text(encoding="utf-8")).get("doc") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _transcript(vid: str) -> dict | None:
     tr = study.load_cached(vid)
+    if tr:
+        return tr
+    d = _phone_note(vid)
+    return {"title": d.get("title") or "", "segments": d["lines"]} if d.get("lines") else None
+
+
+def _lines(vid: str) -> tuple[list[dict], dict]:
+    tr = _transcript(vid)
     if not tr:
         raise RuntimeError("no transcript yet")
     return study._lines(tr), tr
@@ -660,6 +687,14 @@ def _grades_html(rep: dict) -> str:
 
 def _report_html(pack: dict, rep: dict, checks: dict) -> str:
     e = pack_render.esc
+    if checks.get("docx_pages") is None:     # made on the phone: Word and the PDF are drawn when they are saved
+        pages = '<p>صنعت هذه الحقيبة على الهاتف: لم يفتحها برنامج Word لعد الصفحات. فحصت الشرائح فقط.</p>'
+        if pack.get("quick"):
+            pages += '<p class="bad">نسخة سريعة من ملخص الدرس، بلا تدقيق آلي. النسخة الكاملة تحتاج الإنترنت.</p>'
+    else:
+        pages = (f"<p class=\"{'ok' if checks.get('pages_match') else 'bad'}\">عدد الصفحات: PDF = {checks.get('pdf_pages')}، Word = {checks.get('docx_pages')} "
+                 f"({e(checks.get('docx_counted_by'))}) — {'متطابق' if checks.get('pages_match') else 'غير متطابق'}</p>")
+    guide = f" · صفحات الدليل: {checks.get('pdf_pages')}" if checks.get("pdf_pages") else ""
     rows = "".join(f"<tr><td>{e(c['before'])}</td><td>{e(c['after'])}</td><td>{e(c['why'])}</td><td>{c['applied']}</td></tr>"
                    for c in rep["corrections"])
     lst = lambda xs: "".join(f"<li>{e(x)}</li>" for x in xs) or "<li>لا شيء</li>"
@@ -673,9 +708,9 @@ td{{border-bottom:1px solid #A7BBA8;padding:6px;vertical-align:top}}.ok{{color:#
 .box{{background:#fff;border:1px solid #A7BBA8;border-radius:8px;padding:10px 14px}}@media(max-width:600px){{table{{font-size:12px}}}}
 </style></head><body><h1>تقرير التدقيق</h1><p>{e(pack.get('title'))} · الدرس {e(pack.get('lesson'))}</p>
 <div class="box">
-<p class="{'ok' if checks.get('pages_match') else 'bad'}">عدد الصفحات: PDF = {checks.get('pdf_pages')}، Word = {checks.get('docx_pages')} ({e(checks.get('docx_counted_by'))}) — {'متطابق' if checks.get('pages_match') else 'غير متطابق'}</p>
+{pages}
 <p>الآيات: {rep['quran_ok']} آية من المصحف (quranjson، الرسم العثماني).</p>
-<p>شرائح العرض: {checks.get('slides')} · صفحات الدليل: {checks.get('pdf_pages')}</p>
+<p>شرائح العرض: {checks.get('slides')}{guide}</p>
 <p>قواعد الكود: أرقام صححت {r['digits_fixed']} · تشكيل أزيل من {r['tashkeel_removed']} نصا</p></div>
 <h2>التصحيحات (قبل ← بعد، والسبب)</h2><table><tr><th>قبل</th><th>بعد</th><th>السبب</th><th>طبق</th></tr>{rows or '<tr><td colspan=4>لا تصحيحات</td></tr>'}</table>
 <h2>القرآن</h2><ul>{lst(rep['quran'])}</ul>
@@ -684,24 +719,23 @@ td{{border-bottom:1px solid #A7BBA8;padding:6px;vertical-align:top}}.ok{{color:#
 <h2>أحكام أهل العلم على الأحاديث (منقولة من الكتب)</h2><ul>{_grades_html(rep)}</ul>
 <h2>أسماء المعاصرين</h2><ul>{lst(rep['names'])}</ul>
 <h2>الفحص البصري</h2><ul>{lst(checks.get('flags') or [])}</ul>
-<p>صورة كل الصفحات: contact.jpg</p></body></html>"""
+{'' if checks.get('docx_pages') is None else '<p>صورة كل الصفحات: contact.jpg</p>'}</body></html>"""
 
 
-def build(pid: str, src: dict, note=lambda s: None) -> dict:
-    """Make the pack for a lesson whose transcript is ready. src: {video_id, title, series, lesson, matn_text}."""
-    out = PACK_DIR / pid
-    out.mkdir(parents=True, exist_ok=True)
-    vid = src["video_id"]
-    lines, tr = _lines(vid)
-    old = study.load(vid) or {}
-    meta = {"title": src.get("title") or old.get("title") or tr.get("title") or "",
-            "series": src.get("series") or old.get("series") or "", "lesson": src.get("lesson") or old.get("lesson") or 1}
-    rep = {"corrections": [], "quran": [], "quran_ok": 0, "matn": [], "hadith": [], "names": [],
-           "rules": {"digits_fixed": 0, "tashkeel_removed": 0}}
+def new_report() -> dict:
+    return {"corrections": [], "quran": [], "quran_ok": 0, "matn": [], "hadith": [], "names": [],
+            "rules": {"digits_fixed": 0, "tashkeel_removed": 0}}
+
+
+def make_pack(lines: list[dict], meta: dict, matn_text: str = "", research_step=lambda pack: None,
+              note=lambda s: None) -> tuple[dict, dict]:
+    """The whole thinking part: lesson lines -> (pack, report). No files are drawn here.
+    The PC and the phone (src/lib/packWorker.js) both run this same function."""
+    rep = new_report()
     note("بناء هيكل الدرس (الذكاء الاصطناعي)")
-    pack = structure(lines, meta, src.get("matn_text") or "")
+    pack = structure(lines, meta, matn_text)
     pack["lesson"] = meta["lesson"]
-    pack["video_id"] = vid
+    pack["video_id"] = meta.get("video_id") or ""
     expand(pack, lines, note)
     note("تدقيق لغوي وشرعي (مرور ثان)")
     try:
@@ -715,23 +749,101 @@ def build(pid: str, src: dict, note=lambda s: None) -> dict:
     ayat_said_check(pack, lines, rep)
     if pack.get("matn"):
         note("مقابلة الأبيات على المطبوع")
-        check_matn(pack, src.get("matn_text") or "", rep)
+        check_matn(pack, matn_text, rep)
     note("بحث إضافي في كتب أهل العلم")
-    res = old.get("research")
-    if res and (res.get("version") or 1) < research.VERSION:
-        res = None   # made by an older research step: redo it
-    if not res and old:
-        res = study.add_research(vid)  # saved with the notes too
-    elif not res:
-        try:
-            res = research.run({"title": meta["title"], "summary": " ".join(pack.get("fawaid") or [])[:800], "ui": "ar",
-                                "evidence": []}, note)
-        except Exception:  # noqa: BLE001 - research is extra; the pack still gets made
-            res = None
-    if res and not res.get("items"):
-        res = None
-    pack["research"] = res
+    res = research_step(pack)
+    pack["research"] = res if res and res.get("items") else None
+    return pack, rep
+
+
+def research_for(pack: dict, meta: dict, note=lambda s: None) -> dict | None:
+    """Our own research when the lesson has no notes to start from."""
+    try:
+        return research.run({"title": meta["title"], "summary": " ".join(pack.get("fawaid") or [])[:800], "ui": "ar",
+                             "evidence": []}, note)
+    except Exception:  # noqa: BLE001 - research is extra; the pack still gets made
+        return None
+
+
+def build(pid: str, src: dict, note=lambda s: None) -> dict:
+    """Make the pack for a lesson whose transcript is ready. src: {video_id, title, series, lesson, matn_text}."""
+    (PACK_DIR / pid).mkdir(parents=True, exist_ok=True)
+    vid = src["video_id"]
+    lines, tr = _lines(vid)
+    here = study.load(vid)
+    old = here or _phone_note(vid)
+    meta = {"title": src.get("title") or old.get("title") or tr.get("title") or "", "video_id": vid,
+            "series": src.get("series") or old.get("series") or "", "lesson": src.get("lesson") or old.get("lesson") or 1}
+
+    def research_step(pack):
+        res = old.get("research")
+        if res and (res.get("version") or 1) < research.VERSION:
+            res = None   # made by an older research step: redo it
+        if res:
+            return res
+        return study.add_research(vid) if here else research_for(pack, meta, note)   # add_research also saves it with the notes
+    pack, rep = make_pack(lines, meta, src.get("matn_text") or "", research_step, note)
     return render(pid, pack, rep, meta["title"], note)
+
+
+def pack_from_notes(doc: dict) -> tuple[dict, dict]:
+    """A short pack made at once from the study notes, by code: no AI and no internet.
+    Everything in it is already in the notes: verses that were checked against the mushaf,
+    and the notes' own points, rulings, words and benefits. The full pack replaces it later."""
+    rep = new_report()
+    txt = lambda x: str(x or "").replace("[[", "").replace("]]", "").strip()
+    lines = {int(l.get("n") or i + 1): txt(l.get("text")) for i, l in enumerate(doc.get("lines") or [])}
+    evidence = [e for e in doc.get("evidence") or [] if isinstance(e, dict)]
+    left_rulings = [r for r in doc.get("rulings") or [] if isinstance(r, dict) and txt(r.get("issue"))]
+    secs, n_all = [], len(lines)
+    raw = [s for s in doc.get("sections") or [] if isinstance(s, dict)] or [{"title": doc.get("title"), "from": 1, "to": n_all}]
+    for s in raw:
+        a, b = int(s.get("from") or 1), int(s.get("to") or n_all)
+        sec = {"kicker": "الشرح", "heading": txt(s.get("title")) or "الدرس", "verses": [], "lines": [a, b],
+               "blocks": [], "ayat": [], "ahadith": [], "teacher_note": ""}
+        points = []
+        if txt(s.get("summary")):
+            sec["blocks"].append({"p": txt(s["summary"])})
+        for e in evidence:
+            if not a <= int(e.get("line_from") or 0) <= b:
+                continue
+            said, src = txt(e.get("said")), txt(e.get("source"))
+            if e.get("type") == "quran" and e.get("verified") and e.get("exact"):
+                su, num = int(e.get("surah") or 0), int(e.get("ayah_from") or 0)
+                sec["ayat"].append({"surah": su, "num": num, "num_to": e.get("ayah_to"), "said": said, "text": re.sub(r"\s*﴿[^﴾]*﴾\s*$", "", e["exact"]),
+                                    "surah_name": SURAH_NAME.get(su, ""), "source": "mushaf"})
+                rep["quran_ok"] += 1
+                sec["blocks"].append({"p": f"{txt(e.get('point'))} [[q:{len(sec['ayat'])}]]".strip()})
+            elif e.get("type") == "hadith" and said and src:
+                sec["ahadith"].append({"text": said, "source": src})
+                sec["blocks"].append({"p": f"{txt(e.get('point'))} [[h:{len(sec['ahadith'])}]]".strip()})
+            elif said and e.get("type") != "quran":
+                who = f" ({src})" if src else ""
+                sec["blocks"].append({"p": f"{txt(e.get('point'))}: «{said}»{who}".lstrip(": ")})
+            if txt(e.get("point")) and all(x["p"] != txt(e["point"]) for x in points):
+                points.append({"h": "", "p": txt(e["point"])})
+        body = " ".join(lines[k] for k in range(a, b + 1) if k in lines)
+        words = body.split()          # what the teacher said, in his own words, in short paragraphs
+        for i in range(0, len(words), 70):
+            sec["blocks"].append({"p": " ".join(words[i:i + 70])})
+        sec["slide"] = {"kicker": "", "title": sec["heading"], "lead": txt(s.get("summary")), "points": points or
+                        [{"h": "", "p": " ".join(words[:40]) + ("…" if len(words) > 40 else "")}] if words or points else [],
+                        "ayah": 1 if sec["ayat"] else None, "hadith": 1 if sec["ahadith"] else None, "chips": [], "note": ""}
+        secs.append(sec)
+    if left_rulings and secs:
+        secs[-1]["blocks"].append({"table": {"head": ["المسألة", "الحكم", "الدليل"], "rows": [
+            [txt(r.get("issue")), txt(r.get("ruling")), txt(r.get("evidence"))] for r in left_rulings]}})
+    terms = [{"word": txt(t.get("term")), "meaning": txt(t.get("meaning"))} for t in doc.get("terms") or [] if isinstance(t, dict) and txt(t.get("term"))]
+    qs = [q if isinstance(q, dict) else {"q": q, "a": ""} for q in doc.get("questions") or []]
+    pack = {"title": txt(doc.get("series") or doc.get("title") or doc.get("ai_title")), "subtitle": txt(doc.get("ai_title") or doc.get("title")),
+            "level": "", "goals": [txt(x) for x in (doc.get("key_points") or [])[:5]], "teacher_timing": "", "matn": [], "matn_parts": [],
+            "sections": secs, "words_slide": terms[:8], "glossary": terms, "fawaid": [txt(b) for b in doc.get("benefits") or [] if txt(b)],
+            "questions": [{"q": txt(q.get("q")), "a": txt(q.get("a"))} for q in qs if txt(q.get("q"))],
+            "recap": doc.get("recap") if isinstance(doc.get("recap"), dict) else None,
+            "research": doc.get("research") if (doc.get("research") or {}).get("items") else None,
+            "tashkil": doc.get("tashkil") or [], "lesson": doc.get("lesson") or 1, "video_id": doc.get("video_id") or "", "quick": True}
+    code_rules(pack, rep)
+    return pack, rep
 
 
 def rerender(pid: str, note=lambda s: None) -> dict:
@@ -874,7 +986,7 @@ class PackJobs:
                         src.setdefault("title", sj.get("title") or "")
                     else:
                         continue
-                if not src.get("video_id") or not study.load_cached(src["video_id"]):
+                if not src.get("video_id") or not _transcript(src["video_id"]):
                     if time.time() - j["created"] > 6 * 3600:
                         j.update(status="error", error="The lesson was not written out in 6 hours.")
                         self._save(j)

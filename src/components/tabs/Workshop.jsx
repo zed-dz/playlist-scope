@@ -4,6 +4,8 @@ import Icon from '../Icon.jsx';
 import StudyCards from '../StudyCards.jsx';
 import { friendly } from '../Toast.jsx';
 import { useEngine, uploadForTranscription, transcribeJob } from '../../lib/engine.js';
+import { native } from '../../lib/native.js';
+import { transcript as hearFile, work } from '../../lib/phoneJobs.js';
 import { buildPayloadFromVideos } from '../../lib/ingest.js';
 import { fmtTime, download } from '../../lib/transcript.js';
 import { ocrImage, groundedSummary, meetingMinutes, checkClaim, guessLang, ts } from '../../lib/textTools.js';
@@ -107,28 +109,48 @@ export default function WorkshopTab({ data, toast, onAdded }) {
   const [upload, setUpload] = useState(null); // {name, stage, progress}
   const [upLang, setUpLang] = useState('auto');
   const fileInput = useRef(null);
+  // No PC: the cloud listens, and the phone's own model does it with no internet.
+  const hearHere = async (file, ac) => {
+    let path = null; work.other++;
+    const stop = () => native.stopAll(); ac.signal.addEventListener('abort', stop);
+    try {
+      if (native.ok) { setUpload({ name: file.name, stage: 'Saving the file on the phone', progress: 0 }); path = await native.saveBlob(file, file.name || 'media'); }
+      const r = await hearFile({ path, blob: path ? null : file, name: file.name, mime: file.type }, (s, p) => {
+        if (ac.signal.aborted) throw new Error('stopped');
+        setUpload(u => ({ ...(u || { name: file.name }), stage: s.replace(/[\s…]*\d+%/, ''), progress: p || 0 }));
+      });
+      if (ac.signal.aborted) throw new Error('stopped');
+      if (!(r.text || '').trim() && !r.segments?.length) throw new Error('No speech was found in this file.');
+      const text = r.text || r.segments.map(s => s.text).join(' ');
+      return { id: `file-${hashText(file.name + text)}`, title: file.name.replace(/\.[^.]+$/, ''), source: r.heardOn === 'phone' ? 'phone' : 'whisper',
+        r: { text, segments: r.segments || [], duration: r.duration || 0, lang: !r.lang || r.lang === 'auto' ? guessLang(text) : r.lang } };
+    } finally { work.other--; ac.signal.removeEventListener('abort', stop); if (path) native.deleteFile(path); }
+  };
+  const hearOnPc = async (file, ac) => {
+    const up = await uploadForTranscription(file, { language: upLang, signal: ac.signal, onProgress: p => setUpload(u => ({ ...u, progress: p })) });
+    let job = up.job;
+    while (!['done', 'error', 'canceled'].includes(job.status)) {
+      if (ac.signal.aborted) throw new Error('stopped');
+      setUpload(u => ({ ...u, stage: job.stage === 'transcribing' || job.status === 'running' ? 'Transcribing' : 'Waiting', progress: job.progress || 0 }));
+      await new Promise(r => setTimeout(r, 1500));
+      job = await transcribeJob(job.id);
+    }
+    if (job.status !== 'done') throw new Error(job.error || 'Transcription failed.');
+    return { id: up.video_id, title: up.title, source: 'whisper', r: job.result };
+  };
   const transcribeFile = async (file) => {
     if (!file) return;
     setError(''); setUpload({ name: file.name, stage: 'Uploading', progress: 0 });
     const ac = new AbortController(); abortRef.current = ac;
     try {
-      const up = await uploadForTranscription(file, { language: upLang, signal: ac.signal, onProgress: p => setUpload(u => ({ ...u, progress: p })) });
-      let job = up.job;
-      while (!['done', 'error', 'canceled'].includes(job.status)) {
-        if (ac.signal.aborted) throw new Error('stopped');
-        setUpload(u => ({ ...u, stage: job.stage === 'transcribing' || job.status === 'running' ? 'Transcribing' : 'Waiting', progress: job.progress || 0 }));
-        await new Promise(r => setTimeout(r, 1500));
-        job = await transcribeJob(job.id);
-      }
-      if (job.status !== 'done') throw new Error(job.error || 'Transcription failed.');
-      const r = job.result;
+      const up = engine.online ? await hearOnPc(file, ac) : await hearHere(file, ac), r = up.r;
       const video = {
-        id: up.video_id, title: up.title, uploader: 'You', url: '', thumbnail: null,
+        id: up.id, title: up.title, uploader: 'You', url: '', thumbnail: null,
         duration: r.duration, duration_hms: r.duration ? fmtTime(r.duration) : '',
-        content_lang: r.lang, transcript: r.text, transcript_lang: r.lang, transcript_source: 'whisper',
+        content_lang: r.lang, transcript: r.text, transcript_lang: r.lang, transcript_source: up.source,
         segments: r.segments, bullets: [], tools_mentioned: [], description_links: [], source: 'upload',
       };
-      const payload = buildPayloadFromVideos([video], up.title, { id: up.video_id, url: '' });
+      const payload = buildPayloadFromVideos([video], up.title, { id: up.id, url: '' });
       payload.synthesis_md = `# ${up.title}\n\n_Your file, transcribed on ${new Date().toLocaleDateString()}_`;
       setUpload(u => ({ ...u, stage: 'Done', progress: 1 }));
       toast?.push('Transcribed. Opening it…', { type: 'success' });
@@ -157,17 +179,17 @@ export default function WorkshopTab({ data, toast, onAdded }) {
       {/* ---------------- transcribe a file */}
       {tool === 'transcribe' && <section className="card p-4">
         <h3 className="ws-h">Transcribe your own audio or video</h3>
-        {!engine.online
-          ? <p className="text-sm" style={{ color: 'var(--text-2)' }}>This needs the engine. Open the app from the "Playlist Scope" shortcut on the PC, or connect a server in the Downloads tab.</p>
-          : <>
-            <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>MP3, WAV, M4A, MP4, MKV… up to 4 GB. The file is kept in your Downloads folder, and the transcript opens as a new item, ready for تفريغ, Ask and study cards.</p>
+        <>
+            <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>{engine.online
+              ? 'MP3, WAV, M4A, MP4, MKV… up to 4 GB. The file is kept in your Downloads folder, and the transcript opens as a new item, ready for تفريغ, Ask and study cards.'
+              : 'MP3, WAV, M4A, MP4… The cloud listens. With no internet, the phone listens with its offline pack.'}</p>
             <div className="flex flex-wrap items-center gap-2">
-              <select className="input-base" value={upLang} onChange={e => setUpLang(e.target.value)} style={{ width: 'auto' }}>
+              {engine.online && <select className="input-base" value={upLang} onChange={e => setUpLang(e.target.value)} style={{ width: 'auto' }}>
                 <option value="auto">Language: auto</option>
                 <option value="ar">العربية</option>
                 <option value="en">English</option>
                 <option value="fr">Français</option>
-              </select>
+              </select>}
               <input ref={fileInput} type="file" accept="audio/*,video/*,.mkv" hidden onChange={e => transcribeFile(e.target.files?.[0])} />
               <button className="btn-primary" disabled={!!upload && upload.stage !== 'Done'} onClick={() => fileInput.current?.click()}><Icon name="upload" size={14} /> Choose a file</button>
               {upload && upload.stage !== 'Done' && <button className="btn-ghost" onClick={() => abortRef.current?.abort()}><Icon name="x" size={14} /> Stop</button>}
@@ -176,7 +198,7 @@ export default function WorkshopTab({ data, toast, onAdded }) {
               <div className="text-xs mb-1" style={{ color: 'var(--text-2)' }}>{upload.name} · {upload.stage} {Math.round((upload.progress || 0) * 100)}%</div>
               <div className="tf-bar"><div style={{ width: `${Math.round((upload.progress || 0) * 100)}%` }} /></div>
             </div>}
-          </>}
+          </>
       </section>}
 
       {/* ---------------- OCR */}
