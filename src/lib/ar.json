@@ -107,6 +107,24 @@
 "صفحتان",
 "صفحات",
 "صفحة"
+],
+"view": [
+"قول واحد",
+"قولان",
+"أقوال",
+"قولًا"
+],
+"quote": [
+"نقل واحد",
+"نقلان",
+"نقول",
+"نقلًا"
+],
+"scholar": [
+"عالم واحد",
+"عالمان",
+"علماء",
+"عالمًا"
 ]
 },
 "Today": "اليوم",
@@ -1310,7 +1328,7 @@
 "Comments · {}": "التعليقات · {}",
 "Links": "الروابط",
 "#{} of {}": "#{} من {}",
-"{} views": "{} مشاهدة",
+"{} views": "{1#view}",
 "Hide player": "أخفِ المشغّل",
 "Show player": "أظهر المشغّل",
 "Remove bookmark": "أزل العلامة",
@@ -1760,5 +1778,28 @@
 "This sound is in Telegram. Log in once on this phone: Add, then Telegram.": "هذا الصوت في تيليجرام. سجّل الدخول مرة واحدة على هذا الهاتف: إضافة، ثم تيليجرام.",
 "The sound did not arrive. Try again.": "لم يصل الصوت. حاول مرة أخرى.",
 "The sound file is not on this phone any more. Get it again.": "ملف الصوت لم يعد على هذا الهاتف. اجلبه مرة أخرى.",
-"Also make notes": "واصنع مذكرة أيضًا"
+"Also make notes": "واصنع مذكرة أيضًا",
+"Study a question": "تصوير المسائل",
+"The views, the evidence and the answers, from the books": "الأقوال والأدلة والردود من كتب أهل العلم",
+"Being made now…": "تُجهَّز الآن…",
+"Which question?": "ما المسألة؟",
+"Lay it out": "صوِّر المسألة",
+"It reads about 90 books and checks every quote. This takes 5 to 10 minutes.": "يقرأ البرنامج نحو 90 كتابًا ويراجع كل نقل. يحتاج من 5 إلى 10 دقائق.",
+"You can close the app.": "يمكنك إغلاق التطبيق.",
+"Keep the app open.": "أبقِ التطبيق مفتوحًا.",
+"Your answer is ready.": "جوابك جاهز.",
+"The مسألة is ready.": "المسألة جاهزة.",
+"Delete this page": "حذف هذه الصفحة",
+"Delete this page and its answers? This cannot be undone.": "تُحذف هذه الصفحة وأجوبتها؟ لا يمكن التراجع.",
+"Ask about this question": "اسأل عن هذه المسألة",
+"Write a مسألة, for example: القصر في السفر": "اكتب مسألة، مثل: القصر في السفر",
+"This needs the internet. The pages you have open without it.": "هذا يحتاج الإنترنت. الصفحات التي عندك تُفتح بدونه.",
+"This page is not on this phone. Turn the PC on once, then it is kept here.": "هذه الصفحة ليست على هذا الهاتف. شغّل الحاسوب مرة واحدة، ثم تبقى هنا.",
+"There is not enough space on this phone.": "لا توجد مساحة كافية على هذا الهاتف.",
+"This is not a question of the Sharia. Write a مسألة, for example: القصر في السفر": "ليست هذه مسألة شرعية. اكتب مسألة، مثل: القصر في السفر",
+"The library did not answer. Check the internet and try again.": "لم تُجب المكتبة. تحقق من الإنترنت ثم أعد المحاولة.",
+"The books on our list hold too little about this. Write the مسألة in the words of the fiqh books and try again.": "في الكتب التي نقرؤها القليل عن هذا. اكتب المسألة بألفاظ كتب الفقه ثم أعد المحاولة.",
+"No text passed the checks for this مسألة. Write it in other words and try again.": "لم يجتز المراجعةَ أي نص في هذه المسألة. اكتبها بلفظ آخر ثم أعد المحاولة.",
+"{} quotes": "{1#quote}",
+"{} scholars": "{1#scholar}"
 }

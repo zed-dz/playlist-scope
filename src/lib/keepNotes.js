@@ -164,7 +164,9 @@ export async function exportFile() {
   for (const r of await listNotes()) { const { audio, kept, ...row } = r; notes.push({ row, html: await Storage.get(htmlKey(r.id)), doc: await Storage.get(jsonKey(r.id)) }); }
   const { listPacks, packBody } = await import('./phonePacks.js'), packs = [];
   for (const p of await listPacks()) if (p.from !== 'pc') { const { files, ...meta } = p; packs.push({ meta: { ...meta, files: {} }, body: await packBody(p.id) }); }   // the PC keeps its own packs
-  return { fahm: 1, at: Date.now(), notes, packs, progress: await loadProgress(), pc: (await Shared.get('ps:learn:pc')) || [] };
+  const { listHere, bodyHere } = await import('./masail.js'), masail = [];
+  for (const r of await listHere()) if (r.from !== 'pc') masail.push({ row: r, m: await bodyHere(r.id) });
+  return { fahm: 1, at: Date.now(), notes, packs, masail, progress: await loadProgress(), pc: (await Shared.get('ps:learn:pc')) || [] };
 }
 export async function importFile(text) {
   let d; try { d = JSON.parse(text); } catch { d = null; }
@@ -178,6 +180,10 @@ export async function importFile(text) {
   if (Array.isArray(d.packs) && d.packs.length) {
     const { listPacks, savePack } = await import('./phonePacks.js'), old = new Map((await listPacks()).map(p => [p.id, p.made]));
     for (const p of d.packs) if (p?.meta?.id && p.body?.deck && (old.get(p.meta.id) || 0) < p.meta.made) await savePack({ ...p.meta, kind: 'pack' }, p.body);
+  }
+  if (Array.isArray(d.masail) && d.masail.length) {
+    const { listHere, keepHere } = await import('./masail.js'), old = new Map((await listHere()).map(r => [r.id, r.at]));
+    for (const x of d.masail) if (/^m-[0-9a-f]{12}$/.test(x?.row?.id) && x.m?.quotes && (old.get(x.row.id) || 0) < x.row.at) await keepHere(x.row, x.m);
   }
   if (d.progress) await saveProgress(d.progress);
   if (Array.isArray(d.pc) && d.pc.length && !((await Shared.get('ps:learn:pc')) || []).length) await setPc(d.pc);

@@ -1700,6 +1700,59 @@ def _pack_name(pid: str, kind: str, ext: str) -> str:
                              "topic": doc.get("ai_title"), "title": doc.get("title") or src.get("title") or r.get("title")}, kind, ext)
 
 
+# ------------------------------------------------------------ تصوير المسائل (one question of the Sharia, from the books)
+import masala  # noqa: E402
+
+masail = masala.Jobs() if os.environ.get("PS_NO_QUEUE") != "1" or os.environ.get("PS_MASAIL") == "1" else None
+
+
+@app.get("/api/masail")
+def masala_list():
+    return {"items": masala.listing(), "jobs": masail.list() if masail else []}
+
+
+@app.post("/api/masail")
+async def masala_make(request: Request):
+    """{text}: a new مسألة. {text, id}: a question about a saved one."""
+    d = await request.json()
+    try:
+        return masail.add(str(d.get("text") or ""), str(d.get("id") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/masail/take")
+async def masala_take(request: Request):
+    try:
+        return masala.take(await request.json())
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise HTTPException(400, f"This مسألة could not be read: {e}")
+
+
+@app.post("/api/masail/job/{jid}/stop")
+def masala_stop(jid: str):
+    if masail:
+        masail.stop(jid)
+    return {"ok": True}
+
+
+@app.get("/api/masail/{mid}")
+def masala_get(mid: str):
+    m = masala.load(mid)
+    if not m:
+        raise HTTPException(404, "unknown مسألة")
+    return m
+
+
+@app.delete("/api/masail/{mid}")
+def masala_delete(mid: str):
+    try:
+        masala.delete(mid)
+    except KeyError:
+        raise HTTPException(400, "bad id")
+    return {"ok": True}
+
+
 # ------------------------------------------------------------ follow (new uploads of a channel or playlist)
 import follow  # noqa: E402
 

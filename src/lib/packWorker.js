@@ -7,12 +7,14 @@ import doubtsSrc from '../../engine/doubts.py?raw';
 import librarySrc from '../../engine/library.py?raw';
 import researchSrc from '../../engine/research.py?raw';
 import hadithSrc from '../../engine/hadith_check.py?raw';
+import masalaSrc from '../../engine/masala.py?raw';
+import ferkousSrc from '../../engine/ferkous.json?raw';
 import renderSrc from '../../engine/pack_render.py?raw';
 import fontsSrc from '../../engine/pack_fonts.py?raw';
 import packSrc from '../../engine/lesson_pack.py?raw';
 import styleSrc from '../../engine/pack_style.css?raw';
 
-const FILES = { 'study.py': studySrc, 'aitext.py': aitextSrc, 'doubts.py': doubtsSrc, 'library.py': librarySrc, 'research.py': researchSrc, 'hadith_check.py': hadithSrc,
+const FILES = { 'study.py': studySrc, 'aitext.py': aitextSrc, 'doubts.py': doubtsSrc, 'library.py': librarySrc, 'research.py': researchSrc, 'hadith_check.py': hadithSrc, 'masala.py': masalaSrc, 'ferkous.json': ferkousSrc,
   'pack_render.py': renderSrc, 'pack_fonts.py': fontsSrc, 'lesson_pack.py': packSrc, 'pack_style.css': styleSrc };
 
 // Stand-ins for the PC-only modules. Every good answer is kept (`remember`), so a stopped pack goes on from there.
@@ -67,9 +69,10 @@ class ProviderError(Exception):
     pass
 def _whole(t):
     """The reply holds one whole JSON object. Only then it is kept: a cut-off reply is asked again next time."""
-    a, b = t.find("{"), t.rfind("}")
+    bare = re.sub(r"^\\s*\x60*(json)?\\s*", "", t).startswith("[")
+    a, b = (t.find("["), t.rfind("]")) if bare else (t.find("{"), t.rfind("}"))
     try:
-        return isinstance(json.loads(re.sub(r",\\s*([}\\]])", r"\\1", t[a:b + 1])), dict)
+        return isinstance(json.loads(re.sub(r",\\s*([}\\]])", r"\\1", t[a:b + 1])), list if bare else dict)
     except ValueError:
         return False
 def _answer(k, r):
@@ -132,8 +135,24 @@ const RUN = `
 import json, library, lesson_pack, pack_render, research
 library.URL = fahmjs.LIBRARY
 
+def _site(url):
+    """A page of Sheikh Ferkous's site, read by the phone app itself. Empty when it cannot: then the page shows the title and the link."""
+    try:
+        from pyodide.ffi import run_sync, can_run_sync
+        return run_sync(fahmjs.site(url)) if can_run_sync() else ""
+    except Exception:
+        return ""
+library.web = _site
+
 def fahm_make(job_json):
     j = json.loads(job_json)
+    if j.get("masala"):
+        import masala
+        m = masala.ask(j["m"], j["masala"], fahmjs.note) if j.get("m") else masala.build(j["masala"], fahmjs.note)
+        if j.get("old"):
+            old = j["old"] if j["old"]["id"] == m["id"] else None
+            m = masala.merge(m, old) if old else m
+        return json.dumps({"m": m, "row": masala.row(m)}, ensure_ascii=False)
     doc = j.get("doc") or {}
     if j.get("pack"):                       # draw a finished pack again
         pack, rep = j["pack"], j["report"]
@@ -168,7 +187,9 @@ function http(method, url, body, ms) {
   } catch { return [0, '']; }
 }
 
+const waiting = new Map(); let asks = 0;      // pages asked from the app itself
 self.onmessage = async (e) => {
+  if (e.data.page) { const [n, text] = e.data.page; waiting.get(n)?.(text || ''); waiting.delete(n); return; }
   const { job, cache, base, cloud, mushaf } = e.data;
   try {
     const { loadPyodide } = await import(/* @vite-ignore */ `${base}pyodide.mjs`);
@@ -180,6 +201,7 @@ self.onmessage = async (e) => {
       recall: (k) => kept[k] || '',
       remember: (k, v) => { kept[k] = v; self.postMessage({ keep: [k, v] }); },
       http,
+      site: (url) => new Promise((ok) => { const n = ++asks; waiting.set(n, ok); self.postMessage({ site: [n, url] }); }),
       httpMany: async (url, bodies, got) => {
         const all = JSON.parse(bodies); let next = 0;
         const one = async () => {

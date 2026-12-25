@@ -128,3 +128,5 @@ Every file goes to `Downloads/Fahm`. An older file is never overwritten. Events 
 - `PSNative.hold(job, title)` / `release(job)`: Android keeps the app awake while the page works. `job` starts with `hold:`.
 - Notes of kind `pack` = slides and a guidebook, `op` = a change made while the PC was off (`src/lib/ops.js` sends it later).
 - `gradle -PpsAbi=x86_64` builds a test APK for an emulator. The normal APK is arm64.
+- `PSNative.readPage(job, url)` (bridge 10) -> `{text}`: one fatwa page of `https://ferkous.app/home/index.php?q=fatwa-<number>`, and no other address. The phone reads it itself; the server never does.
+- Notes of kind `masala` = a page of تصوير المسائل (JSON of `engine/masala.py`; `src/lib/masail.js` keeps and syncs it).

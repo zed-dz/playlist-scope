@@ -42,7 +42,7 @@ export async function removePack(id) {
 
 // ------------------------------------------------------------ making
 /** Runs the Python in its own worker. -> {pack, report, deck, guide, reportHtml} */
-function runWorker(job, { cache = {}, keep, stage, jobId, mushaf }) {
+export function runWorker(job, { cache = {}, keep, stage, jobId, mushaf }) {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./packWorker.js', import.meta.url), { type: 'module' });
     const end = (f, v) => { w.terminate(); onStop(jobId, null); f(v); };
@@ -50,6 +50,7 @@ function runWorker(job, { cache = {}, keep, stage, jobId, mushaf }) {
     w.onerror = (e) => end(reject, new Error(e.message || 'The pack could not be made.'));
     w.onmessage = ({ data }) => {
       if (data.note) { try { stage(data.note); } catch (e) { end(reject, e); } }
+      else if (data.site) native.readPage(data.site[1]).catch(() => '').then(t => w.postMessage({ page: [data.site[0], t] }));
       else if (data.keep) keep?.(data.keep[0], data.keep[1]);
       else if (data.done) end(resolve, data.done);
       else if (data.error) end(reject, new Error(data.error));

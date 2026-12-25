@@ -707,7 +707,7 @@ class MainActivity : Activity() {
         }
 
         // ---------------------------------------------------------------- contract v2
-        @JavascriptInterface fun bridgeVersion(): Int = 9
+        @JavascriptInterface fun bridgeVersion(): Int = 10
 
         /** Review progress and the small lesson copies: the same for the PC's page and the bundled app. */
         @JavascriptInterface fun kvGet(key: String): String = Files.kvGet(key)
@@ -745,6 +745,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun sttWithModel(job: String, path: String, lang: String, modelId: String) = Stt.run(job, path, lang, modelId)
         /** The sound of any video link. Event done {path,name,mime,title,uploader,duration,description,link,id,site}. */
         @JavascriptInterface fun grab(job: String, url: String) = Grab.run(job, url)
+        /** One fatwa page of ferkous.app, for a مسألة. done {text}. No other site. */
+        @JavascriptInterface fun readPage(job: String, url: String) = Grab.page(job, url)
         /** The video itself (or its sound) into Downloads/Fahm (Fetch.kt). A stopped one goes on from its part with the same key. */
         @JavascriptInterface fun fetchVideo(job: String, url: String, opts: String) = Fetch.run(job, url, opts)
         /** The videos of a playlist or channel link. done {title, entries}. */

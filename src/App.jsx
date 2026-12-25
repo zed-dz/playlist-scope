@@ -34,6 +34,7 @@ const LibraryView = later(() => import('./components/tabs/Library.jsx'));
 const DownloadsTab = later(() => import('./components/tabs/Downloads.jsx'));
 const WorkshopTab = later(() => import('./components/tabs/Workshop.jsx'));
 const TelegramTab = later(() => import('./components/tabs/Telegram.jsx'));
+const Masail = later(() => import('./components/Masail.jsx'));
 const VideoModal = later(() => import('./components/modal/VideoModal.jsx'));
 const AddModal = later(() => import('./components/modal/AddModal.jsx'));
 const AskPlaylistModal = later(() => import('./components/modal/AskPlaylistModal.jsx'));
@@ -556,6 +557,8 @@ function AppShell() {
             onDownload={(url) => { setDownloadUrl(url); setTab('downloads'); }}
             more={{ library, activeTitle: hasData ? data.meta.playlist_title : '', onSettings: () => setSettingsOpen(true), onWatch: () => setWatchOpen(true) }} />
         </div>
+        {/* here, not in the study screen: an open page stays open when the PC goes on or off */}
+        <div className="tgx-panel" hidden={tab !== 'today'}><Caught at="masail"><Suspense fallback={null}><Masail toast={toast} /></Suspense></Caught></div>
         <Caught at={tab}><Suspense fallback={Wait}>
         {!loadingActive && hasData && tab === 'briefing' && (
           <BriefingTab data={data} onOpenVideo={setOpenVideo} onAskPlaylist={() => setAskOpen(true)}

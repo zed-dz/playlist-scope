@@ -21,7 +21,7 @@ from pathlib import Path
 
 import config
 
-FOLDERS = ("transcripts", "study", "research", "packs", "phone-notes")
+FOLDERS = ("transcripts", "study", "research", "packs", "phone-notes", "masail")
 FILES = ("review.json", "settings.json", "follow.json", "downloads.json", "checked_hadith.json", "hadith_grades.json")
 SKIP = {"_mushaf.json", "_quran.json"}      # downloaded again by itself
 STATE = "backup.json"

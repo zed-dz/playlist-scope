@@ -128,3 +128,9 @@
 .ask-go { display: flex; gap: 8px; } .ask-go .btn-primary { flex: 1; } .ask-go .btn-ghost { min-height: 48px; }
 .ask-r { display: flex; flex-wrap: wrap; gap: 8px; } .ask-r .sx-kind { flex-basis: 100%; } .ask-b { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border-radius: 22px; border: 1px solid var(--border-strong); background: var(--bg-1); color: var(--text-0); font-size: .9rem; text-align: start; cursor: pointer; } .ask-b svg { color: var(--accent); flex: none; } .ask-own { display: inline-flex; align-items: center; max-width: 100%; }
 .ask-note { min-height: 45vh; }
+.msl-tile { width: 100%; margin-top: 10px; }
+.msl form { display: grid; gap: 10px; } .msl form .btn-primary { min-height: 48px; justify-content: center; } .msl .input-base { font-size: 1.05rem; min-height: 48px; }
+.msl > .msl-work { flex: none; margin: 4px 0; } .msl-ideas { display: grid; gap: 8px; }
+.msl-work { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex: 1; min-width: 0; } .msl-work .stx-busy { margin: 0; min-width: 0; } .msl-work b, .msl-work small { display: block; } .msl-work small { color: var(--text-2); } .msl-work > button { min-height: 44px; flex: none; }
+.msl-list .stx-ask { grid-column: 1 / -1; }
+.msl-ask { display: flex; gap: 8px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg-0); } .msl-ask .input-base { flex: 1; min-width: 0; min-height: 46px; font-size: 1rem; } .msl-ask .btn-primary { min-height: 46px; flex: none; }

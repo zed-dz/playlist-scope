@@ -64,6 +64,7 @@ TASKS = {
     "pack":      {"label": "Lesson pack (slides + guidebook)", "wq": 3.0, "ws": 0.4, "wc": 1.0, "arabic": True, "min_q": 8, "long": True},
     "proofread": {"label": "Proofreading (spelling, grammar, rules)", "wq": 3.5, "ws": 0.4, "wc": 0.6, "arabic": True, "min_q": 8, "long": False},
     "research":  {"label": "Research in the books (plan + pick quotes)", "wq": 2.0, "ws": 1.2, "wc": 1.5, "arabic": True, "min_q": 6, "long": False},
+    "masala":    {"label": "A question laid out from the books (تصوير المسائل)", "wq": 3.5, "ws": 0.6, "wc": 0.6, "arabic": True, "min_q": 8, "long": True},
     "ocr":       {"label": "Reading pictures and scans", "wq": 2.5, "ws": 1.0, "wc": 1.0, "arabic": True, "min_q": 6, "long": True, "vision": True},
     "polish":    {"label": "Cleaning transcript lines", "wq": 1.5, "ws": 1.5, "wc": 2.0, "arabic": True, "min_q": 5, "long": True},
     "translate": {"label": "Translation", "wq": 2.0, "ws": 1.2, "wc": 1.5, "arabic": True, "min_q": 6, "long": True},

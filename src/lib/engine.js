@@ -358,6 +358,16 @@ export const packApi = {
   fileUrl: (id, name, download = false) => withToken(`${ENGINE_BASE}/api/pack/${encodeURIComponent(id)}/file/${encodeURIComponent(name)}${download ? '?download=1' : ''}`),
 };
 
+// تصوير المسائل: one question of the Sharia, laid out from the books
+export const masailApi = {
+  list: () => eFetch('/api/masail'),
+  make: (text, id = '') => eFetch('/api/masail', { method: 'POST', body: { text, id } }),
+  get: (id) => eFetch(`/api/masail/${encodeURIComponent(id)}`),
+  take: (m) => eFetch('/api/masail/take', { method: 'POST', body: m }),
+  stop: (job) => eFetch(`/api/masail/job/${encodeURIComponent(job)}/stop`, { method: 'POST' }),
+  remove: (id) => eFetch(`/api/masail/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+};
+
 // Follow a Telegram channel or a YouTube channel / playlist: the PC checks for new uploads
 export const followApi = {
   list: () => eFetch('/api/follow'),

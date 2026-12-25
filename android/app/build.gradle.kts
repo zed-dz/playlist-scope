@@ -12,8 +12,8 @@ val shellDir = file(
 )
 val shellOut = layout.buildDirectory.dir("generated/shell-assets")
 
-val copyShell by tasks.registering(Copy::class) {
-    description = "Copies the web app (dist/) into the APK assets under shell/"
+val copyShell by tasks.registering(Sync::class) {
+    description = "Puts the web app (dist/) in the APK assets under shell/, and takes the files of older builds away"
     into(shellOut.map { it.dir("shell") })
     if (shellDir.resolve("index.html").exists()) {
         from(shellDir)
@@ -29,8 +29,8 @@ android {
         applicationId = "com.zeddz.playlistscope"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "3.4"
+        versionCode = 8
+        versionName = "3.5"
         // The Mi 9T and every phone this is for are 64-bit ARM; keeps the APK small.
         ndk { abiFilters += listOf((project.findProperty("psAbi") as String?) ?: "arm64-v8a") }
     }

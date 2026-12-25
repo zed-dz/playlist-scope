@@ -117,6 +117,22 @@ object Grab {
         } finally { mine?.delete() }
     }
 
+    private val FATWA = Regex("^https://ferkous\\.app/home/index\\.php\\?q=fatwa-[A-Za-z0-9_-]{1,40}$")
+
+    /** A public fatwa page of Sheikh Ferkous's site, read once for the student who asks. */
+    fun page(job: String, url: String) {
+        if (!FATWA.matches(url)) { Hub.emit(job, "error", mapOf("message" to "not a fatwa page")); return }
+        Hub.io.execute {
+            try {
+                val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 15_000; c.readTimeout = 30_000
+                c.setRequestProperty("User-Agent", "Fahm-study-app/1.0")
+                if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+                Hub.emit(job, "done", mapOf("text" to c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }.take(1_500_000)))
+            } catch (e: Throwable) { Hub.emit(job, "error", mapOf("message" to why(e))) }
+        }
+    }
+
     private fun fetch(job: String, url: String, dir: File): String {
         dir.deleteRecursively(); dir.mkdirs()
         val r = YoutubeDLRequest(url)

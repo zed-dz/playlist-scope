@@ -245,7 +245,7 @@ await test('following: the first look adds nothing, then only the new ones, olde
 });
 T.done = []; globalThis.window.PSNative = (() => { const m = new Map(); return { notePut: (id, x) => { m.set(id, { ...JSON.parse(x), id }); return true; }, noteList: () => JSON.stringify([...m.values()]), noteDelete: (id) => m.delete(id) }; })();
 const O = await load('src/lib/ops.js', { 'engine.js': `const t = globalThis.__t; const go = async (...a) => { if (t.pc) throw Object.assign(new Error('x'), { status: t.pc }); t.done.push(a); };
-  export const eFetch = (u, o) => go('fix', u, o.body); export const studyApi = { control: (id, w) => go(w, id), remake: (id) => go('remake', id) }; export const packApi = { remove: (id) => go('unpack', id) };` });
+  export const eFetch = (u, o) => go('fix', u, o.body); export const studyApi = { control: (id, w) => go(w, id), remake: (id) => go('remake', id) }; export const packApi = { remove: (id) => go('unpack', id) }; export const masailApi = { remove: (id) => go('unmasala', id) };` });
 await test('changes made with the PC off reach it in order; a PC that is off keeps them; a lesson that is gone does not block', async () => {
   O.addOp('fix', 'a', { pick: 'x' }); O.addOp('delete', 'b'); O.addOp('unpack', 'c');
   T.pc = 503; await assert.rejects(O.runOps()); assert.equal(T.done.length, 0);

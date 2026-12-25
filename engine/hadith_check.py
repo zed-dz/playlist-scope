@@ -141,7 +141,7 @@ def _places(phrase: str, timeout: float) -> list[tuple[int, int]]:
     if r is None:
         raise Offline("the library did not answer")
     ids = {name: b for b, name in SUNAN.items()}
-    return [(ids[w["book"]], w["number"]) for w in r.get("found") or [] if w.get("book") in ids and isinstance(w.get("number"), int)]
+    return [(ids[w["book"]], w["number"]) for w in [*(r.get("found") or []), *(r.get("near") or [])] if w.get("book") in ids and isinstance(w.get("number"), int)]
 
 
 def _is_part(said: str, matn: str) -> bool:

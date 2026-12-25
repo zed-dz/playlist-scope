@@ -60,6 +60,7 @@ The public site still works without the engine, using the cloud features below.
 
 Tools that work on any text, picture or file (ideas from Arabic study tools such as Sana):
 
+- **Study a question (تصوير المسائل)**: write a fiqh or aqida question. The app reads about 90 books and lays out the views and who held them, the evidence and the answers, the chains and gradings, ijma, and the choice of each scholar in his own words. Every quote is checked against its book and carries its place. Ask more about it ("what did Ibn Taymiyyah choose?") and get quotes only. Works on the PC and on the phone alone. Code: `engine/masala.py`, `src/lib/masalaPage.js`.
 - **Transcribe a file**: upload your own MP3/WAV/M4A/MP4/MKV (engine needed). It becomes a library item with player, تفريغ, Ask and Study.
 - **Text from pictures**: Arabic-aware OCR (keeps harakat and right-to-left order) through the vision AI cascade.
 - **Summary**, **Study cards**, **Meeting minutes**, **Check a claim**: on pasted text, OCR text or any video transcript.

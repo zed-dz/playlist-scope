@@ -145,6 +145,8 @@ export const native = {
   // The app has its own video reader (YouTube, TikTok, Instagram, Facebook, X… any link).
   get canGrab() { return this.ok && typeof N().grab === 'function'; },
   grab(url, onProgress) { return run('grab', (job) => N().grab(job, url), onProgress); },
+  // A page of a scholar's site, read by the phone itself (bridge 10). '' when this app cannot.
+  readPage(url) { return this.ok && typeof N().readPage === 'function' ? run('page', (job) => N().readPage(job, url)).then(d => d.text || '') : Promise.resolve(''); },
   // The phone's own voice (offline when the Arabic voice is installed in Android).
   get canSpeak() { return this.ok && typeof N().speak === 'function'; },
   speak(text, lang, rate = 1) { return run('say', (job) => N().speak(job, text, lang, rate)); },

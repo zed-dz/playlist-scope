@@ -97,16 +97,45 @@ export function inHadith(said, printed) {
   for (let i = 0; i < w.length && w.length - i > best; i++) while (i + best < w.length && printed.includes(` ${w.slice(i, i + best + 1).join(' ')} `)) best++;
   return { run: best, share: w.length ? best / w.length : 0 };
 }
+// «وتقرؤون» and «تقرءون» are one word; «قال ﷺ (عز وجل)» in the middle is not a part of the wording
+const GLOSS = new Set(['عز', 'جل', 'وجل', 'تعالي']);
+const toks = (s) => bare(s).split(' ').map(w => w.replace(/^[وف](?=.{3,})/, '').replace(/وو/g, 'و')).filter(w => w && !GLOSS.has(w));
+const HARD = new Set(['لا', 'لم', 'لن', 'ليس', 'غير', 'الا', 'ما', 'انما', 'سوي']);
+const edits = (x, y) => {      // how many letters differ
+  let row = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) { const next = [i]; for (let j = 1; j <= y.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1)); row = next; }
+  return row[y.length];
+};
+/** Is the WHOLE wording there, in order? One word in ten may be spelled another way («تقرؤن»); no word may be missing.
+ *  A half match is another wording: «وإذا قرأ فأنصتوا» is not in al-Bukhari because the words before it are. */
+export function wholeIn(said, printed) {
+  const a = toks(said), b = toks(printed), n = a.length, may = Math.floor(n / 10), span = Math.ceil(n * 1.4) + 4;
+  if (n < 3) return false;
+  for (let s = 0; s < b.length; s++) {
+    if (!a.slice(0, may + 1).includes(b[s])) continue;
+    const c = b.slice(s, s + span), t = Array.from({ length: n + 1 }, () => new Uint16Array(c.length + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = c.length - 1; j >= 0; j--) t[i][j] = a[i] === c[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    if (n - t[0][0] > may) continue;
+    let i = 0, j = 0, bad = false;
+    while (i < n) { if (j < c.length && a[i] === c[j]) { i++; j++; } else if (j < c.length && t[i][j + 1] >= t[i + 1][j]) j++; else { bad ||= HARD.has(a[i]) || !c.slice(Math.max(0, j - 2), j + 2).some(w => edits(w, a[i]) <= (a[i].length > 5 ? 2 : 1)); i++; } }
+    if (!bad) return true;
+  }
+  return false;
+}
+/** found: the whole wording stands there (with the grades). near: only a part of it (no grades: they are for another wording). */
 async function hadith(b) {
-  const said = String(b.text || '').slice(0, 1500), out = [], failed = [];
-  if (bare(said).split(' ').length < 4) return { found: [], failed };
+  const said = String(b.text || '').slice(0, 1500), out = [], near = [], failed = [];
+  if (bare(said).split(' ').length < 4) return { found: [], near, failed };
   await Promise.all(Object.keys(BOOKS).map(async (k) => {
     let rows; try { rows = await load(k); } catch { failed.push(k); return; }
-    const hit = rows.map(h => ({ h, ...inHadith(said, h.b) })).filter(x => (x.run >= 5 && x.share >= 0.55) || (x.run >= 4 && x.share >= 0.95)).sort((x, y) => y.run - x.run || (x.h.n || 9e9) - (y.h.n || 9e9))[0];
+    const rank = rows.map(h => ({ h, ...inHadith(said, h.b) })).filter(x => x.run >= 4).sort((x, y) => y.run - x.run || (x.h.n || 9e9) - (y.h.n || 9e9));
+    const hit = rank.slice(0, 60).find(x => wholeIn(said, x.h.t)), part = rank[0];
+    if (!hit && part && part.run >= 5 && part.share >= 0.4) near.push({ book: BOOKS[k], key: k, number: part.h.n, text: part.h.t, url: k === 'muslim' ? null : `https://sunnah.com/${k}:${part.h.n}` });
     if (hit) out.push({ book: BOOKS[k], key: k, number: hit.h.n, text: hit.h.t, share: +hit.share.toFixed(2), grades: hit.h.g, url: k === 'muslim' ? null : `https://sunnah.com/${k}:${hit.h.n}` });
   }));
   const order = Object.keys(BOOKS);
-  return { found: out.sort((x, y) => order.indexOf(x.key) - order.indexOf(y.key)), failed };
+  const by = (x, y) => order.indexOf(x.key) - order.indexOf(y.key);
+  return { found: out.sort(by), near: near.sort(by), failed };
 }
 
 const TAFSIR = { 15: ['جامع البيان', 'ابن جرير الطبري', 310, 59], 94: ['معالم التنزيل', 'البغوي', 516, 4], 14: ['تفسير القرآن العظيم', 'ابن كثير', 774, 0], 91: ['تيسير الكريم الرحمن', 'عبد الرحمن السعدي', 1376, 128] };

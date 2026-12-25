@@ -25,7 +25,7 @@ const fileOf = (html) => { const m = /<meta name="fahm-file" content="([^"]*)"/.
 /** A lesson over the app, so the app itself stays loaded and Close is instant.
  *  row: {id, title, file?, line?, place?}: notes made on the phone, and copies of the PC's lessons.
  *  With src it is a page of the PC (its address says the place: #go or #l12). noPdf: a page that has its own PDF. */
-export function Viewer({ row, onClose, html: given = row.html }) {
+export function Viewer({ row, onClose, html: given = row.html, foot = null, onMessage }) {
   const [html, setHtml] = useState(given || null);
   const [ready, setReady] = useState(false);
   const plain = !!row.html;                             // slides or a report: no place to keep
@@ -35,6 +35,7 @@ export function Viewer({ row, onClose, html: given = row.html }) {
   const now = useRef({ id: row.id, title: row.title }), askOn = useRef(false); askOn.current = !!asking;
   const frame = useRef(null), close = useRef(onClose);
   close.current = onClose;
+  const heard = useRef(onMessage); heard.current = onMessage;
   const [sound, setSound] = useState('');              // '' = none, 'can' = one tap gets it, 0..1 or null = on its way, 'here'
   const doc = useRef(null);
   useEffect(() => { if (!given && !src) (async () => {
@@ -58,6 +59,7 @@ export function Viewer({ row, onClose, html: given = row.html }) {
   useEffect(() => {
     const f = (e) => {
       if (e.source !== frame.current?.contentWindow) return;
+      heard.current?.(e.data || {});
       const m = e.data?.fahmMark, p = e.data?.fahmPlace;
       if (m && Number.isInteger(m.line)) saveProgress({ marks: { [`${row.id}:${m.line}`]: { at: Date.now(), id: row.id, line: m.line, text: String(m.text).slice(0, 1500), title: row.title, off: false } } });
       const x = e.data?.fahmFix;
@@ -84,7 +86,7 @@ export function Viewer({ row, onClose, html: given = row.html }) {
     seen.current = d;
     if (native.inApp) w.print = print;                                 // the page's own print button
     d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !d.querySelector('.fx:not([hidden])')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
-    if (plain) return;
+    if (plain) { if (row.jump) d.getElementById(row.jump)?.scrollIntoView(); return; }
     if (!src && d.querySelector('.player[hidden] #au')) {
       if (soundPath(row.id)) listen();
       d.addEventListener('click', (e) => { const t = e.target.closest?.('.ts'); if (t && d.querySelector('.player[hidden]')) listen(+t.dataset.t || 0); });
@@ -113,7 +115,7 @@ export function Viewer({ row, onClose, html: given = row.html }) {
   };
   const print = async () => {
     if (!native.inApp) { frame.current?.contentWindow?.print(); return; }
-    let page = html, at = src;
+    let page = row.print || html, at = src;
     if (src) { try { at = frame.current.contentWindow.location.href; } catch { /* another address: the first page */ } page = await fetch(at).then(r => r.text()).catch(() => ''); }
     if (page) native.printToPdf(page, fileOf(page) || row.file || row.title, row.id || at || row.title);
   };
@@ -136,6 +138,7 @@ export function Viewer({ row, onClose, html: given = row.html }) {
     {!ready && <p className="stx-busy stx-viewer-w"><span className="stx-spin" /> Opening…</p>}
     {(src || html) && <iframe ref={frame} title={row.title} onLoad={loaded} {...(src ? { src } : { srcDoc: html })} className={ready ? '' : 'wait'}
       sandbox="allow-scripts allow-modals allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads" />}
+    {foot}
   </div>;
 }
 
