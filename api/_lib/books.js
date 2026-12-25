@@ -96,7 +96,8 @@ export function fatwaText(html) {
 async function fatwa(b) {
   if (!/^fatwa-[A-Za-z0-9_-]{1,40}$/.test(b.id || '')) return null;
   const r = await get(FK + b.id); if (!r.ok) throw new Error(`ferkous ${r.status}`);
-  return { id: b.id, text: fatwaText(await r.text()), url: FK + b.id };
+  const html = await r.text(), text = fatwaText(html);
+  return { id: b.id, text, url: FK + b.id, ...(text ? {} : { seen: plain(html).slice(0, 160) }) };
 }
 
 // ------------------------------------------------------------ hadith: the book, the number, the grades
