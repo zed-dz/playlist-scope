@@ -835,7 +835,7 @@ PATH_CHECK = """المسألة: {title}
 
 {body}
 
-ok يكون true فقط إذا كان كل ما في الجملة موجودًا في نصوصها بمعناه: من قال، وماذا قال، وبم استدل، وأي قول يقوي الكلام أو يرد. لا يضر الاختصار، ويضر كل زيادة أو تعميم أو نسبة ليست في النصوص، وكل جملة لا يفهمها القارئ وحدها.
+ok يكون true فقط إذا كان كل ما في الجملة موجودًا في نصوصها بمعناه: من قال، وماذا قال، وبم استدل، وأي قول يقوي الكلام أو يرد. لا يضر الاختصار، ويضر كل زيادة أو تعميم أو نسبة ليست في النصوص، وكل جملة لا يفهمها القارئ وحدها. والجملة التي ينقض آخرها أولها، أو تصف القول بضد وصفه (مثل: «واجب يجوز تركه»)، فهي false.
 وإذا كتب قبل الجملة (القدر المشترك) فلا تكون true حتى يقول بها كل نص من نصوصها، لا بعضها، ولا يخالفها شيء من «نصوص سائر من رجح» المكتوبة تحتها. ولو خالفها عالم واحد في جزء منها فهي false، واذكره في why.
 أعد كائن JSON بهذا الشكل، لكل جملة سطر: {{"checks": [{{"id": "S1", "ok": true, "why": "ما الذي ليس في النصوص، إن كان false"}}]}}"""
 PATH_FIX = """
@@ -880,6 +880,13 @@ def _sentence(m: dict, slot: str, raw, side: int = 0) -> dict | str | None:
         return "فيها ترجيح منك، أو درجة حديث ليست في نصوصها"
     if research.IJMA_WORDS.search(n) and not research.IJMA_WORDS.search(src) or research.JUMHUR_WORDS.search(n) and not research.JUMHUR_WORDS.search(src):
         return "فيها إجماع أو جمهور ليس في نصوصها"
+    if re.search(r"[^\W\d_\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]", t):
+        return "فيها حروف ليست عربية"
+    if re.search(r"\bالقول (?:الاول|الثاني|الثالث|الرابع|\d)", n):       # the books number the views in another order than the page
+        return "فيها رقم قول: اذكر القول بمعناه، واذكر من أجاب بأنه «المخالفون»"
+    slip = _slip(n, src)
+    if slip:
+        return f"فيها خطأ في الكتابة: «{slip[0]}»، وهي في النصوص «{slip[1]}»"
     if any(aid not in {q["scholar_id"] for q in qs} and not any(_named(a, src) for a in [who(aid)[0], *who(aid)[3].split("|")]) for aid in named_in(t)):
         return "فيها اسم عالم ليس في نصوصها"
     return {"t": t, "q": [q["id"] for q in qs]}
@@ -888,6 +895,25 @@ def _sentence(m: dict, slot: str, raw, side: int = 0) -> dict | str | None:
 def _chosen(m: dict) -> set[int]:
     """The views that a scholar chose, each scholar under one view only: what the page counts."""
     return {e["sides"][0] for e in m.get("tarjih") or [] if len(e["sides"]) == 1}
+
+
+STEADY = set("ثجحخدذرزشصضطظعغق")      # letters that are never an ending or a beginning of another form of the word
+
+
+def _slip(n: str, src: str) -> tuple[str, str] | None:
+    """A word with one wrong letter («الحفاص» for «الحفاظ»): a small AI writes such words. (the word, the word in the texts)"""
+    have = set(src.split())
+    have |= {"و" + x for x in have}
+    for w in set(n.split()) - have:
+        for i in range(1, len(w)):        # a letter too many: «يققال», «العصبح»
+            if (w[i] in STEADY and len(w) > 5 or w[i] == w[i - 1] and w[i] in STEADY | {"ق"}) and w[:i] + w[i + 1:] in have:
+                return w, w[:i] + w[i + 1:]
+        for o in have:
+            if len(w) == len(o) >= 5:
+                d = [(a, b) for a, b in zip(w, o) if a != b]
+                if len(d) == 1 and STEADY >= set(d[0]):
+                    return w, o
+    return None
 
 
 def _bag(n: str) -> set[str]:
@@ -986,9 +1012,11 @@ def lay(m: dict, note=lambda s: None) -> None:
              "proofs": [{**x, "reply": x["reply"] if good(x["reply"]) else None} for x in p["proofs"] if good(x)], "weigh": [x for x in p["weigh"] if good(x)], "best": p["best"], "advice": p["advice"]}
         best = _path_join(best, p) if best else p
         bad += [f"{t} (السبب: {w})" if w else t for (t, _), w in fails.items()]
-        if not bad:
+        roles = {q["role"] for q in m["quotes"].values() if not q.get("asked")}
+        gaps = [k for k in SOLO if not best[k] and (len(_chosen(m)) > 1 if k in ("common", "split") else k == "sabab" and "sabab" in roles)] if turn == 0 else []
+        if not bad and not gaps:
             break
-        ask_ = PATH.format(**base, body=_path_body(m)) + PATH_FIX.format(bad="\n".join(f"- {b}" for b in bad))
+        ask_ = PATH.format(**base, body=_path_body(m)) + PATH_FIX.format(bad="\n".join([f"- {b}" for b in bad] + ([f"- ولم يبق في الملخص: {'، '.join(gaps)}. اكتبها إن كانت في النصوص، على شرطها المذكور أعلاه."] if gaps else [])))
     if best and (best["proofs"] or best["sabab"] or best["views"]):
         m["path"] = best
 

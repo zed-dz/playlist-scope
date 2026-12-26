@@ -262,6 +262,16 @@ def test_the_shared_point_needs_every_view_and_sees_every_choice(monkeypatch):
     assert M._sentence(m, "common", say) is None
 
 
+def test_a_slip_of_a_small_ai_is_caught():
+    m = _small()
+    assert M._slip("ضعيف عند الحفاص", "وهو ضعيف عند جميع الحفاظ") == ("الحفاص", "الحفاظ")
+    assert M._slip("تقراون خلف الامام", "يقراون خلف الامام") is None          # another form of the word is no slip
+    assert M._slip("لا يققال فيه", "والواجب لا يقال فيه ذلك") == ("يققال", "يقال")
+    assert M._slip("المغرب والعصبح", "المغرب لا تقصر ولا الصبح") == ("والعصبح", "والصبح")
+    assert "رقم قول" in M._sentence(m, "reply", {"t": "أجاب أصحاب القول الثاني بأن الحديث من كلام عائشة ولم ترفعه", "q": ["Q2"]}, 1)
+    assert "ليست عربية" in M._sentence(m, "proof", {"t": "فرضت الصلاة ركعتين فأస్قرت صلاة السفر", "q": ["Q1"]}, 1)
+
+
 def test_no_summary_is_no_loss(monkeypatch):
     def ai(req, need):
         raise ValueError("no")
