@@ -13,7 +13,8 @@ The one rule: nothing is invented.
     an opponent's words, a doubt the author answers, another question, the editor's preface;
   * verses come from the mushaf file, the places and gradings of hadith from the hadith data, by code;
   * the ترجيح is always the words of a named scholar. The app has no opinion, and says when it found nothing.
-Our own words are only labels (names of views and headings), and the page says so.
+Our own words are labels (names of views and headings) and the short summary of `lay`: each of its sentences names the texts
+it is made from and is compared with them again. The page says so.
 """
 from __future__ import annotations
 
@@ -89,6 +90,7 @@ SCHOOL_WORDS = {"h": r"حنف|حنيف|اصحاب الراي|ابي يوسف|ا�
 ALONE = [54, 14, 128, 591, 114, 67, 414, 57, 147, 1224, 62, 185, 599, 175, 63, 445]
 TOGETHER = [1226, 178, 32, 593, 1077, 69, 145, 913, 1156, 1068, 61, 152, 184, 936, 1145, 1033]
 IMAMS = [59, 236, 286, 76, 474, 4, 220, 20, 214, 264, 144, 3]
+FRAME = [336, 100, 474]           # ابن رشد، الشوكاني، ابن قدامة: their books lay a question out in order, so they are read first
 CREED = [379, 236, 264, 143, 1079, 144, 54, 14, 170, 172, 152, 936, 61, 1033, 69]
 
 ROLES = {"tasawwur": "تصوير المسألة", "ittifaq": "محل الاتفاق", "ijma": "حكاية الإجماع", "jumhur": "قول الجمهور", "view": "من قال به",
@@ -211,7 +213,10 @@ VIEWS = """المسألة: {title}
 أعد كائن JSON بهذا الشكل:
 {{"agreed": false, "views": [{{"label": "القصر واجب", "p": ["P2", "P5"]}}, {{"label": "القصر سنة مؤكدة", "p": ["P1"]}}]}}
 - views: كل قول في جواب السؤال نفسه، من الأشهر إلى الأقل. القولان اللذان معناهما واحد قول واحد. p: النصوص التي ذكرت القول.
-- لا تجعل الشروط والتفاصيل أقوالًا، ولا أقوالًا في مسألة أخرى. ولا تجعل قولين يصعب التمييز بينهما: اجمعهما في قول واحد، واذكر ما يفرقهما في صياغته.
+- الأقوال متباينة: من اختار واحدًا منها لم يختر غيره. فإن كان قول تفصيلًا أو قيدًا أو استثناء في قول آخر، أو كانا يتفقان في أصل الجواب، فهما قول واحد. الغالب قولان أو ثلاثة، ولا تزد على 4 إلا إذا كان الخلاف كذلك في كتب الخلاف.
+- لا تجعل الشروط والتفاصيل أقوالًا، ولا أقوالًا في مسألة أخرى. label: من 3 كلمات إلى 9، بلا أقواس، يفهمه المبتدئ وحده.
+- إن كان أصحاب القول الواحد يتفقون في الفعل ويختلفون في درجته (واجب أو مستحب) فاجعل label يصف الفعل حتى يسعهم كلهم، مثل: «يقرأ في السرية وينصت في الجهرية».
+- وإن اتفق قولان على أن الفعل ليس بواجب وأن تركه لا يبطل العمل، ولم يختلفا إلا في قدر الاستحباب (رخصة، مستحب، سنة، سنة مؤكدة، تركه خلاف الأولى أو مكروه)، فهما قول واحد، وlabel يقول القدر الجامع، مثل: «القصر سنة أو رخصة وليس بواجب». ولا تضع في label تفصيلًا يخالف فيه بعض أصحاب القول.
 - agreed: true إذا كانت النصوص تذكر أن المسألة لا خلاف فيها أصلًا (فتكون views قولًا واحدًا)."""
 
 PICK_SYSTEM = """أنت باحث شرعي أمين. أمامك نصوص من كتب أهل العلم، لكل نص رمز مثل P3. تنقل منها حرفيًا ما يصور المسألة لطالب العلم.
@@ -228,7 +233,7 @@ PICK_ROLES = """role واحد من:
 - view: نسبة قول إلى قائله (مذهب أو إمام أو صحابي أو غيرهم). holder: القائل كما في النص. school: h حنفية، m مالكية، s شافعية، n حنابلة، z ظاهرية، c صحابة، f تابعون ومن بعدهم من الأئمة، أو "".
 - dalil: دليل أو وجه استدلال لقول. kind: quran أو sunnah أو ijma أو athar أو qiyas أو aql أو lugha.
 - radd: جواب أو اعتراض على دليل قول. side هنا هو القول الذي يُرَدُّ دليله. kind: نوع الدليل المردود.
-- sabab: سبب اختلاف العلماء في المسألة.
+- sabab: سبب اختلاف العلماء في المسألة. خذ معه بيانه: ما الذي تعارض، وكيف فهمه كل فريق.
 - isnad: كلام على صحة حديث أو أثر في المسألة أو ضعفه أو علته أو رواته.
 - wajh: قاعدة أو وجه من وجوه الترجيح يقوي به المؤلف قولًا (مثل: المثبت مقدم على النافي، حمل المطلق على المقيد، تقديم النص على القياس).
 - tarjih: المؤلف نفسه يختار قولًا أو يفتي به بلفظه هو. لا تجعل حكاية المذهب ولا قول غيره ترجيحًا."""
@@ -363,6 +368,7 @@ def _searches(plan: dict) -> list[tuple[str, dict]]:
         out += [A(x, CREED, 12) for x in qs]
         out.append(A(f"إجماع أهل السنة والسلف {plan['title']}", CREED + [286, 59], 10))
     else:
+        out += [A(q, [a], 4) for a in FRAME]
         out += [A(x, [474, 44, 336, 76, 2, 286], 10) for x in qs[:3]]
         for g in "hmsn":
             out.append(A(q, [a for a, v in S.items() if g in v[2] and "t" not in v[2]][:20], 5))
@@ -528,7 +534,7 @@ def checked(raw: dict, pages: dict[str, dict], nviews: int, asked: bool = False)
         if not holder or norm(holder) in NOBODY or not (mine or _named(holder, near)):
             return None
         school = _school(school, holder, aid)
-    before, after = _sentence_edges(p["text"], a, a + len(exact))
+    before, after = _sentence_edges(p["text"], a, a + len(exact), 1000 if role == "sabab" and p["show"] != "link_only" else 240)     # why they differed is told over several lines
     kind = raw.get("kind") if raw.get("kind") in KINDS else "other"
     q = {"text": re.sub(r"\s*\n\s*", " ", exact).strip(" ،؛"), "before": before, "after": after, "role": role, "side": side, "about": str(raw.get("about") or "").strip()[:90],
          "scholar": who(aid)[0], "scholar_id": aid, "death": who(aid)[1], "book": p["book"], "vol": p.get("vol"), "page": p.get("page"),
@@ -550,6 +556,10 @@ def checked(raw: dict, pages: dict[str, dict], nviews: int, asked: bool = False)
 
 def _context(q: dict, size: int = 420) -> str:
     return f"…{q['before'][-size:]} 【{q['text']}】 {q['after'][:size]}…"
+
+
+def _near(q: dict) -> str:
+    return _context(q, 1000 if q["role"] == "sabab" else 240)
 
 
 def _claim(q: dict, asked: bool = False) -> str:
@@ -775,6 +785,233 @@ def _use(m: dict, kept: list[dict], asked: str = "") -> list[str]:
     return ids
 
 
+# ------------------------------------------------------------ the path: a short summary, each sentence with its texts
+# The order is the one of the books of comparison (ابن رشد, الشوكاني, البسام): what is agreed, where they part, the views,
+# why they differed, the strongest proofs with the answers to them, and what weighs. The AI writes short sentences here,
+# so each one names the texts it is made from, code checks its words, and a second reading compares it with those texts.
+# A sentence that fails is left out. The path never says which view is right: that is said only in the words of the scholars.
+PATH_SYSTEM = """أنت مدرس فقه تلخص لطالب مبتدئ مسألة جُمعت نصوصها من كتب أهل العلم. تكتب جملًا قصيرة واضحة تجمع ما في النصوص، لا أكثر.
+قواعد لا استثناء فيها:
+- كل جملة مأخوذة من النصوص التي تذكر رموزها في q وحدها، ولا تزيد عليها شيئًا من حفظك: لا دليلًا، ولا اسمًا، ولا درجة حديث، ولا إجماعًا.
+- لا ترجح أنت، ولا تقل «الراجح» ولا «الصواب» ولا «الصحيح من القولين»: تصف فقط.
+- لا تكتب نص آية ولا نص حديث إلا بضع كلمات منقولة كما هي بين « و ».
+- إذا اختلف أصحاب القول الواحد في تفصيل فلا تعمم كلام بعضهم على كلهم: قل «عند بعضهم» أو اترك التفصيل.
+- لغة سهلة: الجملة من 6 كلمات إلى 30 كلمة، بلا مصطلح غريب إلا مع معناه.
+أعد JSON فقط."""
+PATH = """المسألة: {title}
+السؤال: {question}
+الأقوال:
+{views}
+
+النصوص (الرمز · الباب · رقم القول · العالم):
+{body}
+
+لخصها على ترتيب كتب الخلاف. أعد كائن JSON بهذا الشكل:
+{{"soura": {{"t": "ما المسألة وما الذي يسأل عنه فيها", "q": ["Q1"]}},
+ "agree": {{"t": "ما الذي اتفقوا عليه", "q": ["Q4"]}},
+ "point": {{"t": "بعد هذا الاتفاق، أين وقع الخلاف بالضبط", "q": ["Q1"]}},
+ "sabab": {{"t": "لماذا اختلفوا: أي النصوص أو المعاني تعارضت عندهم، وكيف فهمها كل فريق", "q": ["Q7"]}},
+ "views": [{{"side": 1, "t": "معنى القول وما يفعله المكلف على هذا القول، بلا أسماء", "q": ["Q9"]}}],
+ "proofs": [{{"side": 1, "about": "اسم الدليل في كلمات", "t": "كيف يدل هذا الدليل على القول", "q": ["Q12"], "reply": {{"t": "بم أجاب عنه المخالفون", "q": ["Q20"]}}}}],
+ "weigh": [{{"side": 1, "t": "سبب يقوي به من اختار هذا القول قوله على غيره", "q": ["Q30"]}}],
+ "best": [{{"side": 1, "q": ["Q41", "Q44"]}}],
+ "common": {{"t": "ما الذي يلتقي عليه أصحاب الترجيحات مع اختلافهم", "q": ["Q41", "Q50"]}},
+ "split": {{"t": "وما الذي بقي بينهم: ماذا يفعل المكلف على كل اختيار", "q": ["Q41", "Q50"]}},
+ "advice": ["Q44"]}}
+- proofs: لكل قول أقوى دليلين أو ثلاثة عند أهله، الأقوى أولًا، ولا تكرر الدليل نفسه في القول نفسه. q: نصوص بابها «دليل» ورقمها رقم القول. reply: من نصوص بابها «جواب عن دليل» ورقمها رقم القول نفسه وترد هذا الدليل بعينه، وإلا فاجعلها null.
+- كل جملة يفهمها من يقرؤها وحدها: سم الدليل الذي تتكلم عنه، ولا تقل «به» أو «هذا الحديث» بلا بيان. sabab وحده يجوز أن يبلغ 60 كلمة.
+- weigh: لكل قول له «ترجيح» أهم سببين أو ثلاثة عند من اختاره (السبب نفسه، لا مجرد أنه اختاره)، من نصوص «ترجيح» أو «وجه الترجيح» لهذا القول، أو من «جواب عن دليل» يرد أدلة قول آخر.
+- best: لكل قول له «ترجيح»: من نصين إلى ثلاثة بابها «ترجيح» ورقمها رقمه، هي أوضح ما قاله العلماء وأبينه للسبب، لعلماء مختلفين.
+- weigh: لا تنقل إجماعًا يخالفه نص آخر أمامك.
+- common: القدر الذي يقول به كل واحد من أصحاب النصوص المذكورة في q، ويخرج به الطالب من المسألة مطمئنًا إليه (مثل: الفعل الذي هو أفضل أو أحوط عندهم جميعًا، أو الحال التي لا يختلفون فيها). q: نص بابه «ترجيح» من كل قول له «ترجيح»، لا تترك قولًا. وإن اتفقوا على الفعل واختلفوا في درجته (واجب عند قوم، مستحب عند غيرهم) فقل: مشروع عندهم، ولا تقل إنه لازم. ولا تذكر فيها شيئًا يخالفه نص «ترجيح» واحد من النصوص كلها. وإن لم يلتقوا على شيء ظاهر في النصوص فاجعلها null.
+- split: من نصوص «ترجيح» من كل قول له «ترجيح». اذكر الأقوال بمعانيها لا بأرقامها.
+- advice: نص أو نصان بابهما «ترجيح» فيهما إرشاد عملي للطالب من عالم: الأحوط، أو الأولى، أو الخروج من الخلاف، أو نصيحة. وإلا فقائمة فارغة.
+- ما لا تجد له نصًا فاجعله null، ولا تكتبه من عندك."""
+PATH_CHECK_SYSTEM = """أنت مراجع أمين. أمامك جمل كتبها غيرك ملخصًا لنصوص من كتب أهل العلم، ومع كل جملة نصوصها. احكم من النصوص المكتوبة أمامك فقط، لا من حفظك. إذا شككت فالجواب false. أعد JSON فقط."""
+PATH_CHECK = """المسألة: {title}
+السؤال: {question}
+الأقوال:
+{views}
+
+{body}
+
+ok يكون true فقط إذا كان كل ما في الجملة موجودًا في نصوصها بمعناه: من قال، وماذا قال، وبم استدل، وأي قول يقوي الكلام أو يرد. لا يضر الاختصار، ويضر كل زيادة أو تعميم أو نسبة ليست في النصوص، وكل جملة لا يفهمها القارئ وحدها.
+وإذا كتب قبل الجملة (القدر المشترك) فلا تكون true حتى يقول بها كل نص من نصوصها، لا بعضها، ولا يخالفها شيء من «نصوص سائر من رجح» المكتوبة تحتها. ولو خالفها عالم واحد في جزء منها فهي false، واذكره في why.
+أعد كائن JSON بهذا الشكل، لكل جملة سطر: {{"checks": [{{"id": "S1", "ok": true, "why": "ما الذي ليس في النصوص، إن كان false"}}]}}"""
+PATH_FIX = """
+
+كتبت من قبل ملخصًا، واجتازت جمله المراجعة إلا هذه. أعد كائن JSON بالشكل نفسه وفيه هذه الجمل وحدها بعد إصلاحها (وما سواها null أو قائمة فارغة)، حتى لا يبقى فيها شيء ليس في نصوصها. وإن كانت الجملة جوابًا عن دليل فأعدها مع دليلها:
+{bad}"""
+GRADE_WORDS = ("صحيح", "ضعيف", "حسن", "موضوع", "منكر", "شاذ", "مرسل", "منقطع", "متواتر")
+RULING = re.compile(r"\b(?:والراجح|الراجح|الصواب|والصواب|الاصح|الارجح|الحق|والحق)\b")
+SLOTS = {"soura": ("tasawwur", "ittifaq", "ijma", "view", "jumhur", "sabab"), "agree": ("ijma", "ittifaq", "tasawwur"), "point": ("tasawwur", "ittifaq", "ijma", "view", "jumhur", "sabab"),
+         "sabab": ("sabab", "tasawwur"), "view": ("view", "jumhur", "tasawwur", "tarjih"), "proof": ("dalil",), "reply": ("radd",), "weigh": ("wajh", "tarjih", "radd", "dalil"),
+         "common": ("tarjih",), "split": ("tarjih", "wajh")}
+SOLO = ("soura", "agree", "point", "sabab", "common", "split")
+ADVICE = re.compile(r"الاحوط|احتياط|خروجا من|الاولي|نصيح|ينبغي|الافضل|الاحسن")
+
+
+def _sentence(m: dict, slot: str, raw, side: int = 0) -> dict | str | None:
+    """One sentence of the summary, or why it is not taken: its texts must be of the right kind and view, and hold its names and its strong words."""
+    if not isinstance(raw, dict):
+        return None
+    t = re.sub(r"\s+", " ", str(raw.get("t") or "")).strip().replace("\"", "")
+    qs = [m["quotes"][i] for i in dict.fromkeys(map(str, raw.get("q") if isinstance(raw.get("q"), list) else [])) if i in m["quotes"] and not m["quotes"][i].get("asked")]
+    if slot in ("proof", "reply"):
+        qs = [q for q in qs if q["side"] == side]
+    elif slot == "view":
+        qs = [q for q in qs if q["side"] in (0, side)]
+    elif slot == "weigh":             # an answer strengthens the other views, all the rest its own
+        qs = [q for q in qs if (q["side"] != side if q["role"] == "radd" else q["side"] == side)]
+    qs = [q for q in qs if q["role"] in SLOTS[slot]][:6]
+    if slot in ("common", "split") and len(_chosen(m)) < 2:
+        return None                   # one choice only: nothing to bring together
+    if slot in ("common", "split") and _chosen(m) - {q["side"] for q in qs}:
+        return "ليس فيها نص «ترجيح» من كل قول له ترجيح"
+    if not qs:
+        return "نصوصها ليست من الباب ورقم القول المطلوبين"
+    if not 4 <= len(t.split()) <= (80 if slot == "sabab" else 50) or "﴿" in t:
+        return "أطول أو أقصر من المطلوب، أو فيها نص آية بين قوسيها"
+    n, src = norm(t), norm(" ".join(f"{q['before']} {q['text']} {q['after']} {q.get('holder', '')} {q['scholar']}" for q in qs))
+    strange = [x for x in re.findall(r"«([^»]+)»", t) if norm(x) not in src]
+    if strange or t.count("«") != t.count("»"):
+        return "فيها بين « و » كلام ليس بلفظه في نصوصها: " + "، ".join(strange) + ". احذف علامتي التنصيص أو انقل اللفظ كما هو"
+    if RULING.search(re.sub(r"«[^»]*»", " ", n)) or any(w in _bag(n) and w not in _bag(src) for w in GRADE_WORDS):
+        return "فيها ترجيح منك، أو درجة حديث ليست في نصوصها"
+    if research.IJMA_WORDS.search(n) and not research.IJMA_WORDS.search(src) or research.JUMHUR_WORDS.search(n) and not research.JUMHUR_WORDS.search(src):
+        return "فيها إجماع أو جمهور ليس في نصوصها"
+    if any(aid not in {q["scholar_id"] for q in qs} and not any(_named(a, src) for a in [who(aid)[0], *who(aid)[3].split("|")]) for aid in named_in(t)):
+        return "فيها اسم عالم ليس في نصوصها"
+    return {"t": t, "q": [q["id"] for q in qs]}
+
+
+def _chosen(m: dict) -> set[int]:
+    """The views that a scholar chose, each scholar under one view only: what the page counts."""
+    return {e["sides"][0] for e in m.get("tarjih") or [] if len(e["sides"]) == 1}
+
+
+def _bag(n: str) -> set[str]:
+    return {x for w in re.findall(r"\w+", n) for x in _forms(w)}
+
+
+def _path_body(m: dict) -> str:
+    """The texts the summary may use: all of the rare kinds, and of each view its best attested proofs, answers and choices."""
+    qs = [q for q in m["quotes"].values() if not q.get("asked")]
+    out: list[dict] = []
+    for r in ("tasawwur", "ittifaq", "ijma", "sabab", "jumhur"):
+        out += sorted((q for q in qs if q["role"] == r), key=lambda q: (q["scholar_id"] not in FRAME, -len(q["text"])))[:8]
+    for v in m["views"]:
+        mine = [q for q in qs if q["side"] == v["n"]]
+        out += sorted((q for q in mine if q["role"] == "view"), key=lambda q: (not q.get("school"), q["scholar_id"] not in FRAME))[:7]
+        for g in sorted((g for g in m["evidence"] if g["side"] == v["n"]), key=lambda g: -(len(g["dalil"]) + 2 * len(g["radd"])))[:7]:
+            out += [m["quotes"][i] for i in g["dalil"][:3] + g["radd"][:3]]
+        seen: dict = {}
+        for q in sorted((q for q in mine if q["role"] in ("tarjih", "wajh")), key=lambda q: (q["scholar_id"] not in KEY, -len(q["text"]))):
+            k = (q["scholar_id"], q["role"])
+            seen[k] = seen.get(k, 0) + 1
+            if seen[k] == 1 or seen[k] == 2 and ADVICE.search(norm(q["text"])):
+                out.append(q)
+    return "\n".join(f"[{q['id']}] {ROLES[q['role']]} · {q['side'] or '-'} · {q['scholar']}{' · القائل: ' + q['holder'] if q.get('holder') else ''}{' · ' + q['about'] if q['role'] in ('dalil', 'radd') else ''} · "
+                     + (_near(q) if q["role"] in ("sabab", "tasawwur", "ittifaq") else f"«{q['text']}»") for q in {q["id"]: q for q in out}.values())
+
+
+def _path_read(m: dict, d: dict) -> tuple[dict, list[tuple[str, dict]], list[str]]:
+    """The answer in its shape, the sentences to check, and what code already threw out."""
+    bad, todo = [], []
+    ns = {v["n"] for v in m["views"]}
+
+    def one(slot, raw, side=0):
+        s = _sentence(m, slot, raw, side)
+        if isinstance(s, dict):
+            todo.append((f"S{len(todo) + 1}", s))
+            return s
+        if s and raw.get("t"):
+            bad.append(f"{str(raw['t'])[:400]} (السبب: {s})")
+        return None
+    rows = lambda k: [x for x in d.get(k) or [] if isinstance(x, dict) and x.get("side") in ns] if isinstance(d.get(k), list) else []  # noqa: E731
+    p = {k: one(k, d.get(k)) for k in SOLO}
+    p["views"] = [{**s, "side": x["side"]} for x in rows("views") if (s := one("view", x, x["side"]))]
+    p["proofs"], used = [], set()
+    for x in rows("proofs"):
+        s = one("proof", x, x["side"])
+        if s and sum(1 for y in p["proofs"] if y["side"] == x["side"]) < 3 and (x["side"], s["q"][0]) not in used:
+            used.add((x["side"], s["q"][0]))
+            p["proofs"].append({**s, "side": x["side"], "kind": m["quotes"][s["q"][0]].get("kind", "other"), "about": m["quotes"][s["q"][0]]["about"], "reply": one("reply", x.get("reply"), x["side"])})
+    p["weigh"] = [{**s, "side": x["side"]} for x in rows("weigh") if (s := one("weigh", x, x["side"]))]
+    p["best"] = {}
+    for x in rows("best"):
+        ids, who_ = [], set()
+        for i in map(str, x.get("q") if isinstance(x.get("q"), list) else []):
+            q = m["quotes"].get(i)
+            if q and q["role"] == "tarjih" and q["side"] == x["side"] and not q.get("asked") and q["scholar_id"] not in who_:
+                who_.add(q["scholar_id"])
+                ids.append(i)
+        p["best"][str(x["side"])] = sorted(ids[:3], key=lambda i: m["quotes"][i]["scholar_id"] not in KEY)
+    p["advice"] = []
+    for i in map(str, d.get("advice") if isinstance(d.get("advice"), list) else []):
+        q = m["quotes"].get(i)
+        if q and q["role"] == "tarjih" and not q.get("asked") and ADVICE.search(norm(q["text"])) and q["side"] not in {m["quotes"][x]["side"] for x in p["advice"]}:      # one from each side at most
+            p["advice"].append(i)
+    p["advice"] = p["advice"][:2]
+    return p, todo, bad
+
+
+def _others(m: dict, used: list[str]) -> str:
+    """What the shared point must not go against: every choice on the page, not only the texts it names."""
+    qs = [q for q in m["quotes"].values() if q["role"] == "tarjih" and not q.get("asked") and q["id"] not in used]
+    return "\nنصوص سائر من رجح:\n" + "\n".join(f"- {q['scholar']}: «{q['text']}»" for q in qs) if qs else ""
+
+
+def lay(m: dict, note=lambda s: None) -> None:
+    """m["path"]: the short way through the page. Without it the page still stands, on the texts alone."""
+    base = {"title": m["title"], "question": m["question"], "views": _views_text(m)}
+    ask_, best = PATH.format(**base, body=_path_body(m)), None
+    for turn in range(3):
+        if turn == 2 and all(best[k] for k in ("soura", "agree", "point", "sabab")) and (best["common"] or len(_chosen(m)) < 2):
+            break                         # a third turn only for a station of the path that is still empty
+        note("تلخيص المسألة من نصوصها")
+        try:
+            d = _one(_req(PATH_SYSTEM, ask_, 9000), "proofs")
+            p, todo, bad = _path_read(m, d)
+            parts = _batches(todo, lambda x: 200 + sum(len(_near(m["quotes"][i])) for i in x[1]["q"]), 16000)
+            reqs = [_req(PATH_CHECK_SYSTEM, PATH_CHECK.format(**base, body="\n\n".join(
+                f"[{i}] {'(القدر المشترك) ' if s is p['common'] else ''}الجملة: {s['t']}\nنصوصها:\n" + "\n".join(f"- {_claim(m['quotes'][k])} · {m['quotes'][k]['scholar']}: {_near(m['quotes'][k])}" for k in s["q"])
+                + (_others(m, s["q"]) if s is p["common"] else "") for i, s in b)), 5000) for b in parts]
+            said = _by_id([[{"id": i} for i, _ in b] for b in parts], _all(reqs, "checks", note, "مراجعة الملخص على نصوصه") if reqs else [], "checks")
+        except (ValueError, llm.ProviderError):
+            break
+        fails = {(s["t"], tuple(s["q"])): str((said.get(i) or {}).get("why") or "")[:200] for i, s in todo if (said.get(i) or {}).get("ok") is not True}
+        good = lambda s: bool(s) and (s["t"], tuple(s["q"])) not in fails  # noqa: E731
+        p = {**{k: p[k] if good(p[k]) else None for k in SOLO}, "views": [x for x in p["views"] if good(x)],
+             "proofs": [{**x, "reply": x["reply"] if good(x["reply"]) else None} for x in p["proofs"] if good(x)], "weigh": [x for x in p["weigh"] if good(x)], "best": p["best"], "advice": p["advice"]}
+        best = _path_join(best, p) if best else p
+        bad += [f"{t} (السبب: {w})" if w else t for (t, _), w in fails.items()]
+        if not bad:
+            break
+        ask_ = PATH.format(**base, body=_path_body(m)) + PATH_FIX.format(bad="\n".join(f"- {b}" for b in bad))
+    if best and (best["proofs"] or best["sabab"] or best["views"]):
+        m["path"] = best
+
+
+def _path_join(a: dict, b: dict) -> dict:
+    """What passed in the first turn stays; the second one only fills the gaps."""
+    out = {k: a[k] or b[k] for k in SOLO}
+    out["advice"] = a["advice"] or b["advice"]
+    out["views"] = a["views"] + [x for x in b["views"] if x["side"] not in {y["side"] for y in a["views"]}]
+    out["proofs"], out["weigh"] = [dict(x) for x in a["proofs"]], list(a["weigh"])
+    for x in b["proofs"]:
+        same = next((y for y in out["proofs"] if y["side"] == x["side"] and (set(y["q"]) & set(x["q"]) or norm(y["about"]) == norm(x["about"]))), None)
+        if same:
+            same["reply"] = same["reply"] or x["reply"]
+        elif sum(1 for y in out["proofs"] if y["side"] == x["side"]) < 2:
+            out["proofs"].append(x)
+    for x in b["weigh"]:
+        if not any(y["side"] == x["side"] for y in a["weigh"]):
+            out["weigh"].append(x)
+    out["best"] = {k: a["best"].get(k) or b["best"].get(k) or [] for k in {*a["best"], *b["best"]}}
+    return out
+
+
 # ------------------------------------------------------------ the whole مسألة, and a question about it
 def build(request: str, note=lambda s: None) -> dict:
     request = re.sub(r"\s+", " ", str(request or "")).strip()[:300]
@@ -806,7 +1043,7 @@ def build(request: str, note=lambda s: None) -> dict:
         raise ValueError("The books on our list hold too little about this. Write the مسألة in the words of the fiqh books and try again.")
 
     note("تحديد الأقوال")
-    top = sorted(pages, key=lambda p: (not re.search(r"اختلف|خلاف|اقوال|قولان|القول الاول|ذهب", norm(p["text"])), int(p["p"][1:])))[:22]
+    top = sorted(pages, key=lambda p: (p["author_id"] not in FRAME, not re.search(r"اختلف|خلاف|اقوال|قولان|القول الاول|ذهب", norm(p["text"])), int(p["p"][1:])))[:22]
     got = _one(_req(VIEWS_SYSTEM, VIEWS.format(title=m["title"], question=m["question"], body="\n\n".join(f"{_head(p)}\n{p['text'][:2600]}" for p in top)), 3000), "views")
     m["agreed"] = bool(got.get("agreed"))
     m["views"] = [{"n": i, "label": str(v["label"]).strip()[:120]} for i, v in enumerate([v for v in got["views"] if isinstance(v, dict) and v.get("label")][:7], 1)]
@@ -814,6 +1051,7 @@ def build(request: str, note=lambda s: None) -> dict:
     kept, dropped = _pick_and_check(m, pages, note)
     more, k, d = _missing_key(m, plan, kept, pages, note)
     kept, pages, dropped = kept + k, pages + more, dropped + d
+    _settle(kept)
     if not kept:
         raise ValueError("No text passed the checks for this مسألة. Write it in other words and try again.")
     _use(m, kept)
@@ -830,26 +1068,52 @@ def build(request: str, note=lambda s: None) -> dict:
     m["checked_at"] = time.strftime("%Y-%m-%d")
     m["made"] = time.time()
     _count(m)
+    lay(m, note)
     return m
 
 
 KEY = [54, 14, 67, 414, 57]                # ابن تيمية، ابن القيم، ابن باز، الألباني، ابن عثيمين: a student asks for these first
 
 
+CLEAR = re.compile(r"\b[وف]?(?:ال)?(?:راجح|ارجح|مرجح|يترجح|ترجح|رجحنا|نرجح|صواب|اصوب|اصح|صحيح|اظهر|اعدل|مختار|اقرب|اقوي|عندي|عندنا|يظهر لي|نقطع)\b")
+
+
+def _known(kept: list[dict], aid) -> bool:
+    """His view is known: he says that it is his choice, or two texts of his stand on the same view."""
+    mine = [q for q in kept if q["role"] == "tarjih" and q["scholar_id"] == aid and q["side"]]
+    return any(CLEAR.search(norm(q["text"])) for q in mine) or any(sum(1 for x in mine if x["side"] == q["side"]) > 1 for q in mine)
+
+
+def _settle(kept: list[dict]) -> None:
+    """One remark is not a choice. Where a scholar says plainly what he chooses, his other words do not count against it,
+    and a main scholar with one unclear text stands under no view: his words are shown, without a view number."""
+    for aid in {q["scholar_id"] for q in kept if q["role"] == "tarjih"}:
+        mine = [q for q in kept if q["role"] == "tarjih" and q["scholar_id"] == aid and q["side"]]
+        plain = {q["side"] for q in mine if CLEAR.search(norm(q["text"]))}
+        for q in mine:
+            if plain and q["side"] not in plain or aid in KEY and not _known(kept, aid):
+                q["loose"] = True
+    for q in kept:
+        if q.pop("loose", None):
+            q["side"] = 0
+
+
 def _missing_key(m: dict, plan: dict, kept: list[dict], pages: list[dict], note) -> tuple[list[dict], list[dict], int]:
-    """A main scholar with no ترجيح yet: his own books are searched once more, for that alone."""
-    have = {q["scholar_id"] for q in kept if q["role"] == "tarjih"}
-    ids = [a for a in KEY if a not in have]
+    """A main scholar whose choice is not known yet: his own books are searched once more, for that alone."""
+    ids = [a for a in KEY if not _known(kept, a)]
     if not ids or len(m["views"]) < 2:
         return [], [], 0
     note("البحث عن ترجيح " + "، ".join(who(a)[0] for a in ids))
-    qs = [*plan["search"][:2], f"الصواب أظهر الأقوال أصح القولين في {m['title']}"]
+    qs = [*plan["search"][:2], f"الصواب أظهر الأقوال أصح القولين في {m['title']}", f"أعدل الأقوال {m['title']} وهو قول الجمهور"]
     seen = [norm(p["text"]) for p in pages]
     more = _passages(library.many([("search", {"q": q, "authors": [a], "limit": 6}) for a in ids for q in qs]), len(pages), seen, _stems(plan.get("words")))
-    if not more:
+    again = [p for p in pages if p["author_id"] in ids]
+    if not more and not again:
         return [], [], 0
-    k, d = _pick_and_check(m, more, note, f"ما ترجيح {' و'.join(who(a)[0] for a in ids)} في هذه المسألة؟")
+    k, d = _pick_and_check(m, again + more, note, f"ما ترجيح {' و'.join(who(a)[0] for a in ids)} في هذه المسألة؟")
     k = [q for q in k if q["side"] or q["role"] in ("tarjih", "ijma", "ittifaq", "jumhur", "tasawwur", "sabab", "isnad")]
+    old = [(q["role"], norm(q["text"])) for q in kept]
+    k = [q for q in k if not any(q["role"] == r and (norm(q["text"]) in t or t in norm(q["text"])) for r, t in old)]
     return more, k, d
 
 

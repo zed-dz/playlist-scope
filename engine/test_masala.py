@@ -182,3 +182,90 @@ def test_the_library_gives_nothing_is_said_plainly(monkeypatch):
     monkeypatch.setattr(M.library, "many", lambda asks, step=None: [None] * len(asks))
     with pytest.raises(ConnectionError):
         M.build("القصر في السفر")
+
+
+# ------------------------------------------------------------ the summary (m["path"])
+def _q(i, role, side, text, aid=54, **k):
+    return {"id": i, "role": role, "side": side, "text": text, "before": "", "after": "", "about": "حديث عائشة", "kind": "sunnah", "scholar": M.who(aid)[0], "scholar_id": aid, "death": M.who(aid)[1], "book": "كتاب", "show": "show", **k}
+
+
+def _small():
+    qs = [_q("Q1", "dalil", 1, "فرضت الصلاة ركعتين ركعتين فأقرت صلاة السفر وزيد في صلاة الحضر"),
+          _q("Q2", "radd", 1, "وأجاب الجمهور عن حديث عائشة بأنه من كلامها ولم ترفعه", 599),
+          _q("Q3", "dalil", 2, "نفي الجناح في الآية يدل على الرخصة لا على العزيمة", 474),
+          _q("Q4", "tarjih", 2, "والصواب عندي أن القصر سنة مؤكدة لأن النبي داوم عليه", 57),
+          _q("Q5", "sabab", 0, "وسبب اختلافهم معارضة المعنى المعقول لصيغة اللفظ المنقول", 336)]
+    return {"title": "القصر", "question": "ما حكم القصر؟", "views": [{"n": 1, "label": "واجب"}, {"n": 2, "label": "سنة"}], "quotes": {q["id"]: q for q in qs}, "evidence": [], "asked": []}
+
+
+def test_a_sentence_of_the_summary_holds_only_what_its_texts_hold():
+    m = _small()
+    s = lambda slot, t, q, side=0: M._sentence(m, slot, {"t": t, "q": q}, side)  # noqa: E731
+    assert s("proof", "فرضت الصلاة ركعتين وبقيت صلاة السفر على ذلك", ["Q1"], 1)["q"] == ["Q1"]
+    for bad in (s("proof", "فرضت الصلاة ركعتين وبقيت صلاة السفر على ذلك", ["Q3"], 1),               # a text of the other view
+                s("proof", "حديث صحيح يدل على أن فرض المسافر ركعتان", ["Q1"], 1),                    # a grading that is not there
+                s("proof", "أجمعوا على أن صلاة السفر بقيت ركعتين كما فرضت", ["Q1"], 1),              # a consensus that is not there
+                s("proof", "قال ابن باز إن صلاة السفر بقيت ركعتين كما فرضت", ["Q1"], 1),             # a name that is not there
+                s("proof", "قال النبي «صلاة السفر ركعتان تمام غير قصر» فهي فرض المسافر", ["Q1"], 1),  # words that are not there
+                s("weigh", "الراجح أن القصر سنة لأن النبي داوم عليه", ["Q4"], 2),                     # a ruling of our own
+                s("reply", "أجابوا بأن الحديث من كلام عائشة ولم ترفعه", ["Q1"], 1)):
+        assert not isinstance(bad, dict)
+
+
+def test_what_the_second_reading_refuses_is_written_again_or_left_out(monkeypatch):
+    m = _small()
+    first = {"sabab": {"t": "اختلفوا لأن المعنى المعقول عارض صيغة اللفظ المنقول", "q": ["Q5"]},
+             "proofs": [{"side": 1, "t": "فرضت الصلاة ركعتين وبقيت صلاة السفر على ذلك", "q": ["Q1"], "reply": {"t": "أجابوا بأن هذا نسخ بآية القصر في السفر", "q": ["Q2"]}}],
+             "best": [{"side": 2, "q": ["Q4", "Q1"]}, {"side": 1, "q": ["Q4"]}]}
+    again = {"proofs": [{"side": 1, "t": "فرضت الصلاة ركعتين وبقيت صلاة السفر على ذلك", "q": ["Q1"], "reply": {"t": "أجابوا بأن الحديث من كلام عائشة ولم ترفعه", "q": ["Q2"]}}]}
+    turns, prompts = [first, again], []
+
+    def ai(req, need):
+        prompts.append(req["messages"][0]["content"])
+        if need == "proofs":
+            return turns.pop(0)
+        body = prompts[-1]
+        return {"checks": [{"id": f"S{i}", "ok": f"[S{i}]" in body and "نسخ" not in body.split(f"[S{i}]")[1].split("نصوصها")[0], "why": "ليس في النص"} for i in range(1, 9)]}
+    monkeypatch.setattr(M, "_one", ai)
+    M.lay(m)
+    p = m["path"]
+    assert p["sabab"] and len(p["proofs"]) == 1 and p["proofs"][0]["reply"]["t"] == "أجابوا بأن الحديث من كلام عائشة ولم ترفعه"
+    assert p["best"] == {"2": ["Q4"], "1": []} and any("نسخ" in x and "ليس في النص" in x for x in prompts[2:])
+
+
+def test_one_remark_does_not_put_a_scholar_under_a_view():
+    # شيخ الإسلام on الفاتحة: a side remark stood under view 1, his plain choice («وهذا أعدل الأقوال») is view 2
+    remark = _q("Q1", "tarjih", 1, "لكن الإمام يتحمل القراءة عن المأموم فالقراءة الواحدة تجزي")
+    plain = _q("Q2", "tarjih", 2, "فيقرأ في حال السر ولا يقرأ في حال الجهر وهذا أعدل الأقوال")
+    kept = [dict(remark), dict(plain)]
+    M._settle(kept)
+    assert [q["side"] for q in kept] == [0, 2] and "loose" not in kept[0]
+    alone = [dict(remark)]
+    assert not M._known(alone, 54)
+    M._settle(alone)
+    assert alone[0]["side"] == 0
+    twice = [dict(remark), {**remark, "id": "Q3", "text": "وقراءة الإمام قراءة له فلا تجب عليه"}]
+    M._settle(twice)
+    assert [q["side"] for q in twice] == [1, 1]
+
+
+def test_the_shared_point_needs_every_view_and_sees_every_choice(monkeypatch):
+    m = _small()
+    m["quotes"]["Q6"] = _q("Q6", "tarjih", 1, "والراجح وجوب القصر على المسافر في سفره", 414)
+    m["quotes"]["Q7"] = _q("Q7", "tarjih", 1, "ولا يجزئه غير الركعتين", 76)
+    m["tarjih"] = [{"sides": [2]}, {"sides": [1]}]
+    say = {"t": "القصر مشروع للمسافر عند أصحاب هذه الترجيحات", "q": ["Q4"]}
+    assert not isinstance(M._sentence(m, "common", say), dict)
+    assert M._sentence(m, "common", {**say, "q": ["Q4", "Q6"]})["q"] == ["Q4", "Q6"]
+    assert "ولا يجزئه" in M._others(m, ["Q4", "Q6"]) and "وجوب القصر" not in M._others(m, ["Q4", "Q6"])
+    m["tarjih"] = [{"sides": [2]}]
+    assert M._sentence(m, "common", say) is None
+
+
+def test_no_summary_is_no_loss(monkeypatch):
+    def ai(req, need):
+        raise ValueError("no")
+    monkeypatch.setattr(M, "_one", ai)
+    m = _small()
+    M.lay(m)
+    assert "path" not in m
