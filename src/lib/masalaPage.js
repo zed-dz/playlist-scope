@@ -31,7 +31,7 @@ export const CHIPS = [
   ['ما سبب الخلاف؟', (q) => q.role === 'sabab'],
 ];
 
-/** print: for a PDF (no buttons, no scripts, every fold open). */
+/** print: for a PDF (no buttons, no scripts): the short path with numbers, then every text once under its number. */
 export function masalaPage(m, { print = false } = {}) {
   const Q = m.quotes, all = Object.values(Q), main = all.filter(q => !q.asked);
   const by = (f) => main.filter(f).sort((a, b) => year(a) - year(b));
@@ -40,6 +40,11 @@ export function masalaPage(m, { print = false } = {}) {
   const ayah = Object.fromEntries((m.ayat || []).map(a => [a.ref, a]));
   const view = Object.fromEntries(m.views.map(v => [v.n, v]));
   const tag = (n) => (view[n] ? `<span class="tg s${n}">القول ${n}</span>` : '');
+
+  // the numbers of the texts in a PDF: grouped as a reader looks for them, the early before the late
+  const GROUPS = [['تصوير المسألة والإجماع', ['tasawwur', 'ijma', 'ittifaq']], ['الأقوال ومن قال بها', ['jumhur', 'view']], ['سبب الخلاف', ['sabab']], ['الأدلة', ['dalil']], ['الأجوبة عن الأدلة', ['radd']], ['ترجيحات العلماء', ['tarjih']], ['الكلام على الأسانيد', ['isnad']]];
+  const known = GROUPS.flatMap(g => g[1]), groups = [...GROUPS, ['نصوص أخرى', null]].map(([t, r]) => [t, by(q => (r ? r.includes(q.role) : !known.includes(q.role))).sort((a, b) => (a.side || 0) - (b.side || 0) || year(a) - year(b))]).filter(g => g[1].length);
+  const num = Object.fromEntries(groups.flatMap(g => g[1]).map((q, i) => [q.id, i + 1]));
 
   const place = (q) => [q.book, q.vol && q.page ? `${q.vol}/${q.page}` : q.page ? `ص ${q.page}` : ''].filter(Boolean).join('، ');
   const ref = (q) => `<p class="ref"><b>${E(q.scholar)}</b>${q.death ? ` <span>ت ${q.death} هـ</span>` : ''}<br><a href="${U(q.print_url || q.url)}" target="_blank" rel="noopener">${E(place(q))}</a></p>`;
@@ -86,17 +91,18 @@ ${d.length ? list(d, 1, {}, 'من ذكره أيضا') : ''}
 ${r.length ? `<div class="rd"><p class="k">الجواب عنه</p>${list(r, 1, {}, 'أجوبة أخرى')}</div>` : ''}</article>`;
     }), 3, 'أدلة أخرى')}</div>`;
   }).join('');
+  const src = (qs, o = {}, label = 'النصوص') => (!qs.length ? '' : print ? `<p class="cite">${label}: ${qs.map(q => num[q.id]).sort((a, b) => a - b).map(n => `<a href="#t${n}">${n}</a>`).join('، ')}</p>`
+    : `<details class="more src1"><summary>${label} <i>${qs.length}</i></summary>${qs.map(q => quote(q, o)).join('')}</details>`);
   const isnad = by(q => q.role === 'isnad');
   const weight = (h) => (h.places.length ? 100 : 0) + isnad.filter(x => x.hadith === h.id).length * 100 + h.quotes.length;
   const free = isnad.filter(q => !q.hadith);
   const chains = fold([...(m.ahadith || [])].sort((a, b) => weight(b) - weight(a)).map(h => {
     const q = isnad.filter(x => x.hadith === h.id);
-    return `<article class="ev hd" id="${h.id}"><p class="t">«${E(clean(h.matn))}»</p>${where(h)}${list(q, 1)}</article>`;
-  }), 4, 'أحاديث أخرى') + (free.length ? `<h3>كلام أهل العلم على الأسانيد</h3>${list(free, 3)}` : '');
+    return `<article class="ev hd" id="${h.id}"><p class="t">«${E(clean(h.matn))}»</p>${where(h)}${print ? src(q) : list(q, 1)}</article>`;
+  }), 4, 'أحاديث أخرى') + (free.length ? `<h3>كلام أهل العلم على الأسانيد</h3>${print ? src(free) : list(free, 3)}` : '');
   // ---------------------------------------------------------------- the path
   // Our short sentences (m.path) lead, each with its texts under it. A page made before them stands on the texts alone.
   const path = m.path || {}, many = m.views.length > 1;
-  const src = (qs, o = {}, label = 'النصوص') => (qs.length ? `<details class="more src1"><summary>${label} <i>${qs.length}</i></summary>${qs.map(q => quote(q, o)).join('')}</details>` : '');
   const say = (x, o) => (x ? `<p class="sum">${E(x.t)}</p>${src(ids(x.q), o)}` : '');
   const PLAIN = /(راجح|أرجح|صواب|أصوب|أصح|الصحيح|أظهر|أعدل|المختار|الأقرب|أقوى)/;
   const bare = (t) => t.replace(/[\u064B-\u0652]/g, '');
@@ -182,6 +188,10 @@ ${say(x)}${x.reply ? `<div class="rd"><p class="k">الجواب عنه</p>${say(
     rest('all-ijma', 'نصوص الإجماع وتصوير المسألة وسبب الخلاف', agreed.concat(soura, sabab).map(q => quote(q)).join(''), agreed.length + soura.length + sabab.length),
   ].join('');
 
+  // in a PDF: every text once, under its number
+  const first = new Set(), mark = (q) => (q.role === 'tarjih' && !first.has(q.scholar_id) && first.add(q.scholar_id) ? `<a id="w${q.scholar_id}"></a>` : '');
+  const annex = !print ? '' : `<section class="annex"><h2>النصوص بألفاظها</h2>${groups.map(([t, l]) => `<h3>${t}</h3>${l.map(q => `<div class="tx" id="t${num[q.id]}">${mark(q)}<span class="no">${num[q.id]}</span><p class="t">«${E(clean(q.text))}»</p><p class="ref">${q.holder && q.role === 'view' ? `قول ${E(q.holder)}. ` : ''}<b>${E(q.scholar)}</b>${q.death ? ` ت ${q.death} هـ` : ''}، <a href="${U(q.print_url || q.url)}">${E(place(q))}</a></p></div>`).join('')}`).join('')}${chains ? `<h3 id="sanad">الأحاديث: مواضعها ودرجاتها</h3>${chains}` : ''}</section>`;
+
   const chip = CHIPS.map(([q, f], i) => ({ q, i, l: by(f) }));
   const sheet = chip.map(c => `<section class="sh" id="c${c.i}" hidden><h2>${c.q}</h2>${c.l.length ? c.l.map(q => quote(q, { tag: true })).join('') : none('ليس في هذه الصفحة نص عنه.')}
 <button type="button" class="go" data-ask="${E(c.q)}">ابحث عنه في الكتب</button></section>`).join('');
@@ -196,17 +206,17 @@ ${(a.links || []).map(l => `<p class="lk"><a href="${U(l.url)}" target="_blank" 
 <title>${E(m.title)}</title><meta name="fahm-file" content="${E(`تصوير مسألة - ${m.title}`)}">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" ${print ? '' : `media="print" onload="this.media='all'" `}href="${css}">
 <style>${CSS}</style></head><body>
-<header><p class="kick">تصوير المسائل</p><h1>${E(m.title)}</h1><p class="ask">${E(m.question)}</p><p class="ai">ما بين «» منقول من الكتب بلفظه. والشرح القصير لخصه الذكاء الاصطناعي من النصوص التي تحته. لم يراجع الصفحة عالم.</p></header>
+<header><p class="kick">تصوير المسائل</p><h1>${E(m.title)}</h1><p class="ask">${E(m.question)}</p><p class="ai">ما بين «» منقول من الكتب بلفظه. والشرح القصير لخصه الذكاء الاصطناعي من النصوص ${print ? 'المرقمة في آخر الملف' : 'التي تحته'}. لم يراجع الصفحة عالم.</p></header>
 ${print ? '' : `<nav class="chips" aria-label="أسئلة سريعة">${chip.map(c => `<button type="button" data-c="${c.i}" class="${c.l.length ? '' : 'off'}">${c.q}</button>`).join('')}</nav>`}
 <main>
 ${asked ? `<section class="mine" id="asked"><h2>أسئلتك</h2>${asked}</section>` : ''}
 <section class="look"><h2>المسألة في نظرة</h2>${map}${m.path || print ? '' : `<div class="rel old"><p class="none">هذه الصفحة صنعت قبل الترتيب الجديد، فليس فيها شرح قصير.</p><button type="button" data-new="${E(m.request || m.title)}">اصنعها من جديد بالشرح</button></div>`}</section>
 <ol class="path">${st.map(([id, t, b], i) => `<li id="${id}"><h2><span>${i + 1}</span>${t}</h2>${b}</li>`).join('')}</ol>
-<section class="lib"><h2>للتوسع: كل ما وجدناه</h2>${deep}</section>
+${print ? annex : `<section class="lib"><h2>للتوسع: كل ما وجدناه</h2>${deep}</section>`}
 ${links ? `<section class="box"><h2>فتاوى للشيخ فركوس تتصل بالمسألة</h2>${links}</section>` : ''}
 ${m.related?.length && !print ? `<section class="box rel"><h2>مسائل قريبة</h2>${m.related.map(r => `<button type="button" data-new="${E(r)}">${E(r)}</button>`).join('')}</section>` : ''}
 <details class="box src"><summary>المصادر: ${count(books.length, ['كتاب واحد', 'كتابان', 'كتب', 'كتابًا'])}</summary><ul>${books.map(q => `<li>${E(q.book)} <small>${E(q.scholar)}</small></li>`).join('')}</ul></details>
-<footer><p>كل ما بين «» منقول بلفظه من كتابه، وراجعه البرنامج كلمة كلمة على النص. العناوين وأسماء الأقوال والشرح القصير وترتيب الأدلة من عمل البرنامج، وكل جملة من الشرح تحتها نصوصها.</p>
+<footer><p>كل ما بين «» منقول بلفظه من كتابه، وراجعه البرنامج كلمة كلمة على النص. العناوين وأسماء الأقوال والشرح القصير وترتيب الأدلة من عمل البرنامج، وكل جملة من الشرح تحتها ${print ? 'أرقام نصوصها' : 'نصوصها'}.</p>
 <p>قرأ البرنامج ${count(m.read.passages, ['موضعا واحدا', 'موضعين', 'مواضع', 'موضعا'])} من ${count(m.read.books, ['كتاب واحد', 'كتابين', 'كتب', 'كتابا'])}، وترك ${m.read.dropped} من النقول لأنها لم تجتز المراجعة. ليس هذا كل ما قيل في المسألة، وليس فتوى: ارجع إلى أهل العلم.</p>
 <p>النصوص من مكتبتي قاف وتراث، والتفاسير من quran.com، ومواضع الأحاديث من بيانات hadith-api، وفتاوى الشيخ فركوس من موقعه. ${E(m.checked_at)}</p></footer>
 </main>
@@ -288,7 +298,8 @@ dialog{border:0;padding:0;width:min(760px,100%);max-width:100%;max-height:86dvh;
 .go{width:100%;min-height:48px;border:0;border-radius:12px;background:#1F4A41;color:#fff;font-weight:600}
 @media(min-width:800px){.path{padding-right:40px}.path>li>h2>span{right:-61px}.t{font-size:19px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
-@media print{.chips,dialog,.rel,.x,.go{display:none!important}body{background:#fff}header{print-color-adjust:exact;-webkit-print-color-adjust:exact}.q,.vw,.tl li{break-inside:avoid}h2,h3,h4,.k{break-after:avoid}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}details>summary:before{display:none}}`;
+.cite{font-size:13px;color:var(--muted);margin:4px 0 10px}.annex{break-before:page}.tx{position:relative;padding:8px 40px 8px 0;border-bottom:1px solid var(--rule);break-inside:avoid}.tx .no{position:absolute;right:0;top:12px;font-size:12px;font-weight:600;min-width:28px;text-align:center}.tx .t{font-size:15.5px;line-height:1.85;margin:0}.tx .ref{margin:2px 0 0;font-size:12.5px}
+@media print{.chips,dialog,.rel,.x,.go,.jump{display:none!important}body{background:#fff}header{print-color-adjust:exact;-webkit-print-color-adjust:exact}.q,.vw,.tl li,.ev,.meet,.names,.why li,h2,h3{break-inside:avoid}h2,h3,h4,.k,.verdict,summary{break-after:avoid}.path>li>h2{padding-top:14px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}details>summary:before{display:none}}`;
 
 const JS = `(function(){
 var d=document.getElementById('dlg'),b=document.getElementById('dlgb'),up=function(m){if(parent!==window)parent.postMessage(m,'*')};
