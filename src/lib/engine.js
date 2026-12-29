@@ -354,6 +354,7 @@ export const packApi = {
   make: (body) => eFetch('/api/pack/make', { method: 'POST', body }),
   get: (id) => eFetch(`/api/pack/${encodeURIComponent(id)}`),
   stop: (id) => eFetch(`/api/pack/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+  teach: (id) => eFetch(`/api/pack/${encodeURIComponent(id)}/teach`, { method: 'POST' }),
   remove: (id) => eFetch(`/api/pack/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   fileUrl: (id, name, download = false) => withToken(`${ENGINE_BASE}/api/pack/${encodeURIComponent(id)}/file/${encodeURIComponent(name)}${download ? '?download=1' : ''}`),
 };

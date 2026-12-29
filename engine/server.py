@@ -1670,6 +1670,15 @@ def pack_stop(pid: str):
     return {"ok": True}
 
 
+@app.post("/api/pack/{pid}/teach")
+def pack_teach(pid: str):
+    """The teaching guide for a pack that was made before this feature."""
+    j = packs.teach(pid)
+    if not j:
+        raise HTTPException(404, "This pack is not ready yet.")
+    return j
+
+
 @app.delete("/api/pack/{pid}")
 def pack_delete(pid: str):
     if not re.fullmatch(r"[a-z0-9\-]{4,40}", pid):
@@ -1685,7 +1694,7 @@ def pack_file(pid: str, name: str, download: int = 0):
     f = (lesson_pack.PACK_DIR / pid / name).resolve()
     if lesson_pack.PACK_DIR.resolve() not in f.parents or not f.exists():
         raise HTTPException(404, "no such file")
-    kind = {"deck": "slides", "report": "report"}.get(f.stem) or ("guide" if f.suffix in (".pdf", ".docx") else "")
+    kind = {"deck": "slides", "report": "report"}.get(f.stem) or ("teach" if f.stem.startswith("تدريس-") else "") or ("guide" if f.suffix in (".pdf", ".docx") else "")
     shown = _pack_name(pid, kind, f.suffix[1:]) if kind else name
     return FileResponse(f, filename=shown, content_disposition_type="attachment" if download else "inline")
 

@@ -81,7 +81,7 @@ def apply_tashkil(html: str, items: list[dict]) -> str:
 # ------------------------------------------------------------ names of saved files
 # "<series> - الدرس 3 - <what it is about> - شرائح.pdf": the name says what is inside.
 # The same rule in JavaScript: src/lib/names.js fileName(). Keep both the same.
-_KIND = {"notes": ("مذكرة الدرس", "Notes"), "slides": ("شرائح", "Slides"), "guide": ("دليل الدرس", "Guidebook"),
+_KIND = {"notes": ("مذكرة الدرس", "Notes"), "slides": ("شرائح", "Slides"), "guide": ("دليل الدرس", "Guidebook"), "teach": ("دليل التدريس", "Teaching guide"),
          "report": ("تقرير المراجعة", "Check report"), "series": ("فهرس السلسلة", "Series")}
 _MARKS = "\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0300-\u036f"
 _SPLIT = re.compile(rf"(?:[^\w{_MARKS}]|_)+")

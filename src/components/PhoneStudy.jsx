@@ -193,7 +193,7 @@ export default function PhoneStudy({ toast, view = 'today', onGoTab, onExplore, 
         <span className="stx-job-t" dir="auto">{j.row?.title || j.title}</span>
         <small>{j.stage}</small>
         {j.progress != null && j.status === 'running' && <span className="tgx-meter" aria-hidden><i style={{ width: `${Math.round(j.progress * 100)}%` }} /></span>}
-        {j.status === 'done' && j.row?.pack && <button className="tgx-pill done" onClick={() => file('Opening…', async () => setOpen({ id: `${j.row.pack}:d`, title: j.row.title, noPdf: true, html: await pageOf({ id: j.row.pack }, 'deck') }))}>Slides</button>}
+        {j.status === 'done' && j.row?.pack && <button className="tgx-pill done" onClick={() => file('Opening…', async () => setOpen({ id: `${j.row.pack}:${j.row.page || 'd'}`, title: j.row.title, noPdf: true, html: await pageOf({ id: j.row.pack }, j.row.page || 'deck') }))}>{j.row.page ? 'Teaching guide' : 'Slides'}</button>}
         {j.status === 'done' && j.row && !j.row.pack && <button className="tgx-pill done" onClick={() => setOpen(j.row)}>Read</button>}
         {(j.status === 'running' || j.status === 'waiting') && <button className="btn-icon" aria-label={`Stop ${j.title || ''}`} title="Stop" onClick={() => stopJob(j.id)}><Icon name="x" size={12} /></button>}
         {(j.status === 'error' || j.status === 'stopped') && <button className="btn-icon" aria-label="Dismiss" onClick={() => dismiss(j.id)}><Icon name="trash" size={12} /></button>}

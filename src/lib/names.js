@@ -58,7 +58,7 @@ export function lessonNames(rows) {
 // "<series> - الدرس 3 - <what it is about> - شرائح.pdf": the name says what is inside.
 // The same rule in Python: engine/aitext.py file_name(). Keep both the same.
 const KIND = {
-  notes: ['مذكرة الدرس', 'Notes'], slides: ['شرائح', 'Slides'], guide: ['دليل الدرس', 'Guidebook'], report: ['تقرير المراجعة', 'Check report'],
+  notes: ['مذكرة الدرس', 'Notes'], slides: ['شرائح', 'Slides'], guide: ['دليل الدرس', 'Guidebook'], teach: ['دليل التدريس', 'Teaching guide'], report: ['تقرير المراجعة', 'Check report'],
   series: ['فهرس السلسلة', 'Series'], book: ['كتاب السلسلة', 'Series book'], text: ['النص الكامل', 'Full text'], subs: ['ترجمة مرئية', 'Subtitles'], tafrigh: ['تفريغ', 'Transcript'],
   anki: ['بطاقات Anki', 'Anki cards'], obsidian: ['ملفات Obsidian', 'Obsidian notes'], cards: ['بطاقات الأسئلة', 'Study cards'], page: ['صفحة الفيديو', 'Video page'], ocr: ['نص من الصور', 'Text from pictures'], picture: ['صورة', 'Picture'], video: ['لقطة', 'Clip'],
 };

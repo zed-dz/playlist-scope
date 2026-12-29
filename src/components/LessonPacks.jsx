@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { friendly } from './Toast.jsx';
 import { packApi } from '../lib/engine.js';
-import { listPacks, onPacks, makePack, makePackFromLink, removePack, pageOf, packFile } from '../lib/phonePacks.js';
+import { listPacks, onPacks, makePack, makePackFromLink, makeTeach, removePack, pageOf, packFile } from '../lib/phonePacks.js';
 import { subscribe } from '../lib/phoneJobs.js';
 import { useViewer, linkTo } from './Viewer.jsx';
 
 // Lesson pack: paste a link (or pick a lesson already here) and the PC, or this phone alone, makes the
-// teaching pack: a slide deck, a guidebook as PDF and Word, and a proofreading report.
+// teaching pack: a slide deck, a teaching guide (short, for fast reading), a guidebook as PDF and Word, and a proofreading report.
 // Quran comes from the mushaf file, the matn is checked against a printed copy,
 // and extra research from classical books is added with its sources.
 
@@ -84,8 +84,16 @@ export default function LessonPacks({ toast, request, onRequestDone, phone = fal
   const stop = async (p) => { try { await packApi.stop(p.id); refresh(); } catch (e) { setErr(friendly(e.message)); } };
   const remove = async (p) => { try { await (p.own ? removePack(p.id) : packApi.remove(p.id)); toast?.push('Deleted.'); refresh(); } catch (e) { setErr(friendly(e.message)); } };
 
+  // a pack made before there was a teaching guide
+  const teach = async (p) => {
+    try {
+      if (p.own) makeTeach(p.own); else { await packApi.teach(p.id); refresh(); }
+      toast?.push('The teaching guide is being made. It takes a few minutes.', { type: 'success' });
+    } catch (e) { setErr(friendly(e.message)); }
+  };
+
   return <details className="stx-find lpk" ref={ref} onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary><Icon name="layers" size={15} /> <b>Lesson pack</b><small>Slides + guidebook (PDF and Word) for teaching one lesson</small></summary>
+    <summary><Icon name="layers" size={15} /> <b>Lesson pack</b><small>Slides, a teaching guide and a guidebook (PDF and Word) for one lesson</small></summary>
     {err && <div className="tg-err" role="alert">{err}</div>}
     <form className="lpk-form" onSubmit={e => { e.preventDefault(); if (link.trim()) make({ url: link.trim() }); }}>
       <label className="sr-only" htmlFor="lpk-link">Lesson link</label>
@@ -105,14 +113,14 @@ export default function LessonPacks({ toast, request, onRequestDone, phone = fal
       <p className="tgx-hint">Or press <span style={{ display: 'inline-flex', verticalAlign: '-2px' }}><Icon name="layers" size={13} /></span> on a lesson in your list. Without a printed matn, the verses are checked in the Shamela books.</p>
     </form>
     {working.map(j => <p key={j.id} className="stx-busy" aria-live="polite"><span className="stx-spin" /> <span><bdi>{j.title}</bdi> · <span dir="auto" data-ui>{j.stage}</span></span></p>)}
-    {items && items.length > 0 && <ul className="lpk-list">{items.map(p => (p.own ? <PhonePack key={p.id} p={p.own} onDelete={() => remove(p)} show={show} onError={setErr} />
-      : <Pack key={p.id} p={p} onStop={stop} onDelete={remove} show={show} />))}</ul>}
+    {items && items.length > 0 && <ul className="lpk-list">{items.map(p => (p.own ? <PhonePack key={p.id} p={p.own} onDelete={() => remove(p)} onTeach={() => teach(p)} making={working.length > 0} show={show} onError={setErr} />
+      : <Pack key={p.id} p={p} onStop={stop} onDelete={remove} onTeach={teach} show={show} />))}</ul>}
     {viewer}
   </details>;
 }
 
 // A pack that is on this phone. Its PDF and Word files are made when you press them, and stay in Downloads/Fahm.
-function PhonePack({ p, onDelete, show, onError }) {
+function PhonePack({ p, onDelete, onTeach, making, show, onError }) {
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(null);           // {kind, at}
   const title = `${p.name || p.title}${p.lesson ? ` · الدرس ${p.lesson}` : ''}`;
@@ -127,12 +135,16 @@ function PhonePack({ p, onDelete, show, onError }) {
     {p.title && p.title !== p.name && <p className="lpk-check" dir="auto">{p.title}</p>}
     <div className="lpk-files">
       {B({ k: 'deck', icon: 'play', main: true, onClick: () => open('deck'), children: 'Slides' })}
+      {p.teach ? <>
+        {B({ k: 'teachPage', icon: 'list', onClick: () => run('teachPage', async () => show({ id: `${p.id}:teach`, title, noPdf: true, html: await pageOf(p, 'teach') })), children: 'Teaching guide' })}
+        {B({ k: 'teach', icon: 'download', onClick: () => file('teach'), children: 'Teaching guide PDF' })}
+      </> : <button type="button" className="btn-ghost" disabled={!!busy || making} onClick={onTeach}><Icon name="sparkles" size={14} /> Make the teaching guide</button>}
       {B({ k: 'pdf', icon: 'book', onClick: () => file('pdf'), children: 'Guidebook PDF' })}
       {B({ k: 'docx', icon: 'file', onClick: () => file('docx'), children: 'Word' })}
       {B({ k: 'slides', icon: 'download', onClick: () => file('slides'), children: 'Slides PDF' })}
       {B({ k: 'report', icon: 'check', onClick: () => open('report'), children: 'Report' })}
     </div>
-    {busy && ['pdf', 'docx', 'slides'].includes(busy.kind) && <p className="stx-busy" aria-live="polite"><span>Making the file…{busy.at ? ` ${Math.round(busy.at * 100)}%` : ''}</span></p>}
+    {busy && ['pdf', 'docx', 'slides', 'teach'].includes(busy.kind) && <p className="stx-busy" aria-live="polite"><span>Making the file…{busy.at ? ` ${Math.round(busy.at * 100)}%` : ''}</span></p>}
     <p className="lpk-check">{p.slides || 0} slides{p.pages ? ` · ${p.pages} pages` : ''}{p.verses ? ` · ${p.verses} verses from the mushaf` : ''}</p>
     {p.quick && <p className="tgx-hint">Quick pack, made from the notes. The full pack replaces it when there is internet.</p>}
     {ask && <div className="stx-ask" role="group" aria-label="Delete this pack">
@@ -143,7 +155,7 @@ function PhonePack({ p, onDelete, show, onError }) {
   </li>;
 }
 
-function Pack({ p, onStop, onDelete, show }) {
+function Pack({ p, onStop, onDelete, onTeach, show }) {
   const [ask, setAsk] = useState(false);
   const r = p.result;
   const title = r ? `${r.title || ''}${r.lesson ? ` · الدرس ${r.lesson}` : ''}` : (p.src?.title || 'Lesson pack');
@@ -158,10 +170,15 @@ function Pack({ p, onStop, onDelete, show }) {
     </div>
     {LIVE.includes(p.status) && <p className="stx-busy" aria-live="polite"><span className="stx-spin" /> <span dir="auto" data-ui>{p.stage}</span></p>}
     {p.status === 'error' && <p className="lpk-err">{p.error}</p>}
+    {p.status === 'done' && p.error && <p className="lpk-err">{p.error}</p>}
     {p.status === 'stopped' && <p className="lpk-err">Stopped.</p>}
     {r && <>
       <div className="lpk-files">
         <a className="btn-primary" {...linkTo({ id: `${p.id}:d`, title, src: packApi.fileUrl(p.id, r.files.deck), noPdf: true }, show)}><Icon name="play" size={14} /> Slides</a>
+        {r.files.teach ? <>
+          <a className="btn-ghost" {...linkTo({ id: `${p.id}:t`, title, src: packApi.fileUrl(p.id, r.files.teach), noPdf: true }, show)}><Icon name="list" size={14} /> Teaching guide</a>
+          <a className="btn-ghost" href={packApi.fileUrl(p.id, r.files.teach_pdf)} target="_blank" rel="noopener"><Icon name="download" size={14} /> Teaching guide PDF</a>
+        </> : !LIVE.includes(p.status) && <button type="button" className="btn-ghost" onClick={() => onTeach(p)}><Icon name="sparkles" size={14} /> Make the teaching guide</button>}
         <a className="btn-ghost" href={packApi.fileUrl(p.id, r.files.pdf)} target="_blank" rel="noopener"><Icon name="book" size={14} /> Guidebook PDF</a>
         <a className="btn-ghost" href={packApi.fileUrl(p.id, r.files.docx, true)}><Icon name="file" size={14} /> Word</a>
         <a className="btn-ghost" href={packApi.fileUrl(p.id, r.files.deck_pdf, true)}><Icon name="download" size={14} /> Slides PDF</a>

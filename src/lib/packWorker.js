@@ -12,10 +12,12 @@ import ferkousSrc from '../../engine/ferkous.json?raw';
 import renderSrc from '../../engine/pack_render.py?raw';
 import fontsSrc from '../../engine/pack_fonts.py?raw';
 import packSrc from '../../engine/lesson_pack.py?raw';
+import teachSrc from '../../engine/teach.py?raw';
+import teachPageSrc from '../../engine/teach_page.py?raw';
 import styleSrc from '../../engine/pack_style.css?raw';
 
 const FILES = { 'study.py': studySrc, 'aitext.py': aitextSrc, 'doubts.py': doubtsSrc, 'library.py': librarySrc, 'research.py': researchSrc, 'hadith_check.py': hadithSrc, 'masala.py': masalaSrc, 'ferkous.json': ferkousSrc,
-  'pack_render.py': renderSrc, 'pack_fonts.py': fontsSrc, 'lesson_pack.py': packSrc, 'pack_style.css': styleSrc };
+  'pack_render.py': renderSrc, 'pack_fonts.py': fontsSrc, 'teach.py': teachSrc, 'teach_page.py': teachPageSrc, 'lesson_pack.py': packSrc, 'pack_style.css': styleSrc };
 
 // Stand-ins for the PC-only modules. Every good answer is kept (`remember`), so a stopped pack goes on from there.
 const STUBS = `
@@ -156,6 +158,13 @@ def fahm_make(job_json):
     doc = j.get("doc") or {}
     if j.get("pack"):                       # draw a finished pack again
         pack, rep = j["pack"], j["report"]
+        if j.get("teach"):                  # only its teaching guide: the slides and the guidebook stay as they are
+            import teach
+            pack["teach"] = teach.make(pack, fahmjs.note)
+            page = lesson_pack.teach_html(pack)
+            if not page:
+                raise ValueError("The teaching guide could not be drawn.")
+            return json.dumps({"pack": pack, "teach": page}, ensure_ascii=False)
     elif j.get("quick"):
         pack, rep = lesson_pack.pack_from_notes(doc)
     else:
@@ -172,7 +181,7 @@ def fahm_make(job_json):
         pack, rep = lesson_pack.make_pack(j["lines"], j["meta"], j.get("matn") or "", step, fahmjs.note)
     fahmjs.note("رسم الشرائح والدليل")
     checks = {"slides": "__SLIDES__", "flags": ["__FLAGS__"], "docx_pages": None}
-    return json.dumps({"pack": pack, "report": rep, "deck": pack_render.deck(pack), "guide": pack_render.guidebook(pack),
+    return json.dumps({"pack": pack, "report": rep, "deck": pack_render.deck(pack), "guide": pack_render.guidebook(pack), "teach": lesson_pack.teach_html(pack),
                        "reportHtml": lesson_pack._report_html(pack, rep, checks)}, ensure_ascii=False)
 `;
 

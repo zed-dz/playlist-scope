@@ -8,6 +8,7 @@ import pytest
 import aitext
 import backup
 import config
+import server  # noqa: F401  loaded with the real settings, before a test puts its own in place
 import storage
 
 OLD = time.time() - 90 * 86400

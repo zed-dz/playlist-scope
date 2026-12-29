@@ -33,6 +33,8 @@ import pack_office
 import pack_render
 import research
 import study
+import teach
+import teach_page
 from config import DATA_DIR
 
 PACK_DIR = DATA_DIR / "packs"
@@ -751,6 +753,8 @@ def make_pack(lines: list[dict], meta: dict, matn_text: str = "", research_step=
     note("بحث إضافي في كتب أهل العلم")
     res = research_step(pack)
     pack["research"] = res if res and res.get("items") else None
+    note("دليل التدريس")
+    pack["teach"] = teach.make(pack, note)
     return pack, rep
 
 
@@ -841,7 +845,52 @@ def pack_from_notes(doc: dict) -> tuple[dict, dict]:
             "research": doc.get("research") if (doc.get("research") or {}).get("items") else None,
             "tashkil": doc.get("tashkil") or [], "lesson": doc.get("lesson") or 1, "video_id": doc.get("video_id") or "", "quick": True}
     code_rules(pack, rep)
+    pack["teach"] = teach.make(pack, ai=False)
     return pack, rep
+
+
+def teach_html(pack: dict) -> str:
+    """The page of the teaching guide, or "" when this pack has none. A fault here never costs the slides or the guidebook."""
+    if not pack.get("teach"):
+        return ""
+    try:
+        return teach_page.page(pack)
+    except Exception as e:  # noqa: BLE001
+        print(f"teaching guide: {type(e).__name__}: {e}", flush=True)
+        return ""
+
+
+def draw_teach(out: Path, pack: dict, name: str) -> tuple[dict, dict]:
+    """teach.html and its PDF. -> (files, {pages, flags})"""
+    html = teach_html(pack)
+    if not html:
+        return {}, {}
+    page, pdf = out / "teach.html", out / f"تدريس-{name}.pdf"
+    page.write_text(html, encoding="utf-8")
+    drawn = pack_office.guide_pdf(page, pdf)
+    for old in out.glob("تدريس-*.pdf"):
+        if old != pdf:
+            old.unlink(missing_ok=True)
+    return {"teach": page.name, "teach_pdf": pdf.name}, {"teach_pages": pack_office.pdf_pages(pdf), "teach_flags": [f"teaching guide, overflow: {x}" for x in drawn["overflow"]]}
+
+
+def add_teach(pid: str, note=lambda s: None, go=lambda: True) -> dict | None:
+    """The teaching guide for a pack that is finished already. The slides and the guidebook stay as they are, file by file."""
+    out = PACK_DIR / pid
+    pack = json.loads((out / "pack.json").read_text(encoding="utf-8"))
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    pack["teach"] = teach.make(pack, note)
+    if not go():
+        return None
+    note("رسم دليل التدريس")
+    files, checks = draw_teach(out, pack, pack_office.safe_name(pack.get("title") or result.get("title")))
+    if not files:
+        raise ValueError("The teaching guide could not be drawn.")
+    (out / "pack.json").write_text(json.dumps(pack, ensure_ascii=False, indent=1), encoding="utf-8")
+    result["files"].update(files)
+    result["checks"].update(checks)
+    (out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    return result
 
 
 def rerender(pid: str, note=lambda s: None) -> dict:
@@ -884,11 +933,15 @@ def render(pid: str, pack: dict, rep: dict, title: str = "", note=lambda s: None
     flags = [f"overflow: {x}" for x in gd["overflow"]] + vis["flags"] + [f"slide {i} is too full" for i in dk["too_full"]]
     checks = {"pdf_pages": pdf_n, "docx_pages": docx_n, "docx_counted_by": how, "pages_match": pdf_n == docx_n,
               "slides": pack_office.pdf_pages(out / "deck.pdf"), "flags": flags}
+    note("رسم دليل التدريس")
+    t_files, t_checks = draw_teach(out, pack, name)
+    checks.update(t_checks)
+    flags += t_checks.get("teach_flags") or []
     if not checks["pages_match"]:
         flags.append(f"PDF has {pdf_n} pages but Word shows {docx_n}")
     (out / "report.html").write_text(_report_html(pack, rep, checks), encoding="utf-8")
     result = {"files": {"deck": "deck.html", "deck_pdf": "deck.pdf", "pdf": pdf.name, "docx": docx.name,
-                        "report": "report.html", "contact": "contact.jpg"},
+                        "report": "report.html", "contact": "contact.jpg", **t_files},
               "checks": checks, "report": rep, "title": pack.get("title"), "lesson": pack.get("lesson"),
               "provider": pack.get("_provider")}
     (out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -956,7 +1009,36 @@ class PackJobs:
         with self.lock:
             j = self.jobs.get(pid)
             if j and j["status"] in ("waiting", "working"):
-                j["status"] = "stopped"
+                # stopping the teaching guide of a finished pack: the pack itself stays ready
+                j["status"] = "done" if j.pop("want", None) else "stopped"
+                self._save(j)
+
+    def teach(self, pid: str) -> dict | None:
+        """Make (or make again) the teaching guide of a finished pack."""
+        with self.lock:
+            j = self.jobs.get(pid)
+            if not j or not j.get("result") or not (PACK_DIR / pid / "pack.json").exists():
+                return None
+            if j["status"] not in ("waiting", "working"):
+                j.update(status="waiting", stage="دليل التدريس", error=None, want=f"teach:{time.time()}")
+                self._save(j)
+            return dict(j)
+
+    def _teach(self, j: dict):
+        want = j["want"]
+        go = lambda: j.get("want") == want  # noqa: E731   False when it was stopped
+
+        def note(s):
+            if go():
+                j["stage"] = s
+        try:
+            res, err = add_teach(j["id"], note, go), None
+        except Exception as e:  # noqa: BLE001
+            res, err = None, f"{type(e).__name__}: {e}"[:400]
+        with self.lock:
+            if go():
+                j.pop("want", None)
+                j.update(status="done", stage="جاهز", error=err, result=res or j["result"])
                 self._save(j)
 
     def delete(self, pid: str):
@@ -971,6 +1053,11 @@ class PackJobs:
             with self.lock:
                 todo = [j for j in self.jobs.values() if j["status"] == "waiting"]
             for j in sorted(todo, key=lambda x: x["created"]):
+                if j.get("want"):
+                    j["status"] = "working"
+                    self._save(j)
+                    self._teach(j)
+                    continue
                 src = j["src"]
                 if not src.get("video_id") and src.get("source_job"):
                     sj = self.source_job(src["source_job"]) or {}

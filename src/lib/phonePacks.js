@@ -1,4 +1,4 @@
-// Lesson packs on the phone: slides, a guidebook (PDF and Word) and a check report, with no PC.
+// Lesson packs on the phone: slides, a teaching guide, a guidebook (PDF and Word) and a check report, with no PC.
 //   * a quick pack is made at once from the notes, by code (also offline)
 //   * the full pack is written by the cloud AI, with the same Python as the PC (packWorker.js)
 //   * packs made on the PC are copied here, so they open when the PC is off
@@ -95,8 +95,8 @@ async function finish(id, res, info, quick) {
   const fit = await fitDeck(res.deck);
   const flags = fit.full.map(i => `slide ${i} is too full`);
   const report = res.reportHtml.replace('__SLIDES__', String(fit.slides)).replace('<li>__FLAGS__</li>', flags.map(x => `<li>${x}</li>`).join('') || '<li>لا شيء</li>');
-  const meta = { ...info, kind: 'pack', id, made: Date.now(), quick, title: info.title || res.pack.title, name: res.pack.title, lesson: res.pack.lesson, slides: fit.slides, verses: res.report.quran_ok || 0, flags: flags.length, files: {} };
-  await savePack(meta, { deck: fit.html, guide: res.guide, report, pack: res.pack, rep: res.report });
+  const meta = { ...info, kind: 'pack', id, made: Date.now(), quick, title: info.title || res.pack.title, name: res.pack.title, lesson: res.pack.lesson, slides: fit.slides, teach: !!res.teach, verses: res.report.quran_ok || 0, flags: flags.length, files: {} };
+  await savePack(meta, { deck: fit.html, guide: res.guide, teach: res.teach, report, pack: res.pack, rep: res.report });
   return meta;
 }
 
@@ -140,13 +140,33 @@ export function makePack(it, { lesson, matn, after } = {}) {
           { cache, keep, stage, jobId, mushaf: typeof m === 'string' ? m : JSON.stringify(m) });
         await finish(id, res, info, false);
         clearTimeout(t); await Storage.delete(cacheKey(id));
-        return { pack: id, title: info.title, said: 'Slides and guidebook are ready' };
+        return { pack: id, title: info.title, said: 'Slides, teaching guide and guidebook are ready' };
       } catch (e) {
         clearTimeout(t); await Storage.set(cacheKey(id), cache);      // the next try goes on from here
         if (e.message === 'Stopped.' || !quick) throw e;
         return { pack: id, title: info.title, said: `Quick pack kept. The full pack did not finish: ${e.message}` };
       }
     } finally { busy.delete(vid); window.PSNative?.release?.(`hold:${jobId}`); }
+  });
+}
+
+/** The teaching guide of a pack made before there was one. The slides and the guidebook are not touched. */
+export function makeTeach(p) {
+  return queue(p.title || p.name || '', 'pack', async (jobId, stage) => {
+    window.PSNative?.hold?.(`hold:${jobId}`, p.title || p.name);
+    try {
+      const body = await packBody(p.id);
+      if (!body?.pack) throw new Error('This pack was not found on this phone.');
+      if (!online()) throw new Error('The teaching guide needs the internet once.');
+      const cache = (await Storage.get(cacheKey(p.id))) || {};
+      const keep = (k, v) => { cache[k] = v; Storage.set(cacheKey(p.id), cache); };        // a stopped guide goes on from here
+      const res = await runWorker({ teach: true, pack: body.pack, report: body.rep || {} }, { cache, keep, stage, jobId });
+      const meta = (await listPacks()).find(x => x.id === p.id), now = await packBody(p.id);
+      if (!meta || !now) throw new Error('This pack was not found on this phone.');
+      await savePack({ ...meta, teach: true, files: { ...meta.files, teach: undefined } }, { ...now, teach: res.teach, pack: res.pack });
+      await Storage.delete(cacheKey(p.id));
+      return { pack: p.id, page: 'teach', title: p.title, said: 'The teaching guide is ready' };
+    } finally { window.PSNative?.release?.(`hold:${jobId}`); }
   });
 }
 
@@ -187,20 +207,22 @@ export async function copyPacks() {
     const here = new Map((await listPacks()).filter(p => p.from === 'pc').map(p => [p.id, p]));
     for (const id of here.keys()) if (!there.some(p => `pc-${p.id}` === id)) N().noteDelete(id);
     for (const p of there) {
-      const id = `pc-${p.id}`, c = p.result.checks || {}, sig = `${p.created}:${JSON.stringify(p.result).length}`;
-      if (here.get(id)?.sig === sig) continue;
+      const id = `pc-${p.id}`, c = p.result.checks || {}, sig = `${p.created}:${JSON.stringify(p.result).length}:t`, was = here.get(id);
+      if (was?.sig === sig) continue;
       const get = async (name) => { const r = await fetch(packApi.fileUrl(p.id, name), { headers: engineHeaders() }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return noFonts(await r.text()); };
       try {
-        const [deck, guide, report] = await Promise.all([get('deck.html'), get('guide.html'), get('report.html')]);
+        const has = !!p.result.files.teach;
+        const [deck, guide, report, there_, pack] = await Promise.all([get('deck.html'), get('guide.html'), get('report.html'), has ? get('teach.html') : '', get('pack.json')]);
+        const teach = there_ || (was?.teach && was.made === p.created * 1000 ? (await packBody(id))?.teach : '') || '';      // made on this phone: it stays
         await savePack({ kind: 'pack', from: 'pc', sig, id, made: p.created * 1000, video_id: p.src?.video_id || '', title: p.src?.title || p.result.title, name: p.result.title, series: p.src?.series || '', lesson: p.result.lesson,
-          slides: c.slides, pages: c.pdf_pages, verses: p.result.report?.quran_ok || 0, flags: c.flags?.length || 0, files: {} }, { deck, guide, report });
+          slides: c.slides, pages: c.pdf_pages, verses: p.result.report?.quran_ok || 0, flags: c.flags?.length || 0, teach: !!teach, files: {} }, { deck, guide, report, teach, pack: JSON.parse(pack) });
       } catch { /* the PC went away: next time */ }
     }
   } catch { /* the PC went away: next time */ } finally { copying = false; tell(); }
 }
 
 // ------------------------------------------------------------ files
-const KINDS = { pdf: ['guide', 'guide', 'pdf', 'pdf'], docx: ['guide', 'guide', 'docx', 'docx'], slides: ['deck', 'slides', 'pdf', 'slides'] };
+const KINDS = { pdf: ['guide', 'guide', 'pdf', 'pdf'], docx: ['guide', 'guide', 'docx', 'docx'], slides: ['deck', 'slides', 'pdf', 'slides'], teach: ['teach', 'teach', 'pdf', 'pdf'] };
 export async function pageOf(p, which) {
   const b = await packBody(p.id);
   if (!b?.[which]) throw new Error('This pack was not found on this phone.');
@@ -213,9 +235,9 @@ export async function packFile(p, kind, how = 'open', stage = () => {}) {
   if (!native.canMakeFiles) return browserFile(await pageOf(p, which), name, kind);
   let f = p.files?.[kind];
   if (!f || !native.fileThere(f.uri)) {
-    f = await native.makeFile(await pageOf(p, which), name, native_, e => stage(e.progress), p.id);
+    f = await native.makeFile(await pageOf(p, which), name, native_, e => stage(e.progress), kind === 'teach' ? `${p.id}:teach` : p.id);
     const body = await packBody(p.id), meta = (await listPacks()).find(x => x.id === p.id);
-    if (body && meta) await savePack({ ...meta, files: { ...meta.files, [kind]: { uri: f.uri, name: f.name, mime: f.mime, pages: f.pages } }, ...(kind === 'slides' ? {} : { pages: f.pages }) }, body);
+    if (body && meta) await savePack({ ...meta, files: { ...meta.files, [kind]: { uri: f.uri, name: f.name, mime: f.mime, pages: f.pages } }, ...(['slides', 'teach'].includes(kind) ? {} : { pages: f.pages }) }, body);
   }
   if (f.uri) native.showFile(f.uri, f.mime, how);
   return { name: f.name || `${name}.${ext}`, pages: f.pages };
