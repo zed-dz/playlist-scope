@@ -211,3 +211,8 @@ def test_the_job_keeps_the_pack_when_it_fails_or_is_stopped(monkeypatch, tmp_pat
     q._teach(q.jobs["abcd12"])
     j = q.get("abcd12")
     assert j["status"] == "done" and j["result"] == {"files": {}} and "no internet" in j["error"] and "want" not in j
+
+
+def test_the_blessing_sign_is_not_boxed_inside_a_flow():
+    """The sign is a span inside the box: the box style must reach the box only."""
+    assert ".flw div>span{" in teach_page.CSS and ".flw span" not in teach_page.CSS
